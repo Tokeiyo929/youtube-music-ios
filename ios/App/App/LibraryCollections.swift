@@ -365,12 +365,11 @@ private struct LocalHistoryList: View {
     private func historyRow(_ bvid: String, title: String?, cover: String?) -> some View {
         let cid = player.recentParts[bvid]
         let checked = $selection.membership(of: bvid)
-        if let index = player.libraryIndex(bvid: bvid, cid: cid) {
+        if let song = player.libraryTrack(bvid: bvid, cid: cid) {
             let interaction: QueueRow.Interaction = isSelecting
                 ? .select(checked: checked.wrappedValue, toggle: { checked.wrappedValue.toggle() })
                 : .collection
-            QueueRow(index: index, icon: "clock.arrow.circlepath", highlightsPlaying: true,
-                     isLibraryTrack: true, interaction: interaction,
+            QueueRow(item: song, icon: "clock.arrow.circlepath", interaction: interaction,
                      removeFromHistory: isSelecting ? nil : { player.removePlayHistory(bvid: bvid) })
         } else {
             let item = BiliSearchItem(bvid: bvid, title: title ?? bvid, author: "",

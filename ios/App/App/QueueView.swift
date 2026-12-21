@@ -227,7 +227,7 @@ struct QueueView: View {
 
     private var queueList: some View {
         let order = player.playbackOrder
-        let next = player.isStopAfterTrackArmed ? nil : order.automaticNext(player.repeatMode)
+        let next = player.upcomingIndex
         let revision = player.queueRevision
         return List {
             switch mode {
@@ -310,13 +310,14 @@ struct QueueView: View {
 
     private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil,
                            isPlayed: @escaping (Int) -> Bool = { _ in false }) -> some DynamicViewContent {
-        ForEach(player.queuePositions(indices), id: \.id) { row in
-            queueRow(row.index, id: row.id, upcomingIndex: upcomingIndex, isPlayed: isPlayed(row.index))
+        let tracks = player.queue
+        return ForEach(player.queuePositions(indices), id: \.id) { row in
+            queueRow(tracks[row.index], id: row.id, isUpcoming: row.index == upcomingIndex, isPlayed: isPlayed(row.index))
                 .id(row.id)
         }
     }
 
-    private func queueRow(_ index: Int, id: UUID, upcomingIndex: Int?, isPlayed: Bool) -> some View {
+    private func queueRow(_ track: DemoTrack, id: UUID, isUpcoming: Bool, isPlayed: Bool) -> some View {
         let interaction: QueueRow.Interaction
         switch mode {
         case .browse, .search:
@@ -328,8 +329,8 @@ struct QueueView: View {
                 if !selection.insert(id).inserted { selection.remove(id) }
             }
         }
-        return QueueRow(index: index, icon: "music.note", highlightsPlaying: true,
-                        interaction: interaction, isUpcoming: index == upcomingIndex && index != player.queueIndex,
+        return QueueRow(item: track, icon: "music.note", interaction: interaction,
+                        isUpcoming: isUpcoming && id != player.currentQueueRowID,
                         isPlayed: isPlayed, queueID: id)
     }
 
@@ -407,10 +408,11 @@ struct QueueView: View {
                     .disabled(player.queue.count < 2)
                 Button("保存为歌单", systemImage: "text.badge.plus") { isSaveQueuePrompted = true }
                     .disabled(player.queue.isEmpty)
-                // feat 315: 队列文本导出——纯函数格式化整表后进剪贴板。
                 Button {
-                    let text = PlaybackState.queueExportText(
-                        rows: player.queue.map { "\($0.title) - \($0.artist)" })
+                    let text = PlaybackState.queueExportText(rows: player.queuePlaybackOrder.map { index in
+                        let track = player.queue[index]
+                        return "\(track.title) - \(track.artist)"
+                    })
                     UIPasteboard.general.string = text
                     player.showAppendToast("已复制 \(player.queue.count) 首队列文本")
                 } label: {
@@ -554,7 +556,6 @@ struct QueueView: View {
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }
-                .disabled(player.playlists.isEmpty)
                 Button {
                     player.playNextQueueIndices(indices: selectedIndices(checked))
                     exitSelection()
@@ -708,7 +709,6 @@ struct PlayerQueuePane: View {
 
 struct QueueRow: View {
     enum Interaction {
-        case standard
         case queue(select: (() -> Void)?)
         case collection
         case reorder
@@ -716,14 +716,10 @@ struct QueueRow: View {
     }
 
     @Environment(MusicPlayerModel.self) private var player
-    let index: Int
+    let item: DemoTrack
     let icon: String
-    let highlightsPlaying: Bool
-    var isLibraryTrack = false
-    var interaction = Interaction.standard
+    let interaction: Interaction
     var isUpcoming = false
-    /// feat 266 已播淡显: 严格小于在播游标的行整行降不透明度 (YTM 队列
-    /// 已播行视觉态)。默认 false——曲库/歌单/合集等其余宿主零影响。
     var isPlayed = false
     var removeFromHistory: (() -> Void)? = nil
     var queueID: UUID? = nil
@@ -751,24 +747,23 @@ struct QueueRow: View {
     }
 
     var body: some View {
-        let tracks = isLibraryTrack ? player.libraryTracks : player.queue
-        if tracks.indices.contains(index), queueID == nil || player.queueRowIDs[index] == queueID {
-            rowContent(tracks[index])
-                // 266 已播行整行淡显 (含缩略图与文字), 在播/接续行恒 1。
-                .opacity(isPlayed ? 0.5 : 1)
-        }
-    }
-
-    private func rowContent(_ item: DemoTrack) -> some View {
-        let isCurrent = highlightsPlaying && isCurrentRow(item)
-        return HStack(spacing: 4) {
-            playButton(item, isCurrent: isCurrent)
-                .contextMenu {
-                    if !showsMenuButton, !isSelecting, !isReordering { rowActions(item, isCurrent: isCurrent) }
-                }
+        let isCurrent = isCurrentRow
+        HStack(spacing: 4) {
+            if case let .queue(select?) = interaction {
+                playButton(isCurrent: isCurrent)
+                    .highPriorityGesture(LongPressGesture().onEnded { _ in
+                        Haptics.tap()
+                        select()
+                    })
+            } else if showsMenuButton {
+                playButton(isCurrent: isCurrent)
+                    .contextMenu { rowActions(isCurrent: isCurrent) }
+            } else {
+                playButton(isCurrent: isCurrent)
+            }
             if showsMenuButton {
                 Menu {
-                    rowActions(item, isCurrent: isCurrent)
+                    rowActions(isCurrent: isCurrent)
                 } label: {
                     Image(systemName: "ellipsis")
                         .frame(width: 44, height: 44)
@@ -778,20 +773,13 @@ struct QueueRow: View {
                 .accessibilityLabel("\(item.title)的更多操作")
             }
         }
+        .opacity(isPlayed ? 0.5 : 1)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if let removeFromHistory {
-                Button(role: .destructive, action: removeFromHistory) {
-                    Label("从历史移除", systemImage: "clock.badge.xmark")
-                }
-            } else if let queueID, !isSelecting, !isReordering, queueID != player.currentQueueRowID {
-                Button(role: .destructive) { removeFromQueue() } label: {
-                    Label("移出队列", systemImage: "minus.circle")
-                }
-            }
+            if showsMenuButton { removeAction }
         }
     }
 
-    private func playButton(_ item: DemoTrack, isCurrent: Bool) -> some View {
+    private func playButton(isCurrent: Bool) -> some View {
         Button {
             // The batch mode owns the tap: a checked row toggles instead
             // of playing (the library multiselect's tap semantics).
@@ -799,9 +787,7 @@ struct QueueRow: View {
                 toggle()
             } else if let queueID {
                 Task { await player.playQueueRow(queueID) }
-            } else if highlightsPlaying, isCurrentRow(item) {
-                player.togglePlayback()
-            } else if isLibraryTrack {
+            } else {
                 Task { await player.playLibraryTrack(item) }
             }
         } label: {
@@ -811,30 +797,24 @@ struct QueueRow: View {
                         .font(.body)
                         .foregroundStyle(isChecked ? Color.primary : Color.secondary)
                 }
-                if showsMenuButton || isSelecting || isReordering {
-                    CachedArtwork(url: item.artworkURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: icon)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(.quaternary)
+                CachedArtwork(url: item.artworkURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Image(systemName: icon)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.quaternary)
+                }
+                .frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .accessibilityHidden(true)
+                .overlay {
+                    if isCurrent && !isSelecting && !isReordering {
+                        CurrentTrackIndicator()
+                            .foregroundStyle(.white)
+                            .padding(4)
+                            .background(.black.opacity(0.65), in: Circle())
                     }
-                    .frame(width: 42, height: 42)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .accessibilityHidden(true)
-                    .overlay {
-                        if isCurrent && !isSelecting && !isReordering {
-                            CurrentTrackIndicator()
-                                .foregroundStyle(.white)
-                                .padding(4)
-                                .background(.black.opacity(0.65), in: Circle())
-                        }
-                    }
-                } else if isCurrent {
-                    CurrentTrackIndicator()
-                } else {
-                    Image(systemName: icon).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     // Version badge (YTM's release-form pill) rides the
@@ -889,7 +869,7 @@ struct QueueRow: View {
     }
 
     @ViewBuilder
-    private func rowActions(_ item: DemoTrack, isCurrent: Bool) -> some View {
+    private func rowActions(isCurrent: Bool) -> some View {
         if case let .queue(select) = interaction, let select {
             Button {
                 select()
@@ -901,14 +881,14 @@ struct QueueRow: View {
         // playing has a playhead worth resetting.
         if isCurrent {
             Button {
-                if isCurrentRow(item) { player.restartTrack() }
+                if isCurrentRow { player.restartTrack() }
             } label: {
                 Label("从头播放", systemImage: "arrow.counterclockwise")
             }
         }
         if !isCurrent {
             Button {
-                if isLibraryTrack {
+                if queueID == nil {
                     player.enqueueNext(item)
                 } else if let queueID, let index = player.queueIndex(for: queueID) {
                     player.playNext(at: index)
@@ -923,7 +903,7 @@ struct QueueRow: View {
         // lands mid-song; the paused/bare clock keeps the plain link.
         if isCurrent {
             Button {
-                if isCurrentRow(item) {
+                if isCurrentRow {
                     player.copyTrackLink(item.bilibiliURL, at: player.livePlaybackSeconds)
                 }
             } label: {
@@ -953,28 +933,26 @@ struct QueueRow: View {
         // 删除 (YouTube Music's History-page row removal): only the
         // 最近播放 host passes this in — the row drops out of the
         // history record while the queue and its own play tally stay.
+        removeAction
+    }
+
+    private var isCurrentRow: Bool {
+        if let queueID { return queueID == player.currentQueueRowID }
+        return item.mediaID == player.track.mediaID
+    }
+
+    @ViewBuilder
+    private var removeAction: some View {
         if let removeFromHistory {
-            Button(role: .destructive) {
-                removeFromHistory()
-            } label: {
+            Button(role: .destructive, action: removeFromHistory) {
                 Label("从历史移除", systemImage: "clock.badge.xmark")
             }
-        }
-
-        if let queueID, queueID != player.currentQueueRowID {
-            Button(role: .destructive) { removeFromQueue() } label: {
+        } else if let queueID, queueID != player.currentQueueRowID {
+            Button(role: .destructive) {
+                if let index = player.queueIndex(for: queueID) { player.removeQueue(at: index) }
+            } label: {
                 Label("移出队列", systemImage: "minus.circle")
             }
         }
-    }
-
-    private func isCurrentRow(_ item: DemoTrack) -> Bool {
-        if let queueID { return queueID == player.currentQueueRowID }
-        return isLibraryTrack && item.mediaID == player.track.mediaID
-    }
-
-    private func removeFromQueue() {
-        guard let queueID, let index = player.queueIndex(for: queueID) else { return }
-        player.removeQueue(at: index)
     }
 }

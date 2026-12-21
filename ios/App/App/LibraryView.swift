@@ -241,7 +241,6 @@ struct LibraryView: View {
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }
-        .disabled(player.playlists.isEmpty)
         Button(role: .destructive) {
             player.removeLibraryTracksFromQueue(chosen)
             exitSelection()
