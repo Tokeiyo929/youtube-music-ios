@@ -2084,7 +2084,7 @@ extension MusicHomeView {
         // The funnel over the drill's checked rows: both are cid=0 seeded
         // rows, so each downloadAudio call returns false lazily before the
         // pending table — the batch must not grow it (zero network legs).
-        player.downloadSelected(indices: [0, 1])
+        player.downloadTracks(player.selectedQueueTracks(Set(player.queueRowIDs.prefix(2))))
         try? await Task.sleep(nanoseconds: 800_000_000)
         let pendingAfter = player.pendingDownloadCount
         print("HARNESS multiselectDownloadProbe probe: downloaded 2, pending \(pendingBefore)->\(pendingAfter) expected 0->0, toast=已加入 2 首下载"); fflush(stdout)
@@ -2781,7 +2781,7 @@ extension MusicHomeView {
         // The batch-like half: the 收藏 pill's exact funnel. The plan
         // drops the pre-liked row, so the liked set grows by exactly one
         // (row 1) while row 0 keeps its seeded like — the only-add proof.
-        player.likeQueueBvids(indices: Set(player.queue.indices.prefix(2)))
+        player.likeTrackRows(player.selectedQueueTracks(Set(player.queueRowIDs.prefix(2))))
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let addedOnly = Set(LocalLikeStore.liked()) == oldLiked.union([seedBvids[0], seedBvids[1]])
             && LocalLikeStore.isLiked(seedBvids[1])
@@ -7082,7 +7082,7 @@ extension MusicHomeView {
         player.isQueuePresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 批量下一首 {3,4}: playing=0 之后整段换序, 行数不变。
-        player.playNextQueueIndices(indices: [3, 4])
+        player.moveQueueRows([player.queueRowIDs[3], player.queueRowIDs[4]], to: .next)
         try? await Task.sleep(nanoseconds: 600_000_000)
         print("HARNESS queuePlayNextProbe probe: playNext {3,4} count=\(player.queue.count) expected=5 index=\(player.queueIndex) expected=0 armed=\(player.queueUndoOffer != nil), writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "206-queue-play-next")
@@ -9035,7 +9035,7 @@ extension MusicHomeView {
         player.isQueuePresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 批量移到底部 {1,3}: 相对序整段沉尾, 行数不变。
-        player.moveQueueIndicesToEnd(indices: [1, 3])
+        player.moveQueueRows([player.queueRowIDs[1], player.queueRowIDs[3]], to: .end)
         try? await Task.sleep(nanoseconds: 600_000_000)
         let order1 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
         let ok1 = order1 == [0, 2, 4, 1, 3] && player.queue.count == 5 && player.queueIndex == 0 && player.queueUndoOffer != nil
@@ -14338,7 +14338,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 批量移到顶部 {1,3}: 相对序整段升顶, 行数不变; 在播游标被
         // applyQueueOrder 重映射 (老 0 行落新 index 2)。
-        player.moveQueueIndicesToTop(indices: [1, 3])
+        player.moveQueueRows([player.queueRowIDs[1], player.queueRowIDs[3]], to: .top)
         try? await Task.sleep(nanoseconds: 600_000_000)
         let order1 = player.queue.map { row in seededCids.firstIndex(of: row.cid) ?? -1 }
         let ok1 = order1 == [1, 3, 0, 2, 4] && player.queue.count == 5 && player.queueIndex == 2 && player.queueUndoOffer != nil

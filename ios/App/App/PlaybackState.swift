@@ -606,31 +606,6 @@ struct PlaybackState {
         "已删除分组「\(name)」（\(count) 个歌单）"
     }
 
-    /// feat 206's batch play-next plan (the queue multiselect 下一首播放
-    /// pill): the selected rows keep their relative order and land right
-    /// after the playing row, everything else holding their positions. The
-    /// plan folds in playback-order space — the 60/63/204 family — so a
-    /// shuffle queue moves the same rows while the model's applyQueueOrder
-    /// remaps the cursor and shuffledOrder. A selected playing row stays
-    /// put (it can't move; only the others go). nil when the moving
-    /// selection is empty or the playing row is missing from the order
-    /// (refuse the whole batch, 31/60 mirror contract).
-    static func queuePlayNextPlan(order: [Int], playing: Int, selection: Set<Int>) -> (order: [Int], moved: Int)? {
-        guard order.contains(playing) else { return nil }
-        let moving = order.filter { selection.contains($0) && $0 != playing }
-        guard !moving.isEmpty else { return nil }
-        var result: [Int] = []
-        result.reserveCapacity(order.count)
-        for row in order {
-            if row != playing, selection.contains(row) { continue }
-            result.append(row)
-            if row == playing {
-                result.append(contentsOf: moving)
-            }
-        }
-        return (result, moving.count)
-    }
-
     /// feat 250's batch move-to-end wording (the queue multiselect 移到底
     /// 部 pill): a batch names the size like the 206 play-next pill. Pure
     /// so the core test layer pins it.
@@ -638,51 +613,10 @@ struct PlaybackState {
         "已将 \(count) 首移到队列末尾"
     }
 
-    /// feat 250's batch move-to-end plan (the queue multiselect 移到底部
-    /// pill): the selected rows keep their relative order and sink to the
-    /// very end of the queue, everything else holding their positions — the
-    /// one relocate primitive 206 didn't cover (its rows land right after
-    /// the playing row instead). The plan folds in playback-order space —
-    /// the 60/63/204/206 family — so a shuffle queue moves the same rows
-    /// while the model's applyQueueOrder remaps the cursor and
-    /// shuffledOrder. A selected playing row stays put (it can't move;
-    /// only the others go). nil when the moving selection is empty or the
-    /// playing row is missing from the order (refuse the whole batch, 31/60
-    /// mirror contract).
-    static func queueBatchMovePlan(order: [Int], playing: Int, selection: Set<Int>) -> (order: [Int], moved: Int)? {
-        guard order.contains(playing) else { return nil }
-        let moving = order.filter { selection.contains($0) && $0 != playing }
-        guard !moving.isEmpty else { return nil }
-        let movingSet = Set(moving)
-        var result = order.filter { !movingSet.contains($0) }
-        result.append(contentsOf: moving)
-        return (result, moving.count)
-    }
-
     /// feat 263's batch move-to-top wording (the queue multiselect 移到顶
     /// 部 pill): a batch names the size like 250's move-to-end twin.
     static func batchMoveTopToast(count: Int) -> String {
         "已将 \(count) 首移到队列顶部"
-    }
-
-    /// feat 263's batch move-to-top plan (the queue multiselect 移到顶部
-    /// pill): 250's move-to-end twin — the selected rows keep their
-    /// relative order and rise to the very front of the queue, everything
-    /// else holding their positions. Same playback-order fold and the same
-    /// contracts as 250: a selected playing row stays put (it can't move;
-    /// only the others go), and nil when the moving selection is empty or
-    /// the playing row is missing from the order (refuse the whole batch,
-    /// 31/60 mirror contract). A selection already sitting at the head
-    /// folds to the identity order — the model's reorder gate surfaces
-    /// that instead of re-arming an undo pill.
-    static func queueBatchMoveToTopPlan(order: [Int], playing: Int, selection: Set<Int>) -> (order: [Int], moved: Int)? {
-        guard order.contains(playing) else { return nil }
-        let moving = order.filter { selection.contains($0) && $0 != playing }
-        guard !moving.isEmpty else { return nil }
-        let movingSet = Set(moving)
-        var result = order.filter { !movingSet.contains($0) }
-        result.insert(contentsOf: moving, at: 0)
-        return (result, moving.count)
     }
 
     /// feat 185: B站点赞列表逐页早停的纯判定。空页立停是唯一硬规则;
@@ -692,21 +626,6 @@ struct PlaybackState {
         if pageRows == 0 { return true }
         if total > 0 && accumulated >= total { return true }
         return false
-    }
-
-    /// 61's batch download plan (the multiselect sheet's third pill): the
-    /// same validation shape as queueRemovalPlan minus the playing-row
-    /// constraint — a download only reads the queue and never touches
-    /// playback, so the playing row may be downloaded, a one-row queue may
-    /// be downloaded in full, and no row is off limits. nil when the
-    /// selection is empty or any index is out of range (the 31/60 mirror
-    /// contract: refuse the whole batch rather than silently trim it).
-    /// Pure index math so the core test layer pins the refusals.
-    static func batchDownloadPlan(total: Int, selection: Set<Int>) -> [Int]? {
-        guard total > 0,
-              !selection.isEmpty,
-              selection.allSatisfy({ (0..<total).contains($0) }) else { return nil }
-        return (0..<total).filter { selection.contains($0) }
     }
 
     /// 61's batch download wording: names the requested size, counting

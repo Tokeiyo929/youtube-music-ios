@@ -130,13 +130,14 @@ struct QueueView: View {
     }
 
     var body: some View {
+        let selectable = isSelecting ? selectableIndices : []
         return NavigationStack {
             VStack(spacing: 0) {
                 // feat 256: multiselect controls left the strip above the
                 // list for the bottom action bar (HistoryPage's bar).
                 if mode == .search { searchBar }
                 ScrollViewReader { proxy in
-                    queueList
+                    queueList(selectable: selectable)
                         .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
                         .onChange(of: player.currentQueueRowID) { _, id in
                             selection.remove(id)
@@ -193,7 +194,7 @@ struct QueueView: View {
         // bottom inset as the undo pill — bar first, pill under it.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                if mode == .select { selectionBar }
+                if isSelecting { selectionBar(indices: selectable) }
                 removalUndoPill
             }
         }
@@ -225,7 +226,7 @@ struct QueueView: View {
         }
     }
 
-    private var queueList: some View {
+    private func queueList(selectable: [Int]) -> some View {
         let order = player.playbackOrder
         let next = player.upcomingIndex
         let revision = player.queueRevision
@@ -259,7 +260,7 @@ struct QueueView: View {
                     }
                 }
             case .select:
-                queueRows(selectableIndices, isPlayed: Set(order.played).contains)
+                queueRows(selectable, isPlayed: Set(order.played).contains)
             case .browse, .reorder:
                 let upcoming = order.upcoming
                 if mode == .browse, !player.queue.isEmpty {
@@ -522,11 +523,9 @@ struct QueueView: View {
         selection = []
     }
 
-    // feat 256: the multiselect actions ride a bottom action bar in the
-    // HistoryPage shape — count on the left, 全选 and the batch menu on
-    // the right, pinned over the undo pill while the queue scrolls.
-    private var selectionBar: some View {
-        let selectable = Set(selectableIndices.map { player.queueRowIDs[$0] })
+    private func selectionBar(indices: [Int]) -> some View {
+        let ids = player.queueRowIDs
+        let selectable = Set(indices.map { ids[$0] })
         let checked = selection.intersection(selectable)
         let allSelected = !selectable.isEmpty && checked == selectable
         return HStack {
@@ -538,44 +537,42 @@ struct QueueView: View {
                 .disabled(selectable.isEmpty)
             Menu {
                 Button {
-                    player.likeQueueBvids(indices: selectedIndices(checked))
+                    player.likeTrackRows(player.selectedQueueTracks(checked))
                     exitSelection()
                 } label: {
                     Label("点赞", systemImage: "hand.thumbsup")
                 }
                 Button {
-                    player.downloadSelected(indices: selectedIndices(checked))
+                    player.downloadTracks(player.selectedQueueTracks(checked))
                 } label: {
                     Label("下载", systemImage: "arrow.down.circle")
                 }
                 Button {
-                    let tracks = selectableIndices.compactMap { index in
-                        checked.contains(player.queueRowIDs[index]) ? player.queue[index] : nil
-                    }
-                    picker.present(.add(tracks, onFinish: exitSelection))
+                    let tracks = player.selectedQueueTracks(checked)
+                    if !tracks.isEmpty { picker.present(.add(tracks, onFinish: exitSelection)) }
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }
                 Button {
-                    player.playNextQueueIndices(indices: selectedIndices(checked))
+                    player.moveQueueRows(checked, to: .next)
                     exitSelection()
                 } label: {
                     Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                 }
                 Button {
-                    player.moveQueueIndicesToTop(indices: selectedIndices(checked))
+                    player.moveQueueRows(checked, to: .top)
                     exitSelection()
                 } label: {
                     Label("移到顶部", systemImage: "arrow.up.to.line")
                 }
                 Button {
-                    player.moveQueueIndicesToEnd(indices: selectedIndices(checked))
+                    player.moveQueueRows(checked, to: .end)
                     exitSelection()
                 } label: {
                     Label("移到底部", systemImage: "arrow.down.to.line")
                 }
                 Button(role: .destructive) {
-                    player.removeQueueIndices(indices: selectedIndices(checked))
+                    player.removeQueueRows(checked)
                     exitSelection()
                 } label: {
                     Label("移出队列", systemImage: "minus.circle")
@@ -589,10 +586,6 @@ struct QueueView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.vertical, 8)
         .background(.bar)
-    }
-
-    private func selectedIndices(_ ids: Set<UUID>) -> Set<Int> {
-        Set(selectableIndices.filter { ids.contains(player.queueRowIDs[$0]) })
     }
 
     @ViewBuilder

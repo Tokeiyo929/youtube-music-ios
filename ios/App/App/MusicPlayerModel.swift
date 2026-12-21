@@ -2709,8 +2709,7 @@ final class MusicPlayerModel {
     }
 
     func playNext(at index: Int) {
-        guard let plan = PlaybackState.queuePlayNextPlan(order: queuePlaybackOrder, playing: queueIndex,
-                                                        selection: [index]) else { return }
+        guard let plan = playbackOrder.move([index], to: .next) else { return }
         let title = queue[index].title
         applyQueueOrder(plan.order)
         showAppendToast(PlaybackState.nextUpToast(title: title))
@@ -2738,19 +2737,17 @@ final class MusicPlayerModel {
         trimQueue(keeping: survivors, message: PlaybackState.batchRemovalToast(count: removable.count))
     }
 
-    func playNextQueueIndices(indices: Set<Int>) {
-        moveSelected(indices, to: .next)
+    func selectedQueueTracks(_ ids: Set<UUID>) -> [DemoTrack] {
+        let rows = queue
+        return playbackQueue.selectedIndices(ids).map { rows[$0] }
     }
 
-    func moveQueueIndicesToEnd(indices: Set<Int>) {
-        moveSelected(indices, to: .end)
+    func removeQueueRows(_ ids: Set<UUID>) {
+        removeQueueIndices(indices: Set(playbackQueue.selectedIndices(ids)))
     }
 
-    func moveQueueIndicesToTop(indices: Set<Int>) {
-        moveSelected(indices, to: .top)
-    }
-
-    private func moveSelected(_ indices: Set<Int>, to destination: QueueOrder.Destination) {
+    func moveQueueRows(_ ids: Set<UUID>, to destination: QueueOrder.Destination) {
+        let indices = Set(playbackQueue.selectedIndices(ids))
         guard let plan = playbackOrder.move(indices, to: destination) else { return }
         guard plan.order != queuePlaybackOrder else {
             showAppendToast(destination.alreadyThere)
@@ -2771,14 +2768,6 @@ final class MusicPlayerModel {
         let message = PlaybackState.deduplicationToast(count: plan.count)
         trimQueue(keeping: queue.indices.filter { !plan.contains($0) }, message: message)
         return message
-    }
-
-    func downloadSelected(indices: Set<Int>) {
-        guard let plan = PlaybackState.batchDownloadPlan(
-            total: queue.count, selection: indices) else { return }
-        // Snapshot the rows synchronously: the loop outlives the tap and a
-        // concurrent queue edit (移出 pill) could shift indices out of range.
-        downloadTracks(plan.map { queue[$0] })
     }
 
     /// feat 192 收藏评论: snapshots one comment into the persisted
@@ -3349,14 +3338,6 @@ final class MusicPlayerModel {
         if !liked { smartQueue.removeAll { $0.bvid == bvid } }
     }
 
-    /// Batch actions only add likes. Selecting liked rows must never toggle them off.
-    func likeQueueBvids(indices: Set<Int>) {
-        let plan = PlaybackState.batchLikePlan(bvids: queue.map(\.bvid),
-                                               selected: indices, liked: likedBvids)
-        let rows = indices.sorted().compactMap { queue.indices.contains($0) ? queue[$0] : nil }
-        applyBatchLikePlan(plan, rows: rows)
-    }
-
     func likeHistoryBvids(_ bvids: [String]) {
         let plan = PlaybackState.batchLikePlan(bvids: bvids,
                                                selected: Set(bvids.indices), liked: likedBvids)
@@ -3368,7 +3349,7 @@ final class MusicPlayerModel {
     func likeTrackRows(_ rows: [DemoTrack]) {
         let plan = PlaybackState.batchLikePlan(bvids: rows.map(\.bvid),
                                                selected: Set(rows.indices), liked: likedBvids)
-        applyBatchLikePlan(plan, rows: plan.compactMap { bvid in rows.first { $0.bvid == bvid } })
+        applyBatchLikePlan(plan, rows: rows)
     }
 
     /// The shared tail of the batch-like entries (queue 72, history 205,
@@ -3395,8 +3376,7 @@ final class MusicPlayerModel {
         note(likeToast)
         showAppendToast(likeToast)
         syncFeedbackActive()
-        let newlyLiked = Set(plan)
-        smartDownloadLiked(rows.filter { newlyLiked.contains($0.bvid) }, showReceipt: false)
+        smartDownloadLiked(plan.compactMap { selected[$0] }, showReceipt: false)
         likeSync.enqueue(plan, liked: true)
     }
 

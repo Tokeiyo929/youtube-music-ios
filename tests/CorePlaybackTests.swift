@@ -1845,11 +1845,11 @@ struct CorePlaybackTests {
 
     static func playNextChecks() {
         let order = [0, 1, 2, 3, 4]
-        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 3, selection: [1])?.order == [0, 2, 3, 1, 4])
-        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 1, selection: [4])?.order == [0, 1, 4, 2, 3])
-        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 1, selection: [2])?.order == order)
-        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 2, selection: [2]) == nil)
-        precondition(PlaybackState.queuePlayNextPlan(order: order, playing: 9, selection: [1]) == nil)
+        precondition(QueueOrder.move(to: .next, order: order, playing: 3, selection: [1])?.order == [0, 2, 3, 1, 4])
+        precondition(QueueOrder.move(to: .next, order: order, playing: 1, selection: [4])?.order == [0, 1, 4, 2, 3])
+        precondition(QueueOrder.move(to: .next, order: order, playing: 1, selection: [2])?.order == order)
+        precondition(QueueOrder.move(to: .next, order: order, playing: 2, selection: [2]) == nil)
+        precondition(QueueOrder.move(to: .next, order: order, playing: 9, selection: [1]) == nil)
     }
 
     /// Play next from a catalog row (PlaybackState.insertNextPosition):
@@ -2026,16 +2026,16 @@ struct CorePlaybackTests {
     /// rule scope separately (the 63 mixed-key lesson: one combined batch
     /// can silently pass on an overlapping rule).
     static func queuePlayNextPlanChecks() {
-        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2, 3, 4], playing: 0, selection: [3, 4])! == ([0, 3, 4, 1, 2], 2), "a tail batch lands right after the playing row with its order intact")
-        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2, 3, 4], playing: 2, selection: [0, 4])! == ([1, 2, 0, 4, 3], 2), "a scattered batch keeps each row's relative order around the playing row")
+        precondition(QueueOrder.move(to: .next, order: [0, 1, 2, 3, 4], playing: 0, selection: [3, 4])! == ([0, 3, 4, 1, 2], 2), "a tail batch lands right after the playing row with its order intact")
+        precondition(QueueOrder.move(to: .next, order: [0, 1, 2, 3, 4], playing: 2, selection: [0, 4])! == ([1, 2, 0, 4, 3], 2), "a scattered batch keeps each row's relative order around the playing row")
         // Shuffle space: the order is shuffledOrder, not queue indices.
-        precondition(PlaybackState.queuePlayNextPlan(order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([0, 2, 3, 1], 2), "a shuffle-space plan folds on the playback order")
+        precondition(QueueOrder.move(to: .next, order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([0, 2, 3, 1], 2), "a shuffle-space plan folds on the playback order")
         // A selected playing row stays put; only the others move.
-        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2], playing: 0, selection: [0, 2])! == ([0, 2, 1], 1), "a selected playing row is excluded from the move")
-        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
-        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
-        precondition(PlaybackState.queuePlayNextPlan(order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
-        precondition(PlaybackState.queuePlayNextPlan(order: [0, 1, 2, 3], playing: 1, selection: [2])! == ([0, 1, 2, 3], 1), "an adjacent batch folds to the same order (the model surfaces a no-op)")
+        precondition(QueueOrder.move(to: .next, order: [0, 1, 2], playing: 0, selection: [0, 2])! == ([0, 2, 1], 1), "a selected playing row is excluded from the move")
+        precondition(QueueOrder.move(to: .next, order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
+        precondition(QueueOrder.move(to: .next, order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
+        precondition(QueueOrder.move(to: .next, order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
+        precondition(QueueOrder.move(to: .next, order: [0, 1, 2, 3], playing: 1, selection: [2])! == ([0, 1, 2, 3], 1), "an adjacent batch folds to the same order (the model surfaces a no-op)")
         // Wording pin: the batch names the size like the 60 removal pill.
         precondition(PlaybackState.batchPlayNextToast(count: 2) == "已将 2 首移到下一首", "the batch toast counts the rows that moved")
     }
@@ -2047,15 +2047,15 @@ struct CorePlaybackTests {
     /// batch already sitting at the tail folds to the same order (the
     /// model surfaces a no-op note).
     static func queueBatchMovePlanChecks() {
-        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2, 3, 4], playing: 0, selection: [1, 3])! == ([0, 2, 4, 1, 3], 2), "a scattered batch sinks to the end with its order intact")
+        precondition(QueueOrder.move(to: .end, order: [0, 1, 2, 3, 4], playing: 0, selection: [1, 3])! == ([0, 2, 4, 1, 3], 2), "a scattered batch sinks to the end with its order intact")
         // Shuffle space: the order is shuffledOrder, not queue indices.
-        precondition(PlaybackState.queueBatchMovePlan(order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([0, 1, 2, 3], 2), "a shuffle-space plan folds on the playback order")
+        precondition(QueueOrder.move(to: .end, order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([0, 1, 2, 3], 2), "a shuffle-space plan folds on the playback order")
         // A selected playing row stays put; only the others move.
-        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2], playing: 2, selection: [0, 2])! == ([1, 2, 0], 1), "a selected playing row is excluded from the move")
-        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
-        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
-        precondition(PlaybackState.queueBatchMovePlan(order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
-        precondition(PlaybackState.queueBatchMovePlan(order: [0, 1, 2], playing: 0, selection: [1, 2])! == ([0, 1, 2], 2), "a tail batch folds to the same order (the model surfaces a no-op)")
+        precondition(QueueOrder.move(to: .end, order: [0, 1, 2], playing: 2, selection: [0, 2])! == ([1, 2, 0], 1), "a selected playing row is excluded from the move")
+        precondition(QueueOrder.move(to: .end, order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
+        precondition(QueueOrder.move(to: .end, order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
+        precondition(QueueOrder.move(to: .end, order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
+        precondition(QueueOrder.move(to: .end, order: [0, 1, 2], playing: 0, selection: [1, 2])! == ([0, 1, 2], 2), "a tail batch folds to the same order (the model surfaces a no-op)")
         // Wording pin: the batch names the size like the 206 play-next pill.
         precondition(PlaybackState.batchMoveEndToast(count: 3) == "已将 3 首移到队列末尾", "the batch toast counts the rows that moved")
     }
@@ -2066,41 +2066,42 @@ struct CorePlaybackTests {
     /// selected playing row stays put, and invalid batches are refused
     /// whole (31/60 mirror contract).
     static func queueBatchMoveTopPlanChecks() {
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [0, 1, 2, 3, 4], playing: 0, selection: [1, 3])! == ([1, 3, 0, 2, 4], 2), "a scattered batch rises to the top with its order intact")
+        precondition(QueueOrder.move(to: .top, order: [0, 1, 2, 3, 4], playing: 0, selection: [1, 3])! == ([1, 3, 0, 2, 4], 2), "a scattered batch rises to the top with its order intact")
         // Shuffle space: the order is shuffledOrder, not queue indices.
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([2, 3, 0, 1], 2), "a shuffle-space plan folds on the playback order")
+        precondition(QueueOrder.move(to: .top, order: [2, 0, 3, 1], playing: 0, selection: [2, 3])! == ([2, 3, 0, 1], 2), "a shuffle-space plan folds on the playback order")
         // A selected playing row stays put; only the others move. Picked
         // so the result is NOT the identity order — the fold case is
         // pinned separately below.
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [3, 0, 1, 2], playing: 1, selection: [0, 1])! == ([0, 3, 1, 2], 1), "a selected playing row is excluded from the move")
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [1, 3, 0, 2, 4], playing: 2, selection: [1, 3])! == ([1, 3, 0, 2, 4], 2), "a head batch folds to the same order (the model surfaces a no-op)")
+        precondition(QueueOrder.move(to: .top, order: [3, 0, 1, 2], playing: 1, selection: [0, 1])! == ([0, 3, 1, 2], 1), "a selected playing row is excluded from the move")
+        precondition(QueueOrder.move(to: .top, order: [0, 1], playing: 0, selection: [0]) == nil, "a batch of only the playing row is refused")
+        precondition(QueueOrder.move(to: .top, order: [0, 1, 2], playing: 1, selection: []) == nil, "an empty batch is refused")
+        precondition(QueueOrder.move(to: .top, order: [1, 2], playing: 0, selection: [1]) == nil, "a playing row missing from the order is refused")
+        precondition(QueueOrder.move(to: .top, order: [1, 3, 0, 2, 4], playing: 2, selection: [1, 3])! == ([1, 3, 0, 2, 4], 2), "a head batch folds to the same order (the model surfaces a no-op)")
         // Movers keep their relative order even when scattered across the
         // whole queue.
-        precondition(PlaybackState.queueBatchMoveToTopPlan(order: [4, 2, 0, 3, 1], playing: 0, selection: [4, 2, 1])! == ([4, 2, 1, 0, 3], 3), "scattered movers rise together in relative order")
+        precondition(QueueOrder.move(to: .top, order: [4, 2, 0, 3, 1], playing: 0, selection: [4, 2, 1])! == ([4, 2, 1, 0, 3], 3), "scattered movers rise together in relative order")
         // Wording pin: the batch names the size like 250's move-to-end pill.
         precondition(PlaybackState.batchMoveTopToast(count: 3) == "已将 3 首移到队列顶部", "the batch toast counts the rows that moved")
     }
 
-    /// 61's batch download plan (PlaybackState.batchDownloadPlan): the
-    /// queueRemovalPlan shape minus the playing-row constraint — a
-    /// download only reads the queue, so nothing is off limits. Invalid
-    /// batches are still refused whole, never partially run.
     static func batchDownloadPlanChecks() {
-        // Ascending projection regardless of set order.
-        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [3, 0, 4]) == [0, 3, 4], "the plan projects the selection ascending")
-        // The playing row may be downloaded: there is no playing
-        // constraint here — the full queue is a legal batch.
-        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [0, 1, 2, 3, 4]) == [0, 1, 2, 3, 4], "the full queue is a legal batch, playing row included")
-        precondition(PlaybackState.batchDownloadPlan(total: 1, selection: [0]) == [0], "a one-track queue downloads in full")
-        // Invalid batches are inert (the 31/60 mirror contract).
-        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: []) == nil, "an empty batch is refused")
-        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [1, 5]) == nil, "an index past the queue is refused")
-        precondition(PlaybackState.batchDownloadPlan(total: 5, selection: [1, -1]) == nil, "a negative index is refused")
-        precondition(PlaybackState.batchDownloadPlan(total: 0, selection: [0]) == nil, "an empty queue is refused")
-        precondition(PlaybackState.batchDownloadPlan(total: -1, selection: [0]) == nil, "a negative total is refused")
+        let song = DemoTrack.bilibiliSample
+        var queue = PlaybackQueue(Array(repeating: song, count: 5), at: 2, shuffle: true, order: [3, 2, 4, 0, 1])
+        let ids = queue.ids
+        let selected: Set<UUID> = [ids[0], ids[3], ids[4]]
+        precondition(queue.selectedIndices(selected) == [3, 4, 0])
+        precondition(queue.selectedIndices(Set(ids)) == [3, 2, 4, 0, 1])
+        precondition(queue.selectedIndices([]).isEmpty)
+        precondition(queue.selectedIndices([UUID()]).isEmpty)
+        precondition(queue.duplicateIndices == [0, 1, 3, 4])
+        queue.keep([0, 2, 3])
+        precondition(queue.selectedIndices(selected) == [2, 0])
+        precondition(queue.ids[queue.order.current] == ids[2])
+        queue.toggleShuffle()
+        precondition(queue.selectedIndices(selected) == [0, 2])
+        queue.insert([song], next: true, selectInserted: false)
+        precondition(queue.selectedIndices(selected) == [0, 3])
+        precondition(queue.ids[queue.order.current] == ids[2])
         // Wording pin: the toast names the requested size, counting the
         // rows the funnel will short-circuit as already cached.
         precondition(PlaybackState.batchDownloadToast(count: 2) == "已加入 2 首下载", "the batch toast counts the requested rows")

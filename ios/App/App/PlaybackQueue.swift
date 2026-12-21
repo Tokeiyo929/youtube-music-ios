@@ -60,6 +60,10 @@ struct PlaybackQueue {
         order = QueueOrder(count: tracks.count, current: current, shuffled: shuffled)
     }
 
+    func selectedIndices(_ selection: Set<UUID>) -> [Int] {
+        order.indices.filter { selection.contains(ids[$0]) }
+    }
+
     var duplicateIndices: Set<Int> {
         let keys = order.indices.map { tracks[$0].mediaID }
         let positions = PlaybackState.queueDeduplicationPlan(keys: keys, current: order.position)
@@ -114,11 +118,31 @@ struct QueueOrder {
     }
 
     func move(_ selection: Set<Int>, to destination: Destination) -> (order: [Int], moved: Int)? {
-        switch destination {
-        case .top: PlaybackState.queueBatchMoveToTopPlan(order: indices, playing: current, selection: selection)
-        case .next: PlaybackState.queuePlayNextPlan(order: indices, playing: current, selection: selection)
-        case .end: PlaybackState.queueBatchMovePlan(order: indices, playing: current, selection: selection)
+        Self.move(to: destination, order: indices, playing: current, selection: selection)
+    }
+
+    static func move(to destination: Destination, order: [Int], playing: Int,
+                     selection: Set<Int>) -> (order: [Int], moved: Int)? {
+        var moving: [Int] = []
+        var remaining: [Int] = []
+        var afterCurrent: Int?
+        remaining.reserveCapacity(order.count)
+        for index in order {
+            if index != playing && selection.contains(index) {
+                moving.append(index)
+            } else {
+                remaining.append(index)
+                if index == playing { afterCurrent = remaining.count }
+            }
         }
+        guard let afterCurrent, !moving.isEmpty else { return nil }
+        let insertion = switch destination {
+        case .top: 0
+        case .next: afterCurrent
+        case .end: remaining.count
+        }
+        remaining.insert(contentsOf: moving, at: insertion)
+        return (remaining, moving.count)
     }
 
     func automaticNext(_ mode: RepeatMode) -> Int? {
