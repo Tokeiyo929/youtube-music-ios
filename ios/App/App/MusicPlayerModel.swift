@@ -2114,8 +2114,7 @@ final class MusicPlayerModel {
     }
 
     @discardableResult
-    func importBiliFavorites(input: String) async -> String? {
-        guard let fid = BiliFav.parseFid(input) else { return nil }
+    func importBiliFavorites(fid: String) async -> String? {
         favImportStatus = "正在获取收藏夹…"
         defer { favImportStatus = nil }
         let name = await BiliDirectClient.shared.favFolderTitle(fid: fid)

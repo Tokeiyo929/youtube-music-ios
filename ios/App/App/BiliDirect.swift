@@ -1315,19 +1315,13 @@ enum BiliFav {
         return payload.data?.title
     }
 
-    /// fid 链接解析双形态:纯数字直通(手填);URL 抓 media_id= 或
-    /// mid= 后续数字段(分享链接 query 参数,数字段止于 & 或行尾)。
-    /// 命中返回 fid 串,不命中 nil(调用方 note 报格式)。
     static func parseFid(_ text: String) -> String? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return nil }
-        if t.allSatisfy({ $0.isNumber }) { return t }
-        for key in ["media_id=", "mid="] {
-            guard let r = t.range(of: key) else { continue }
-            let digits = t[r.upperBound...].prefix { $0.isNumber }
-            if !digits.isEmpty { return String(digits) }
-        }
-        return nil
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = UInt64(value), id > 0 { return String(id) }
+        let query = URLComponents(string: value)?.queryItems ?? []
+        guard let raw = query.first(where: { $0.name == "fid" || $0.name == "media_id" })?.value,
+              let id = UInt64(raw), id > 0 else { return nil }
+        return String(id)
     }
 }
 

@@ -665,10 +665,14 @@ struct FavImportPage: View {
                 Section {
                     Button {
                         editing = false
+                        guard let fid = BiliFav.parseFid(input) else {
+                            outcome = "请粘贴包含 fid 或 media_id 的收藏夹链接，或直接输入收藏夹编号"
+                            return
+                        }
                         outcome = nil
                         Task {
-                            let result = await player.importBiliFavorites(input: input)
-                            outcome = result ?? "绑定失败，请检查收藏夹链接或网络"
+                            let result = await player.importBiliFavorites(fid: fid)
+                            outcome = result ?? "未能读取歌曲，请检查网络和收藏夹访问权限"
                         }
                     } label: {
                         if let status = player.favImportStatus {

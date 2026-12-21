@@ -1216,11 +1216,10 @@ struct CorePlaybackTests {
         precondition(BiliFav.decodeFolderInfo(folder) == "精选集", "the folder page carries its title")
         precondition(BiliFav.decodeFolderInfo(#"{"code":-404}"#.data(using: .utf8)!) == nil, "a bodyless folder page reads nil")
 
-        // parseFid: pure digits pass through, the URL form picks media_id,
-        // mid= is the fallback spelling, whitespace trims.
         precondition(BiliFav.parseFid("654321") == "654321", "bare digits are a fid")
         precondition(BiliFav.parseFid(" https://space.bilibili.com/1/favlist?media_id=654321") == "654321", "the media_id query picks the fid")
-        precondition(BiliFav.parseFid("https://x.com/f?mid=987&foo=1") == "987", "mid= picks the fid and stops at &")
+        precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist?mid=987&fid=123&ftype=create") == "123")
+        precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist?mid=987") == nil)
         precondition(BiliFav.parseFid("  12345 ") == "12345", "whitespace trims before the digit check")
         precondition(BiliFav.parseFid("fav/654321") == nil, "a path without a query is not a fid")
         precondition(BiliFav.parseFid("media_id=abc") == nil, "a non-numeric value is not a fid")
