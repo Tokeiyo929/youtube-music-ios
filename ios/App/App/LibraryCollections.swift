@@ -341,7 +341,7 @@ struct HistoryPage: View {
         let current = player.track.bvid == row.bvid && row.cid == player.track.cid
         CollectionTrackRow(item: item, isCurrent: current,
                            removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
-            await player.playSearchResult(item, knownCID: row.cid)
+            await player.playSearchResult(item, knownCID: UInt64(row.cid))
         })
     }
 
