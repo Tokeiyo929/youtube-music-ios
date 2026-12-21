@@ -27,7 +27,11 @@
 
 [MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 将播放器放在根导航之上，首页、搜索和曲库保留各自的页面状态。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。竖屏时进度、播放控件、队列和歌词入口固定在底部。手机横屏空间足够时，左侧显示封面或视频以及队列和歌词入口，右侧独立滚动详情，进度与播放控件固定。宽屏平板可在右侧常驻队列。迷你播放器、主播放器和全屏视频共用播放按钮，失败时可直接重新连接。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。播放菜单保留当前会话的操作，长期偏好在播放设置中调整。
 
-队列浏览时，当前播放行位于列表顶部。滚出视野后可点“回到当前”，切歌时自动回到顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。随机播放沿用当前队列的一份顺序，[QueueOrder](../ios/App/App/PlaybackState.swift) 将播放位置映射到队列行。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。搜索、排序和多选在各自的操作状态下进行。曲库的播放历史、喜欢和收藏夹绑定由 [LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 负责。
+队列浏览时，当前播放行位于列表顶部。滚出视野后可点“回到当前”，切歌时自动回到顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。[PlaybackQueue.swift](../ios/App/App/PlaybackQueue.swift) 管理曲目、队列行 ID 和播放顺序。随机播放下拖动只改变播放顺序，去重时优先保留当前行，其余曲目保留播放顺序中第一次出现的分 P。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。长按非当前行进入多选，批量操作按队列行 ID 取出实际播放顺序中的曲目。从搜索进入多选时保留搜索词、筛选条件和结果，退出多选时保持键盘收起。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+
+播放页和队列行共用睡眠定时菜单。分钟定时只在最后 30 秒逐秒淡出。选择“播完本曲停止”会优先于单曲循环停止。选择“播完队列停止”会取消正在请求的自动加歌，保留已有队列和续播偏好。循环期间队列不会自然结束，关闭循环后到达队尾才停止。[InnerTune SleepTimer.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/SleepTimer.kt)
+
+曲库的播放历史、喜欢和收藏夹绑定由 [LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 负责。
 
 歌单管理和详情由 [PlaylistViews.swift](../ios/App/App/PlaylistViews.swift) 提供。当前页面通过 `playlistPickerHost` 展示加入歌单面板。单曲可以切换所属歌单，多选时在打开面板前就按显示顺序取出曲目，队列重排不影响本次保存。
 
@@ -47,7 +51,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 ## 下载、点赞与历史
 
-[AudioCache.swift](../ios/App/App/AudioCache.swift) 按视频和分 P 管理离线文件，容量清理、列表与播放提示共用一次目录扫描的结果。清空时取消下载和分析，等待中的批量下载在下一首开始前退出。响度和静音检测共用一次后台解码。播放计时器复用当前分 P 的静音区间，测量完成、删除缓存或切换开关后再读取。歌单备份、文件导入导出和本机播放次数同步从歌单管理进入。字幕登录在播放设置中。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
+[AudioCache.swift](../ios/App/App/AudioCache.swift) 按视频和分 P 管理离线文件，容量清理、列表与播放提示共用一次目录扫描的结果。清空时取消下载和分析，等待中的批量下载在下一首开始前退出。响度和静音检测共用一次后台解码。播放计时器复用当前分 P 的静音区间，测量完成、删除缓存或切换开关后再读取。歌单备份、文件导入导出和本机播放次数同步从歌单管理进入。字幕、评论和收藏共用“播放设置 → 账号”中的扫码登录。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
 
 手动下载与智能下载均按分 P 去重。点赞触发的智能下载遵循网络偏好，手动下载独立处理。清理孤儿缓存时先解析歌单中的 `bvid#cid=…` 引用。只要曲库、歌单、点赞、历史或队列仍引用该视频，就保留它的所有分 P。清理按实际成功删除的缓存组计数，最后刷新一次目录。
 
@@ -55,7 +59,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 [ListeningReport.swift](../ios/App/App/ListeningReport.swift) 用同一份本机数据生成统计和 CSV。每个视频只保留最近一次播放时间，日期分布无法还原全部播放事件。分钟数按已知时长和视频播放次数估算，同一视频有多个分 P 时优先用最近播放的分 P。删除历史不会删除累计次数。
 
-本机播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。播放全部和随机播放只取筛选后可播放的曲目，使用历史行对应的分 P。没有可播放结果时两个操作均禁用。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt) B 站账号历史按观看时间分页，搜索只筛选已加载的记录。切换到账号历史后，本机多选、删除、撤销和导出操作随本机列表退出。退出登录后只展示本机记录。
+本机播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。播放全部和随机播放只取筛选后可播放的曲目，使用历史行对应的分 P。没有可播放结果时两个操作均禁用。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
 ## 开源源码参考
 
@@ -65,7 +69,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 - InnerTune 将 `BottomSheetPlayer` 放在主导航之外，使用独立的展开和收起状态。队列入口属于播放器，队列内换曲保留队列界面。[MainActivity.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/MainActivity.kt) · [Queue.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Queue.kt)
 - InnerTune 通过 Media3 的播放顺序提供队列位置，随机模式下拖动只改变随机顺序。[PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt) · [Queue.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Queue.kt)
 - 队列中同一曲目可以出现多次，每次入队都有独立身份。点播和菜单操作按该身份定位，自动补歌或重排后保留仍可操作的多选项。参照 InnerTune 以 Media3 窗口身份维护队列行和选择的做法。[Queue.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Queue.kt)
-- 手动切歌按当前队列顺序前后移动，开启列表循环时才从一端接到另一端。队尾无下一曲时，播放页与锁屏同步禁用下一首。[PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt)
+- 手动切歌按当前队列顺序前后移动，单曲循环和列表循环下均可手动从队尾切到队首。播放超过三秒后点上一首会从当前曲首重播。队尾无下一曲时，播放页与锁屏同步禁用下一首。[PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt)
 - 队列参考 InnerTune 的快照结构。本项目仅恢复当前行，忽略旧快照中的曲内秒数。[PersistQueue.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/models/PersistQueue.kt)
 - InnerTune 将小窗播放控制与长期设置分别放在播放器和设置页中。[MiniPlayer.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/MiniPlayer.kt) · [PlayerMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/PlayerMenu.kt) · [PlayerSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/PlayerSettings.kt)
 - InnerTune 的搜索行分别处理点播和更多操作。搜索联想跟随最新输入。[OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [OnlineSearchSuggestionViewModel.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/viewmodels/OnlineSearchSuggestionViewModel.kt) 首屏和后续分页都按媒体 ID 去重，最佳匹配从首屏中单独展示。[OnlineSearchViewModel.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/viewmodels/OnlineSearchViewModel.kt)
@@ -76,4 +80,4 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 - Retro Music Player 分别处理自然结束和显式切歌，单曲循环仅在自然结束时复播。[MusicService.kt](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/41af88df479c9571592327d0ccc53901f6a67b6e/app/src/main/java/code/name/monkey/retromusic/service/MusicService.kt)
 - BBDown 分别读取 B 站 DASH 音频和视频轨，并在输出时合并两者。[BBDownMuxer.cs](https://github.com/nilaoda/BBDown/blob/259a5558cee0a349a7ebb60bd31e40c88e5bc1ed/BBDown/BBDownMuxer.cs)
 
-- [SubtitleSession.swift](../ios/App/App/SubtitleSession.swift) 负责字幕清单、主字幕和译文。切换分 P 会清空旧会话，切换语言可复用清单。缓存保存语言列表、主轨和已有译文。切换语言后按新选择加载，只有需要补译文时才重新请求已过期的字幕地址。B 站没有可用歌词时再查网易云。歌词偏移按分 P 保存，调整高亮和换行时刻，保留点击跳转的原始时间。歌词打开时定位到当前句。手动滚动会暂停跟随，停下四秒后自动回到当前句，也可直接点歌词跳转。字幕作为歌词来源时，只在需要时请求，并区分加载、空结果和请求失败。[InnerTune Lyrics.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/Lyrics.kt) · [ViMusic Lyrics.kt](https://github.com/vfsfitvnm/ViMusic/blob/6e83b8b83da13b0c275702a0d6d5bff78e24c07/app/src/main/kotlin/it/vfsfitvnm/vimusic/ui/screens/player/Lyrics.kt)
+- [SubtitleSession.swift](../ios/App/App/SubtitleSession.swift) 负责字幕清单、主字幕和译文。切换分 P 会清空旧会话，切换语言可复用清单。缓存保存语言列表、主轨和已有译文。切换语言后按新选择加载，只有需要补译文时才重新请求已过期的字幕地址。B 站没有可用歌词时再查网易云。歌词高亮、换行和点击跳转使用原始时间。歌词打开时定位到当前句。手动滚动会暂停跟随，停下四秒后自动回到当前句，也可直接点歌词跳转。字幕作为歌词来源时，只在需要时请求，并区分加载、空结果和请求失败。[InnerTune Lyrics.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/Lyrics.kt) · [ViMusic Lyrics.kt](https://github.com/vfsfitvnm/ViMusic/blob/6e83b8b83da13b0c275702a0d6d5bff78e24c07/app/src/main/kotlin/it/vfsfitvnm/vimusic/ui/screens/player/Lyrics.kt)
