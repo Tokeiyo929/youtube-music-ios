@@ -936,9 +936,7 @@ private struct SaveToPlaylistSheet: View {
                     if names.isEmpty && !query.isEmpty {
                         Text("没有匹配的歌单").foregroundStyle(.secondary)
                     }
-                    if case .toggle = request.mode {
-                        Button("新建歌单…") { isNewPlaylistPromptPresented = true }
-                    }
+                    Button("新建歌单…") { isNewPlaylistPromptPresented = true }
                 }
             }
             .navigationTitle("加入歌单")
@@ -951,16 +949,21 @@ private struct SaveToPlaylistSheet: View {
             .alert("新建歌单", isPresented: $isNewPlaylistPromptPresented) {
                 TextField("歌单名称", text: $newPlaylistName)
                 Button("创建") {
-                    if case .toggle(let item) = request.mode {
+                    switch request.mode {
+                    case .toggle(let item):
                         player.createPlaylist(named: newPlaylistName, item: item)
                         request.query = ""
+                    case .add(let tracks, let onFinish):
+                        player.createPlaylist(named: newPlaylistName, tracks: tracks)
+                        onFinish()
+                        dismiss()
                     }
                     newPlaylistName = ""
                 }
                 .disabled(newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("取消", role: .cancel) { newPlaylistName = "" }
             } message: {
-                Text("将该曲目加入新歌单")
+                Text("将所选歌曲加入新歌单")
             }
         }
     }

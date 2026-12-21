@@ -1,11 +1,10 @@
 import SwiftUI
 
 struct RelatedSongsView: View {
-    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var failedFor: String?
-    @State private var pending: BiliRelatedRow?
+    @State private var pending: (row: BiliRelatedRow, action: SearchVideoAction)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,11 +14,10 @@ struct RelatedSongsView: View {
         .foregroundStyle(.white)
         .background((player.themeColor ?? PlayerStyle.background).ignoresSafeArea())
         .onChange(of: player.track.bvid) { pending = nil }
-        .task(id: pending?.item.bvid) {
-            guard let row = pending else { return }
+        .task(id: pending?.row.item.bvid) {
+            guard let (row, action) = pending else { return }
             let pages = (try? await player.videoPages(row.item.bvid)) ?? []
-            guard !Task.isCancelled else { return }
-            await player.handleVideo(row.item, pages: pages, fallbackCID: row.cid, action: .open)
+            await player.handleVideo(row.item, pages: pages, fallbackCID: row.cid, action: action)
             if !Task.isCancelled { pending = nil }
         }
     }
@@ -31,69 +29,20 @@ struct RelatedSongsView: View {
                 ContentUnavailableView("暂无相关歌曲", systemImage: "sparkles.rectangle.stack")
             } else {
                 List(rows, id: \.item.bvid) { row in
-                    let opening = pending?.item.bvid == row.item.bvid
+                    let opening = pending?.row.item.bvid == row.item.bvid
                     Button {
-                        pending = row
+                        pending = (row, .open)
                     } label: {
                         TrackActionLabel(title: row.item.title, artist: row.item.author, artwork: row.item.pic,
                                          icon: "play.circle", pending: opening)
                     }
                     .buttonStyle(.plain)
                     .disabled(opening)
-                    // feat 341 行菜单八项: 338 搜索结果行同构 (cid 精确,
-                    // 队列动作走 handleVideo pages 空数组+fallbackCID 直传,
-                    // Smoke:10233 判例)。从头播放/复制进度链接/睡眠定时器
-                    // 挂播放位置语义不搬。
                     .contextMenu {
-                        if row.item.bvid != player.track.bvid {
-                            Button {
-                                Task { await player.handleVideo(row.item, pages: [], fallbackCID: row.cid, action: .next) }
-                            } label: {
-                                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                            }
+                        VideoMenuActions(item: row.item, track: nil, offersNext: row.item.bvid != player.track.bvid) {
+                            pending = (row, $0)
                         }
-                        Button {
-                            picker.present(.toggle(item: player.searchTrack(row.item, cid: row.cid, page: nil)))
-                        } label: {
-                            Label("加入歌单", systemImage: "music.note.list")
-                        }
-                        Button {
-                            Task { await player.handleVideo(row.item, pages: [], fallbackCID: row.cid, action: .append) }
-                        } label: {
-                            Label("加入队列", systemImage: "text.badge.plus")
-                        }
-                        Button {
-                            player.toggleLike(bvid: row.item.bvid, item: player.searchTrack(row.item, cid: row.cid, page: nil))
-                        } label: {
-                            Label(player.likedBvids.contains(row.item.bvid) ? "取消点赞" : "点赞",
-                                  systemImage: player.likedBvids.contains(row.item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        }
-                        Button {
-                            player.favToBilibili(bvid: row.item.bvid)
-                        } label: {
-                            Label(player.bilibiliFavBvids.contains(row.item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
-                                  systemImage: player.bilibiliFavBvids.contains(row.item.bvid) ? "star.fill" : "star")
-                        }
-                        let cacheTrack = player.searchTrack(row.item, cid: row.cid, page: nil)
-                        let cached = player.isAudioCached(cacheTrack)
-                        let downloading = player.isDownloading(cacheTrack)
-                        Button {
-                            Task { await player.downloadSearchResult(row.item, cid: row.cid, page: nil) }
-                        } label: {
-                            Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
-                                  systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
-                        }
-                        .disabled(cached || downloading)
-                        Button {
-                            player.copyTrackLink(TrackLink.url(for: row.item.bvid, page: nil))
-                        } label: {
-                            Label("复制链接", systemImage: "link")
-                        }
-                        Button {
-                            UIApplication.shared.open(TrackLink.url(for: row.item.bvid, page: nil))
-                        } label: {
-                            Label("在B站打开", systemImage: "safari")
-                        }
+                        .disabled(opening)
                     }
                     .listRowBackground(Color.clear)
                 }

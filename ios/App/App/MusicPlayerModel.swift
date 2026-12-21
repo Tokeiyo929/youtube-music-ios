@@ -2568,19 +2568,6 @@ final class MusicPlayerModel {
         }
     }
 
-    /// feat 338 搜索结果行长按菜单「立即缓存」: 搜索行 cid 常未知
-    /// (只有收藏夹行带已知 cid), 而 AudioCache.download 的 cid 门对
-    /// 0 恒拒且记失败——先 resolveCID 再落盘, 与 playSearchResult 同
-    /// 一解析链 (库行命中即零网络)。解析失败回执同面。
-    func downloadSearchResult(_ item: BiliSearchItem, cid: UInt64?, page: Int? = nil) async {
-        guard let resolved = await resolveCID(item, knownCID: cid) else {
-            note("no cid for \(item.bvid)")
-            showAppendToast("无法缓存这首歌")
-            return
-        }
-        downloadTracks([searchTrack(item, cid: resolved, page: page)])
-    }
-
     private func resolveCID(_ item: BiliSearchItem, knownCID: UInt64?) async -> UInt64? {
         if let knownCID, knownCID != 0 { return knownCID }
         if let cached = libraryTrack(bvid: item.bvid), cached.cid != 0 { return cached.cid }
@@ -3491,10 +3478,10 @@ final class MusicPlayerModel {
     /// Like toggle from the queue row's long-press menu: flips any queue
     /// track, not just the playing one (YouTube Music's Up Next row menu).
     /// Same store, same Smart Downloads bump as the playing-row button.
-    func toggleLike(bvid: String, item: DemoTrack? = nil) {
+    func toggleLike(bvid: String, item: DemoTrack? = nil, title: String? = nil) {
         let target = item ?? (bvid == track.bvid ? track : historyTrack(bvid: bvid))
             ?? libraryTrack(bvid: bvid) ?? queue.first { $0.bvid == bvid }
-        let liked = LocalLikeStore.toggle(bvid, title: target?.title)
+        let liked = LocalLikeStore.toggle(bvid, title: title ?? target?.title)
         likedBvids = LocalLikeStore.liked()
         // 同单赞路径的①指令账目卫生：本地取消即摘账目。
         if !liked { LocalLikeStore.dropSynced(bvid) }

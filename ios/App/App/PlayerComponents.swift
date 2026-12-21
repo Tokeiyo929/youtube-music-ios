@@ -953,7 +953,7 @@ struct CoverZoomViewer: View {
 }
 
 struct TrackMenuActions: View {
-    enum Context { case standard, queue, cache }
+    enum Context { case standard, queue, cache, collection }
 
     @Environment(MusicPlayerModel.self) private var player
     @Environment(PlaylistPicker.self) private var picker
@@ -990,12 +990,13 @@ struct TrackFeedbackActions: View {
     @Environment(MusicPlayerModel.self) private var player
     let bvid: String
     let track: DemoTrack?
+    var title: String? = nil
 
     var body: some View {
         let liked = player.likedBvids.contains(bvid)
         let saved = player.bilibiliFavBvids.contains(bvid)
         Button {
-            player.toggleLike(bvid: bvid, item: track)
+            player.toggleLike(bvid: bvid, item: track, title: title)
         } label: {
             Label(liked ? "取消点赞" : "点赞", systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
         }

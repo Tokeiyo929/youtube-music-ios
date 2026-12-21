@@ -1,9 +1,21 @@
 import SwiftUI
 
+private extension Binding where Value == Set<String> {
+    func membership(of bvid: String) -> Binding<Bool> {
+        Binding<Bool>(
+            get: { wrappedValue.contains(bvid) },
+            set: { selected in
+                if selected { wrappedValue.insert(bvid) } else { wrappedValue.remove(bvid) }
+            }
+        )
+    }
+}
+
 struct HistoryPage: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var pageDetail: PagesSheetData?
     // Feature 110's bucketing granularity, persisted like YTM remembers
     // your last History view; the smoke probe writes this key directly and
     // re-presents the page so the first render shows the new bucketing.
@@ -107,6 +119,7 @@ struct HistoryPage: View {
                     ContentUnavailableView.search(text: term)
                 }
             }
+            .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
             .searchable(text: $query, prompt: "搜索播放历史")
             .navigationTitle("播放历史")
             .navigationBarTitleDisplayMode(.inline)
@@ -295,12 +308,7 @@ struct HistoryPage: View {
     @ViewBuilder
     private func historyRow(_ bvid: String, title: String?, cover: String?) -> some View {
         let cid = player.recentParts[bvid]
-        let checked = Binding<Bool>(
-            get: { selection.contains(bvid) },
-            set: { value in
-                if value { selection.insert(bvid) } else { selection.remove(bvid) }
-            }
-        )
+        let checked = $selection.membership(of: bvid)
         if let index = player.libraryIndex(bvid: bvid, cid: cid) {
             let interaction: QueueRow.Interaction = isSelecting
                 ? .select(checked: checked.wrappedValue, toggle: { checked.wrappedValue.toggle() })
@@ -312,9 +320,14 @@ struct HistoryPage: View {
             let item = BiliSearchItem(bvid: bvid, title: title ?? bvid, author: "",
                                       durationSeconds: 0, pic: cover.flatMap(BiliSearch.httpsPic), play: 0)
             let current = player.track.bvid == bvid && (cid == nil || cid == player.track.cid)
-            CollectionTrackRow(item: item, isCurrent: current, selection: isSelecting ? checked : nil,
+            let track = cid.map { player.searchTrack(item, cid: $0, page: nil) }
+            CollectionTrackRow(item: item, track: track, isCurrent: current, selection: isSelecting ? checked : nil,
                                removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
-                await player.playSearchResult(item, knownCID: cid)
+                if let cid {
+                    await player.playSearchResult(item, knownCID: cid)
+                } else {
+                    await player.resolveVideo(item, action: .open) { pageDetail = $0 }
+                }
             }, remove: {
                 player.removePlayHistory(bvid: bvid)
             })
@@ -332,10 +345,10 @@ struct HistoryPage: View {
     @ViewBuilder
     private func biliRow(_ row: BiliHistory.Row) -> some View {
         let item = row.searchItem
-        let current = player.track.bvid == row.bvid && row.cid == player.track.cid
-        CollectionTrackRow(item: item, isCurrent: current,
+        let track = player.searchTrack(item, cid: UInt64(row.cid), page: nil)
+        CollectionTrackRow(item: item, track: track, isCurrent: player.track.mediaID == track.mediaID,
                            removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
-            await player.playSearchResult(item, knownCID: UInt64(row.cid))
+            await player.playSearchResult(item, knownCID: track.cid)
         })
     }
 
@@ -407,6 +420,7 @@ struct SavedTracksPage: View {
     // toggle checkmarks in selection mode instead of playing, and the
     // bottom bar sweeps the checked rows out of the likes in one batch.
     @State private var query = ""
+    @State private var pageDetail: PagesSheetData?
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
 
@@ -415,7 +429,7 @@ struct SavedTracksPage: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
             let track = player.libraryTrack(bvid: bvid)
-            let title = track.map { player.displayName(for: $0) } ?? LocalLikeStore.title(for: bvid) ?? bvid
+            let title = track?.title ?? LocalLikeStore.title(for: bvid)
             return (title: title, artist: track?.artist ?? "")
         }
         let tracks = player.libraryIndices(for: matches).map { player.libraryTracks[$0] }.filter(\.hasPlaybackSource)
@@ -442,6 +456,7 @@ struct SavedTracksPage: View {
                     ContentUnavailableView.search(text: term)
                 }
             }
+            .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
             .searchable(text: $query, prompt: "搜索喜欢的歌曲")
             .navigationTitle("喜欢的歌曲")
             .navigationBarTitleDisplayMode(.inline)
@@ -563,16 +578,17 @@ struct SavedTracksPage: View {
 
     private func savedRow(_ bvid: String, tracks: [DemoTrack]) -> some View {
         let track = player.libraryTrack(bvid: bvid)
-        let title = track.map { player.displayName(for: $0) } ?? LocalLikeStore.title(for: bvid)
+        let title = track?.title ?? LocalLikeStore.title(for: bvid)
         let item = BiliSearchItem(bvid: bvid, title: title, author: track?.artist ?? "",
                                   durationSeconds: 0, pic: track?.artworkURL, play: 0)
         let current = track.map { player.track.mediaID == $0.mediaID } ?? (player.track.bvid == bvid)
-        return CollectionTrackRow(item: item, isCurrent: current,
+        let checked = $selection.membership(of: bvid)
+        return CollectionTrackRow(item: item, track: track, isCurrent: current, selection: isSelecting ? checked : nil,
                                   removeTitle: "从喜欢的歌曲移出", removeIcon: "heart.slash", play: {
             if let start = tracks.firstIndex(where: { $0.bvid == bvid }) {
                 await player.selectListRow(at: start, in: tracks, origin: "喜欢的歌曲")
             } else {
-                await player.playSearchResult(item)
+                await player.resolveVideo(item, action: .open) { pageDetail = $0 }
             }
         }, remove: {
             if player.likedBvids.contains(bvid) { player.toggleLike(bvid: bvid) }
@@ -581,10 +597,10 @@ struct SavedTracksPage: View {
 }
 
 private struct CollectionTrackRow: View {
-    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     @State private var pending = false
     let item: BiliSearchItem
+    let track: DemoTrack?
     let isCurrent: Bool
     var selection: Binding<Bool>? = nil
     let removeTitle: String
@@ -653,70 +669,42 @@ private struct CollectionTrackRow: View {
             .disabled(isWaiting)
             .accessibilityHint(selection == nil ? (isActive && player.isPlaying ? "暂停" : "播放") : "切换选择")
             .accessibilityAddTraits(selection?.wrappedValue == true ? .isSelected : [])
+            .contextMenu {
+                if selection == nil { actions }
+            }
 
             if selection == nil {
                 Menu {
-                    // feat 336 行菜单补全: QueueRow.rowActions 的精选面对齐
-                    // (从头播放/下一首播放/复制进度链接/睡眠定时器不搬——它们
-                    // 挂播放位置或播放器级语义, 回退行没有曲库锚)。喜欢页行
-                    // 必然命中取消点赞=原移出动作, 菜单与行尾按钮并存。
-                    // DemoTrack 锚: libraryTrack 曲库命中优先, 338 searchTrack 同款
-                    // (cid 0=挂载时解析, 零网络)。
-                    let track = player.searchTrack(item, cid: 0, page: nil)
-                    Button {
-                        picker.present(.toggle(item: track))
-                    } label: {
-                        Label("加入歌单", systemImage: "music.note.list")
-                    }
-                    Button {
-                        player.appendToQueue([track])
-                    } label: {
-                        Label("加入队列", systemImage: "text.badge.plus")
-                    }
-                    Button {
-                        player.toggleLike(bvid: item.bvid, item: track)
-                    } label: {
-                        Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
-                              systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    }
-                    Button {
-                        player.favToBilibili(bvid: item.bvid)
-                    } label: {
-                        Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
-                              systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
-                    }
-                    let cached = player.isAudioCached(track)
-                    let downloading = player.isDownloading(track)
-                    Button {
-                        player.downloadTracks([track])
-                    } label: {
-                        Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
-                              systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
-                    }
-                    .disabled(cached || downloading)
-                    Button {
-                        player.copyTrackLink(track.bilibiliURL)
-                    } label: {
-                        Label("复制链接", systemImage: "link")
-                    }
-                    Button {
-                        UIApplication.shared.open(track.bilibiliURL)
-                    } label: {
-                        Label("在B站打开", systemImage: "safari")
-                    }
-                    removeAction
+                    actions
                 } label: {
                     Image(systemName: "ellipsis")
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .disabled(pending)
                 .accessibilityLabel("\(title)的更多操作")
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if selection == nil { removeAction }
         }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if let track {
+            TrackMenuActions(track: track, context: .collection)
+        } else {
+            VideoMenuActions(item: item, track: nil, offersNext: false) { action in
+                pending = true
+                Task {
+                    defer { pending = false }
+                    await player.resolveVideo(item, action: action)
+                }
+            }
+        }
+        removeAction
     }
 
     @ViewBuilder

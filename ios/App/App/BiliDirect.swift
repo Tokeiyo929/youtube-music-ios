@@ -928,7 +928,7 @@ extension BiliSeasonSummary {
 /// 入口由调用侧判 count > 1。行宽容化同合集剧集：字段全 try?，init
 /// 对任何元素形状都不抛——坏行落全零值，由 BiliVideoDetail 侧按
 /// cid/时长门卫丢弃而不是炸整个数组解码。
-struct BiliPage: Equatable, Decodable {
+struct BiliPage: Hashable, Decodable {
     /// 页序号（view 的 page 字段），sheet 行 id 与 "P{n}" 兜底标题用。
     let page: Int
     let cid: UInt64
