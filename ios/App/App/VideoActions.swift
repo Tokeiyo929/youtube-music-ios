@@ -165,9 +165,9 @@ extension MusicPlayerModel {
             if track.bvid == item.bvid, track.cid == cid {
                 if let link {
                     if let seconds = link.startAt { seek(to: seconds) }
-                    remotePlay()
+                    if !isPlaying { toggleCurrentTrack() }
                 } else {
-                    togglePlayback()
+                    toggleCurrentTrack()
                 }
             } else {
                 await playSearchResult(item, knownCID: cid, startAt: link?.startAt)

@@ -1179,13 +1179,13 @@ struct MusicHomeView: View {
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
                     .accessibilityValue(player.isShuffle ? "开启" : "关闭")
-                controlButton("backward.end.fill", label: "上一首") { Task { await player.skipBackward() } }
+                controlButton("backward.end.fill", label: "上一首") { player.skipBackward() }
                 Spacer(minLength: 4)
                 PlaybackToggleButton(model: player, size: compact ? 56 : 76, iconSize: compact ? 24 : 32,
                                      tint: PlayerStyle.background, background: .white)
                 Spacer(minLength: 4)
                 controlButton("forward.end.fill", label: "下一首", active: player.canSkipForward) {
-                    Task { await player.skipForward() }
+                    player.skipForward()
                 }
                 .disabled(!player.canSkipForward)
                 controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }

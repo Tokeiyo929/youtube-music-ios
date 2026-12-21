@@ -535,7 +535,7 @@ private struct CollectionTrackRow: View {
                 }
                 lookup.cancel()
                 if isActive {
-                    player.togglePlayback()
+                    player.toggleCurrentTrack()
                 } else {
                     pending = true
                     Task {

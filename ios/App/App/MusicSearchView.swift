@@ -1665,7 +1665,7 @@ private struct RemoteTrackRow: View {
                 }
                 if isCurrent {
                     onCurrentTap?()
-                    player.togglePlayback()
+                    player.toggleCurrentTrack()
                 } else {
                     perform(.open)
                 }

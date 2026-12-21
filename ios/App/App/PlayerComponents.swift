@@ -304,18 +304,20 @@ struct PlaybackToggleButton: View {
     var tint: Color = .primary
     var background: Color = .clear
 
-    private var symbol: String {
-        if model.isResolveFailed { return "arrow.clockwise" }
-        return model.isPlaying ? "pause.fill" : "play.fill"
+    private var action: (symbol: String, label: String) {
+        if model.isResolveFailed { return ("arrow.clockwise", "重新连接") }
+        if model.queueEnded { return ("arrow.counterclockwise", "重新播放队列") }
+        return model.isPlaying ? ("pause.fill", "暂停") : ("play.fill", "播放")
     }
 
     var body: some View {
+        let action = action
         Button {
             Haptics.tap()
             model.togglePlayback()
         } label: {
             ZStack {
-                Image(systemName: symbol)
+                Image(systemName: action.symbol)
                     .font(.system(size: iconSize, weight: .semibold))
                 if model.isBuffering {
                     ProgressView()
@@ -330,7 +332,7 @@ struct PlaybackToggleButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(model.isResolveFailed ? "重新连接" : (model.isPlaying ? "暂停" : "播放"))
+        .accessibilityLabel(action.label)
         .accessibilityValue(model.isBuffering ? "缓冲中" : "")
     }
 }

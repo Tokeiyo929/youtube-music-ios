@@ -95,6 +95,7 @@ final class MusicPlayerModel {
     }
     private(set) var progress: Double = 0
     private(set) var isPlaying = false
+    private(set) var queueEnded = false
     private(set) var duration = DemoTrack.bilibiliSample.duration
     private(set) var currentLyricIndex = 0
     var presentedSheet: PlayerSheet? {
@@ -553,8 +554,8 @@ final class MusicPlayerModel {
     func applyActivityCommand(_ command: ActivityCommand) {
         switch command {
         case .playPause: togglePlayback()
-        case .next: Task { await skipForward() }
-        case .prev: Task { await skipBackward() }
+        case .next: skipForward()
+        case .prev: skipBackward()
         case .play: remotePlay()
         case .pause: remotePause()
         case .like: toggleLike()
@@ -824,6 +825,7 @@ final class MusicPlayerModel {
 
     private func failPlayback() {
         if restorePreviousMode() { return }
+        queueEnded = false
         let shouldAdvance = isPlaying && pathIsAvailable && sleepTimer != .afterTrack
         let resumeOnRecovery = isNetworkResumeOn && !pathIsAvailable && sleepTimer != .afterTrack
         if isPlaying { pausePlayback(resumeOn: resumeOnRecovery ? .network : nil) }
@@ -885,6 +887,7 @@ final class MusicPlayerModel {
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
         trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
+        queueEnded = false
         modeFallback = nil
         cancelPlaybackRequest()
         cancelStreamLoad()
@@ -1023,11 +1026,19 @@ final class MusicPlayerModel {
     }
 
     func togglePlayback() {
+        if queueEnded && playbackOrder.position > 0 {
+            startTrack(at: playbackOrder.indices[0])
+        } else {
+            toggleCurrentTrack()
+        }
+    }
+
+    func toggleCurrentTrack() {
         cancelPlaybackRequest()
         if isPlaying {
             pausePlayback()
         } else {
-            if progress >= 1 { seek(to: 0) }
+            if queueEnded || progress >= 1 { seek(to: 0) }
             let retry = isResolveFailed
             if retry {
                 isResolveFailed = false
@@ -1081,17 +1092,17 @@ final class MusicPlayerModel {
 
     var canSkipForward: Bool { playbackOrder.manualNext(repeatMode) != nil }
 
-    func skipForward() async {
+    func skipForward() {
         guard let next = playbackOrder.manualNext(repeatMode) else { return }
-        await play(at: next)
+        startTrack(at: next)
     }
 
-    func skipBackward() async {
+    func skipBackward() {
         guard livePlaybackSeconds <= 3, let previous = playbackOrder.previous(repeatMode) else {
             restartTrack()
             return
         }
-        await play(at: previous)
+        startTrack(at: previous)
     }
 
     /// feat 93: 播放控制 Widget 的命令落地 (YTM widget transport tap)。
@@ -1120,9 +1131,9 @@ final class MusicPlayerModel {
         case .playPause:
             togglePlayback()
         case .next:
-            Task { await skipForward() }
+            skipForward()
         case .previous:
-            Task { await skipBackward() }
+            skipBackward()
         case .track(let bvid, let cid, let t):
             Task { await acceptSpotlight(bvid: bvid, cid: cid, title: "", seekSeconds: t) }
         }
@@ -1155,7 +1166,7 @@ final class MusicPlayerModel {
     func playQueueRow(_ id: UUID) async {
         guard let index = queueIndex(for: id) else { return }
         if index == queueIndex {
-            togglePlayback()
+            toggleCurrentTrack()
         } else {
             await play(at: index)
         }
@@ -1191,6 +1202,7 @@ final class MusicPlayerModel {
     }
 
     private func queueChanged(undo: QueueUndo? = nil, orderOnly: Bool = false) {
+        queueEnded = false
         queueRevision += 1
         queueUndoSnapshot = undo
         if orderOnly {
@@ -1267,8 +1279,8 @@ final class MusicPlayerModel {
     func handleKeyboard(_ action: KeyboardAction) {
         switch action {
         case .playPause: togglePlayback()
-        case .skipPrevious: Task { await skipBackward() }
-        case .skipNext: Task { await skipForward() }
+        case .skipPrevious: skipBackward()
+        case .skipNext: skipForward()
         case .toggleRepeat: cycleRepeatMode()
         case .toggleShuffle: toggleShuffle()
         case .toggleQueue: setSheet(.queue, isPresented: presentedSheet?.id != PlayerSheet.queue.id)
@@ -1306,7 +1318,7 @@ final class MusicPlayerModel {
         let sameQueue = queue.elementsEqual(rows) { $0.mediaID == $1.mediaID }
         let current = sameQueue ? index == queueIndex : rows[index].mediaID == track.mediaID
         if current {
-            togglePlayback()
+            toggleCurrentTrack()
         } else if sameQueue && origin == queueOrigin {
             await play(at: index)
         } else {
@@ -1316,7 +1328,7 @@ final class MusicPlayerModel {
 
     func playLibraryTrack(_ track: DemoTrack) async {
         if !queue.isEmpty, self.track.mediaID == track.mediaID {
-            togglePlayback()
+            toggleCurrentTrack()
         } else if let index = queue.firstIndex(where: { $0.mediaID == track.mediaID }) {
             await play(at: index)
         } else {
@@ -1346,14 +1358,19 @@ final class MusicPlayerModel {
         LocalQueueStore.saveOrigin(origin)
         if keepPlaying {
             if let seconds { seek(to: seconds) }
-            if !isPlaying { togglePlayback() }
+            if !isPlaying { toggleCurrentTrack() }
         } else {
             await play(at: index, startAt: seconds)
         }
     }
 
     func play(at index: Int, startAt seconds: Double? = nil, fadeIn: Bool = false) async {
-        guard queue.indices.contains(index) else { return }
+        await startTrack(at: index, startAt: seconds, fadeIn: fadeIn)?.value
+    }
+
+    @discardableResult
+    private func startTrack(at index: Int, startAt seconds: Double? = nil, fadeIn: Bool = false) -> Task<Void, Never>? {
+        guard queue.indices.contains(index) else { return nil }
         selectQueueIndex(index)
         prepareTrack(queue[index], fadeIn: fadeIn)
         rememberTracks([track])
@@ -1361,7 +1378,7 @@ final class MusicPlayerModel {
         if let seconds { seek(to: seconds) }
         startPlayback()
         updateNowPlaying()
-        await requestStreams()?.value
+        return requestStreams()
     }
 
     /// Display read for the play tally; @Observable tracks the playCounts
@@ -3577,8 +3594,14 @@ final class MusicPlayerModel {
         let fadeIn = trackFade == .falling
         pausePlayback(atEnd: true)
         countedSelection = nil
-        if sleepTimer.stopsAtTrackEnd(next: playbackOrder.automaticNext(repeatMode)) {
+        let next = playbackOrder.automaticNext(repeatMode)
+        if sleepTimer.stopsAtTrackEnd(next: next) {
+            queueEnded = sleepTimer == .afterQueue
             setSleepTimer(.off)
+            return
+        }
+        if next == nil && !isRadioOn {
+            queueEnded = true
             return
         }
         if repeatMode == .one {
@@ -3616,9 +3639,12 @@ final class MusicPlayerModel {
             }
             // The user can change the timer while recommendations load.
             if sleepTimer.stopsAtTrackEnd(next: next) {
+                queueEnded = sleepTimer == .afterQueue
                 setSleepTimer(.off)
             } else if let next {
                 await play(at: next, fadeIn: fadeIn)
+            } else {
+                queueEnded = true
             }
         }
     }
@@ -3780,6 +3806,7 @@ final class MusicPlayerModel {
 
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
+        queueEnded = false
         let target = max(seconds, 0)
         if duration == 0, target > 0 {
             requestedStartTime = target
@@ -3821,7 +3848,7 @@ final class MusicPlayerModel {
 
     func restartTrack() {
         seek(to: 0)
-        if !isPlaying { togglePlayback() }
+        if !isPlaying { toggleCurrentTrack() }
     }
 
     private var activePlayer: AVPlayer { mode == .audio ? audioPlayer : videoPlayer }
@@ -7509,11 +7536,11 @@ extension MusicPlayerModel {
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in await self?.skipForward() }
+            Task { @MainActor in self?.skipForward() }
             return .success
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in await self?.skipBackward() }
+            Task { @MainActor in self?.skipBackward() }
             return .success
         }
         syncNextTrackCommand()

@@ -75,7 +75,7 @@ struct ArtworkGestures: View {
                 let dx = value.translation.width
                 guard !pinching, horizontal == true, abs(dx) > 42,
                       abs(dx) > abs(value.translation.height) else { return }
-                Task { dx < 0 ? await player.skipForward() : await player.skipBackward() }
+                if dx < 0 { player.skipForward() } else { player.skipBackward() }
             }
     }
 
