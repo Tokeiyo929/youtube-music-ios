@@ -726,10 +726,7 @@ struct QueueRow: View {
         HStack(spacing: 4) {
             if case let .queue(select?) = interaction {
                 playButton(isCurrent: isCurrent)
-                    .highPriorityGesture(LongPressGesture().onEnded { _ in
-                        Haptics.tap()
-                        select()
-                    })
+                    .selectTrackOnHold(select)
             } else if showsMenuButton {
                 playButton(isCurrent: isCurrent)
                     .contextMenu { rowActions(isCurrent: isCurrent) }

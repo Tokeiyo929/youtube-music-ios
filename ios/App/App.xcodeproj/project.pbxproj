@@ -16,6 +16,7 @@
 		AACC0200000000000000000E /* LibraryCollections.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000E /* LibraryCollections.swift */; };
 		AACC0200000000000000000F /* PlaylistViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000F /* PlaylistViews.swift */; };
 		AACC02000000000000000008 /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000008 /* MusicSearchView.swift */; };
+		45CA48EF6694446F8DDAD712 /* SelectableTrackRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45CA48EF6694446F8DDAD711 /* SelectableTrackRow.swift */; };
 		BD42935E8DB35696B13A69C2 /* PlaylistPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD42935E8DB35696B13A69C1 /* PlaylistPicker.swift */; };
 		4CA4B55887D1480C9430F7B2 /* SearchHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA4B55887D1480C9430F7B1 /* SearchHistory.swift */; };
 		4CA4B55887D1480C9430F7C2 /* UndoWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA4B55887D1480C9430F7C1 /* UndoWindow.swift */; };
@@ -99,6 +100,7 @@
 		AACC0100000000000000000E /* LibraryCollections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCollections.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000F /* PlaylistViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistViews.swift; sourceTree = "<group>"; };
 		AACC01000000000000000008 /* MusicSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSearchView.swift; sourceTree = "<group>"; };
+		45CA48EF6694446F8DDAD711 /* SelectableTrackRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectableTrackRow.swift; sourceTree = "<group>"; };
 		BD42935E8DB35696B13A69C1 /* PlaylistPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistPicker.swift; sourceTree = "<group>"; };
 		4CA4B55887D1480C9430F7B1 /* SearchHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchHistory.swift; sourceTree = "<group>"; };
 		4CA4B55887D1480C9430F7C1 /* UndoWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UndoWindow.swift; sourceTree = "<group>"; };
@@ -199,6 +201,7 @@
 				AACC0100000000000000000F /* PlaylistViews.swift */,
 				99FEED00000000000000FEE9 /* HomeFeedView.swift */,
 				AACC01000000000000000008 /* MusicSearchView.swift */,
+				45CA48EF6694446F8DDAD711 /* SelectableTrackRow.swift */,
 				BD42935E8DB35696B13A69C1 /* PlaylistPicker.swift */,
 				4CA4B55887D1480C9430F7B1 /* SearchHistory.swift */,
 				4CA4B55887D1480C9430F7C1 /* UndoWindow.swift */,
@@ -356,6 +359,7 @@
 				AACC0200000000000000000F /* PlaylistViews.swift in Sources */,
 				99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */,
 				AACC02000000000000000008 /* MusicSearchView.swift in Sources */,
+				45CA48EF6694446F8DDAD712 /* SelectableTrackRow.swift in Sources */,
 				BD42935E8DB35696B13A69C2 /* PlaylistPicker.swift in Sources */,
 				4CA4B55887D1480C9430F7B2 /* SearchHistory.swift in Sources */,
 				4CA4B55887D1480C9430F7C2 /* UndoWindow.swift in Sources */,

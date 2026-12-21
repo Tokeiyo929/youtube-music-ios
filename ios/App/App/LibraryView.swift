@@ -30,23 +30,11 @@ struct LibraryView: View {
                         ContentUnavailableView("没有符合条件的歌曲", systemImage: "music.note")
                     }
                     ForEach(tracks, id: \.mediaID) { track in
-                        LibraryRowButton(
-                            track: track,
-                            isSelecting: isSelecting,
-                            isChecked: checked.contains(track.mediaID),
-                            onToggle: {
-                                if selection.remove(track.mediaID) == nil { selection.insert(track.mediaID) }
-                            },
-                            onPlay: {
-                                if let start = tracks.firstIndex(where: { $0.mediaID == track.mediaID }) {
-                                    Task { await player.selectListRow(at: start, in: tracks) }
-                                }
-                            },
-                            onEnterSelection: {
-                                selection = [track.mediaID]
-                                isSelecting = true
-                            }
-                        )
+                        SelectableTrackRow(track: track, tracks: tracks, selection: $selection,
+                                           isSelecting: isSelecting) {
+                            isSelecting = true
+                        }
+                        .padding(.trailing, letters.isEmpty ? 0 : 12)
                     }
                 } header: {
                     // feat 256: multiselect controls left the section
@@ -252,51 +240,6 @@ struct LibraryView: View {
     private func exitSelection() {
         isSelecting = false
         selection.removeAll()
-    }
-}
-
-private struct LibraryRowButton: View {
-    @Environment(MusicPlayerModel.self) private var player
-    let track: DemoTrack
-    let isSelecting: Bool
-    let isChecked: Bool
-    let onToggle: () -> Void
-    let onPlay: () -> Void
-    let onEnterSelection: () -> Void
-
-    var body: some View {
-        let isCurrent = player.track.mediaID == track.mediaID
-        Button(action: isSelecting ? onToggle : onPlay) {
-            HStack(spacing: 10) {
-                if isSelecting {
-                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(isChecked ? Color.primary : Color.secondary)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(1)
-                    Text("\(track.artist) · \(PlaybackState.clockText(track.duration)) · \(player.playCount(for: track.bvid)) 次")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if !isSelecting && isCurrent { CurrentTrackIndicator() }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits((isSelecting ? isChecked : isCurrent) ? [.isSelected] : [])
-        .contextMenu {
-            if !isSelecting {
-                TrackMenuActions(track: track)
-                Button(action: onEnterSelection) {
-                    Label("多选", systemImage: "checkmark.circle")
-                }
-            }
-        }
     }
 }
 

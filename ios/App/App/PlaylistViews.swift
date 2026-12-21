@@ -742,7 +742,11 @@ struct PlaylistDetailView: View {
                     ContentUnavailableView(query.isEmpty ? "歌单暂无歌曲" : "没有匹配的歌曲", systemImage: "music.note")
                 }
                 ForEach(visible, id: \.mediaID) { item in
-                    trackRow(item, tracks: tracks, checked: checked)
+                    SelectableTrackRow(track: item, tracks: tracks, selection: $selection,
+                                       isSelecting: isSelecting, isReordering: isReordering, playlist: name,
+                                       dismissKeyboard: { searchFocused = false }) {
+                        isSelecting = true
+                    }
                 }
                 .onMove(perform: isReordering ? moveTracks : nil)
             }
@@ -1000,75 +1004,6 @@ struct PlaylistDetailView: View {
         }
     }
 
-    private func trackRow(_ item: DemoTrack, tracks: [DemoTrack], checked: Set<DemoTrack.MediaID>) -> some View {
-        let isCurrent = item.mediaID == player.track.mediaID && !player.queue.isEmpty
-        let isChecked = checked.contains(item.mediaID)
-        return Button {
-            if isSelecting {
-                if selection.remove(item.mediaID) == nil { selection.insert(item.mediaID) }
-                return
-            }
-            searchFocused = false
-            if let start = tracks.firstIndex(where: { $0.mediaID == item.mediaID }) {
-                Task { await player.selectListRow(at: start, in: tracks, origin: name) }
-            }
-        } label: {
-            HStack(spacing: 12) {
-                if isSelecting {
-                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(isChecked ? Color.primary : Color.secondary)
-                } else if isCurrent {
-                    CurrentTrackIndicator()
-                } else {
-                    Image(systemName: "music.note").foregroundStyle(.secondary).frame(width: 20)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(item.title)
-                            .font(isCurrent ? .body.bold() : .body)
-                            .lineLimit(1)
-                        if let badge = TrackVersion(raw: item.version) {
-                            Text(badge.label)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Text(item.artist)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                if player.isAudioCached(item) {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isReordering)
-        .accessibilityAddTraits((isSelecting ? isChecked : isCurrent) ? [.isSelected] : [])
-        .contextMenu {
-            if !isSelecting && !isReordering {
-                TrackMenuActions(track: item)
-                Button {
-                    searchFocused = false
-                    selection = [item.mediaID]
-                    isSelecting = true
-                } label: {
-                    Label("多选", systemImage: "checkmark.circle")
-                }
-                Button(role: .destructive) {
-                    player.removePlaylistTracks(name: name, ids: [item.mediaID])
-                } label: {
-                    Label("从歌单移除", systemImage: "minus.circle")
-                }
-            }
-        }
-    }
-
     private func transfer(_ tracks: [DemoTrack], action: PlaylistPicker.Transfer.Action) {
         picker.present(.transfer(.init(action: action, source: name, tracks: tracks, onFinish: exitSelection)))
     }
@@ -1081,67 +1016,6 @@ struct PlaylistDetailView: View {
     private func exitSelection() {
         isSelecting = false
         selection.removeAll()
-    }
-}
-
-/// Keep membership by media ID, but always play and enqueue in the displayed order.
-struct TrackSelectionBar<Extra: View>: View {
-    @Environment(MusicPlayerModel.self) private var player
-    let tracks: [DemoTrack]
-    let visibleIDs: Set<DemoTrack.MediaID>
-    @Binding var selection: Set<DemoTrack.MediaID>
-    let origin: String?
-    let onFinish: () -> Void
-    @ViewBuilder var extra: ([DemoTrack]) -> Extra
-
-    var body: some View {
-        let checked = selection.intersection(visibleIDs)
-        let allSelected = !visibleIDs.isEmpty && checked == visibleIDs
-        HStack {
-            Text("已选 \(checked.count)")
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-            Spacer()
-            Button(allSelected ? "取消全选" : "全选") {
-                selection = allSelected ? [] : visibleIDs
-            }
-            .disabled(visibleIDs.isEmpty)
-            Menu {
-                let chosen = tracks.filter { checked.contains($0.mediaID) }
-                Button {
-                    Task { await player.playTracks(chosen, origin: origin) }
-                    onFinish()
-                } label: {
-                    Label("播放选中", systemImage: "play.circle")
-                }
-                Button {
-                    player.appendToQueue(chosen)
-                    onFinish()
-                } label: {
-                    Label("加入队列", systemImage: "text.badge.plus")
-                }
-                Button {
-                    player.appendToQueue(chosen, next: true)
-                    onFinish()
-                } label: {
-                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                }
-                Button {
-                    player.likeTrackRows(chosen)
-                    onFinish()
-                } label: {
-                    Label("点赞", systemImage: "hand.thumbsup")
-                }
-                extra(chosen)
-            } label: {
-                Label("批量操作", systemImage: "ellipsis.circle")
-            }
-            .disabled(checked.isEmpty)
-        }
-        .buttonStyle(.bordered)
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
     }
 }
 
