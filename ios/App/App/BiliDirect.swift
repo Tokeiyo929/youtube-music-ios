@@ -1250,10 +1250,25 @@ enum BiliFav {
         return params
     }
 
-    /// 列表页解码:data.medias → [BiliSearchItem],data.info.media_count
-    /// → total(行数 0 + total>0 是降级信号,由调用方判读)。宽容 decode:
-    /// 缺行不炸,未登录/私夹回空数组是合法形状。
-    static func decodeMedias(_ data: Data) -> (items: [BiliSearchItem], total: Int)? {
+    struct Video {
+        let item: BiliSearchItem
+        let pageCount: Int?
+        let firstCID: UInt64?
+    }
+
+    static func pendingVideos(_ videos: [Video], existing: [String]) -> [Video] {
+        let counts = Set(existing).compactMap { PlaylistTrackReference($0) }
+            .reduce(into: [String: Int]()) { $0[$1.bvid, default: 0] += 1 }
+        var seen = Set<String>()
+        return videos.filter { video in
+            let id = video.item.bvid
+            guard seen.insert(id).inserted else { return false }
+            guard let count = counts[id], let total = video.pageCount else { return true }
+            return count < total
+        }
+    }
+
+    static func decodeMedias(_ data: Data) -> (items: [Video], total: Int)? {
         struct Media: Decodable {
             let bvid: String?
             let bv: String?
@@ -1262,6 +1277,9 @@ enum BiliFav {
             let duration: Int
             let cover: String?
             let type: Int
+            let page: Int?
+            let ugc: UGC?
+            struct UGC: Decodable { let first_cid: UInt64? }
             struct Upper: Decodable { let name: String? }
         }
         struct Info: Decodable { let title: String?; let media_count: Int? }
@@ -1271,10 +1289,10 @@ enum BiliFav {
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               let body = payload.data else { return nil }
-        let items = (body.medias ?? []).compactMap { m -> BiliSearchItem? in
+        let items = (body.medias ?? []).compactMap { m -> Video? in
             guard m.type == 2, let bvid = m.bvid ?? m.bv, !bvid.isEmpty,
                   m.duration > 0, let title = m.title, !title.isEmpty else { return nil }
-            return BiliSearchItem(
+            let item = BiliSearchItem(
                 bvid: bvid,
                 title: title,
                 author: m.upper?.name ?? "",
@@ -1282,6 +1300,7 @@ enum BiliFav {
                 pic: m.cover.flatMap(BiliSearch.httpsPic),
                 play: 0
             )
+            return Video(item: item, pageCount: m.page, firstCID: m.ugc?.first_cid)
         }
         return (items: items, total: body.info?.media_count ?? 0)
     }
@@ -1705,7 +1724,7 @@ final class BiliDirectClient {
     /// code 非 0 时换无签名裸腿重试一次。行数 0 + medias_count>0 是
     /// 降级信号（与 related/ranking 的空态契约一致），真空夹
     /// （medias_count==0）由调用方按"空收藏夹"提示。
-    func favFolderItems(fid: String, page: Int) async throws -> (items: [BiliSearchItem], total: Int) {
+    func favFolderItems(fid: String, page: Int) async throws -> (items: [BiliFav.Video], total: Int) {
         let cookie = try await realBuvidCookie()
         // 主腿：wbi 签名。
         let key = try await wbiKeyWithRefresh()

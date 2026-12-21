@@ -115,6 +115,31 @@ extension MusicPlayerModel {
         return MusicService.PlayingArchive(detail: nil, pages: pages).pages
     }
 
+    /// Resolve a small batch at a time while preserving the folder's video and part order.
+    func favoriteTracks(_ videos: [BiliFav.Video]) async -> [DemoTrack] {
+        await withTaskGroup(of: (Int, [DemoTrack]).self) { group in
+            var tracks = Array(repeating: [DemoTrack](), count: videos.count)
+            for (index, video) in videos.enumerated() {
+                if index >= 4, let (slot, rows) = await group.next() { tracks[slot] = rows }
+                if Task.isCancelled { break }
+                group.addTask { (index, await self.tracksForFavorite(video)) }
+            }
+            for await (slot, rows) in group { tracks[slot] = rows }
+            return tracks.flatMap { $0 }
+        }
+    }
+
+    private func tracksForFavorite(_ video: BiliFav.Video) async -> [DemoTrack] {
+        let item = video.item
+        if video.pageCount == 1, let cid = video.firstCID, cid != 0 {
+            return [searchTrack(item, cid: cid, page: nil)]
+        }
+        guard let pages = try? await videoPages(item.bvid), let first = pages.first else { return [] }
+        if pages.count == 1 { return [searchTrack(item, cid: first.cid, page: nil)] }
+        return PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
+                              pic: item.pic, pages: pages).tracks(using: self)
+    }
+
     func appendVideo(_ item: BiliSearchItem) async {
         let pages = (try? await videoPages(item.bvid)) ?? []
         await handleVideo(item, pages: pages, fallbackCID: nil, action: .enqueue(next: false))

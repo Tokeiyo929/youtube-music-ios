@@ -1153,7 +1153,7 @@ struct CorePlaybackTests {
         }
         precondition(decoded.total == 7, "media_count rides as the total")
         precondition(decoded.items.count == 1, "one row decodes")
-        let item = decoded.items[0]
+        let item = decoded.items[0].item
         precondition(item.bvid == "BVfull" && item.title == "夜跑" && item.author == "阿强", "row fields map by name")
         precondition(item.durationSeconds == 301, "duration comes inline in seconds")
         precondition(item.pic?.absoluteString == "https://i0.hdslb.com/x.jpg", "the protocol-relative cover https-ifies")
@@ -1165,7 +1165,7 @@ struct CorePlaybackTests {
         guard let legacyDecoded = BiliFav.decodeMedias(legacy) else {
             preconditionFailure("a bv-only payload still decodes")
         }
-        precondition(legacyDecoded.items[0].bvid == "BVlegacy", "bv fills bvid when bvid is absent")
+        precondition(legacyDecoded.items[0].item.bvid == "BVlegacy", "bv fills bvid when bvid is absent")
 
         // Junk rows drop: non-audio (type≠2), zero duration, blank title.
         let junk = """
@@ -1178,7 +1178,7 @@ struct CorePlaybackTests {
         guard let junkDecoded = BiliFav.decodeMedias(junk) else {
             preconditionFailure("a payload with junk rows still decodes")
         }
-        precondition(junkDecoded.items.map { $0.bvid } == ["BVgood"], "only the audio row with a title and duration survives")
+        precondition(junkDecoded.items.map { $0.item.bvid } == ["BVgood"], "only the audio row with a title and duration survives")
 
         // Missing bvid identity entirely drops too.
         let noBvid = """
@@ -6409,23 +6409,18 @@ struct CorePlaybackTests {
         precondition(LocalFavSubStore.binding(for: "晨跑", defaults: lists) == nil)
     }
 
-    /// Fav sync plan (PlaybackState.favSyncPlan): the fetched pull
-    /// partitions against the list's rows — already-listed rows fold out
-    /// to the skip count, intra-folder repeats keep the first occurrence
-    /// so a bvid never joins twice through two passes, and newcomer order
-    /// follows the pull's order.
     static func favSyncPlanChecks() {
-        func item(_ bvid: String) -> BiliSearchItem {
-            BiliSearchItem(bvid: bvid, title: "t \(bvid)", author: "a", durationSeconds: 60, pic: nil, play: 1)
+        func video(_ bvid: String, count: Int = 1) -> BiliFav.Video {
+            let item = BiliSearchItem(bvid: bvid, title: bvid, author: "a", durationSeconds: 60, pic: nil, play: 1)
+            return BiliFav.Video(item: item, pageCount: count, firstCID: nil)
         }
-        let plan = PlaybackState.favSyncPlan(existing: ["BV1", "BV3"], fetched: [item("BV1"), item("BV2"), item("BV1"), item("BV3"), item("BV2")])
-        precondition(plan.newItems.map(\.bvid) == ["BV2"], "listed rows fold out and intra-folder repeats keep the first occurrence")
-        precondition(plan.skippedCount == 2, "one listed bvid skips once per folder pull no matter how often it repeats")
-        precondition(PlaybackState.favSyncPlan(existing: [], fetched: []).newItems.isEmpty, "an empty pull plans nothing")
-        let fresh = PlaybackState.favSyncPlan(existing: ["BV9"], fetched: [item("BV2"), item("BV1")])
-        precondition(fresh.newItems.map(\.bvid) == ["BV2", "BV1"], "newcomers keep the pull's order")
-        precondition(fresh.skippedCount == 0, "an unrelated list skips nothing")
-        precondition(PlaybackState.favSyncPlan(existing: ["BV2"], fetched: [item("BV2")]).newItems.isEmpty, "a fully-synced folder plans zero")
+        let folder = [video("BV1"), video("BV2", count: 2), video("BV1"), video("BV3")]
+        let existing = ["BV1#cid=1", "BV2#cid=2"]
+        precondition(BiliFav.pendingVideos(folder, existing: existing).map(\.item.bvid) == ["BV2", "BV3"])
+        precondition(BiliFav.pendingVideos(folder, existing: []).map(\.item.bvid) == ["BV1", "BV2", "BV3"])
+        let full = existing + ["BV2#cid=4", "BV3#cid=3"]
+        precondition(BiliFav.pendingVideos(folder, existing: full).isEmpty)
+        precondition(BiliFav.pendingVideos([], existing: existing).isEmpty)
     }
 
     /// m3u import (PlaybackState.bvid(fromURL:)/m3uTrackKeys/m3uPlaylistName):

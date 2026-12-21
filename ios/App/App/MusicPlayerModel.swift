@@ -2100,91 +2100,52 @@ final class MusicPlayerModel {
 
     // MARK: 收藏夹导入 (feat 65)
 
-    /// The import sheet's live status line ("第 2 页…"), nil when idle. The
-    /// sheet reads it instead of a toast so a multi-page pull reports as it
-    /// goes.
     private(set) var favImportStatus: String?
 
-    /// The playlists page's B 站收藏夹绑定(原导入,feat 65): a shared
-    /// folder link or bare fid pulls page by page, and every valid row
-    /// joins the catalog and the same-name playlist. The successful pull
-    /// also records the fid↔playlist binding (一一对应) so the folder
-    /// syncs its newcomers through the feat 76 chain — 摘掉了导入与订阅
-    /// 的两步漏斗, unbinding stays the playlist menu's 取消订阅 row.
-    /// Unrecognized input and a pull that returns nothing both note and
-    /// return nil (the sheet's failure line); the fetch half stops at 5
-    /// pages (100 rows) so a huge folder can't run the network leg forever.
+    private func fetchFavorites(fid: String, binding: Bool) async -> [BiliFav.Video] {
+        var videos: [BiliFav.Video] = []
+        for page in 1...5 {
+            if binding { favImportStatus = "绑定中 第 \(page) 页…" }
+            guard let result = try? await BiliDirectClient.shared.favFolderItems(fid: fid, page: page) else { break }
+            videos += result.items
+            if videos.count >= result.total { break }
+        }
+        return videos
+    }
+
     @discardableResult
     func importBiliFavorites(input: String) async -> String? {
-        guard let fid = BiliFav.parseFid(input) else {
-            note("fav import bad input")
-            return nil
-        }
-        let title = await BiliDirectClient.shared.favFolderTitle(fid: fid) ?? "收藏夹 \(fid)"
-        var all: [BiliSearchItem] = []
-        var total = 0
-        for page in 1...5 {
-            favImportStatus = "绑定中 第 \(page) 页…"
-            guard let leg = try? await BiliDirectClient.shared.favFolderItems(fid: fid, page: page) else {
-                note("fav import page \(page) failed")
-                break
-            }
-            total = leg.total
-            all.append(contentsOf: leg.items)
-            if all.count >= leg.total { break }
-        }
-        guard !all.isEmpty else {
-            favImportStatus = nil
-            note("fav import empty")
-            return nil
-        }
-        let added = await applyFavImport(items: all, folderTitle: title)
-        favImportStatus = nil
-        // 一一对应: 绑定即导入的落款 — 同名歌单从这一刻起跟收藏夹走,
-        // 新增曲目由 feat 76 的同步链补齐(零新增首轮只是盖 synced 戳)。
+        guard let fid = BiliFav.parseFid(input) else { return nil }
+        favImportStatus = "正在获取收藏夹…"
+        defer { favImportStatus = nil }
+        let name = await BiliDirectClient.shared.favFolderTitle(fid: fid)
+        let title = (name ?? "收藏夹 \(fid)").trimmingCharacters(in: .whitespacesAndNewlines)
+        let videos = await fetchFavorites(fid: fid, binding: true)
+        guard !videos.isEmpty else { return nil }
+        favImportStatus = "正在读取分 P…"
+        let added = await applyFavImport(items: videos, folderTitle: title)
+        guard !Task.isCancelled, playlists.contains(where: { $0.name == title }) else { return nil }
         recordFavSubscription(fid: fid, title: title)
-        note("fav import \(added) into \(title) (folder total \(total))")
-        return "已绑定《\(title)》,本次新增 \(added) 首"
+        return "已绑定《\(title)》，本次新增 \(added) 首"
     }
 
-    /// Imports tracks into the library and the chosen playlist without altering playback order.
     @discardableResult
-    func applyFavImport(items: [BiliSearchItem], folderTitle: String) async -> Int {
-        var resolved: [DemoTrack] = []
-        var seen: Set<String> = []
-        for item in items where seen.insert(item.bvid).inserted {
-            if let existing = libraryTrack(bvid: item.bvid), existing.cid != 0 {
-                resolved.append(existing)
-            } else if let cid = await resolveCID(item, knownCID: nil), !Task.isCancelled {
-                resolved.append(Self.searchTrack(item, cid: cid))
-            }
-        }
+    func applyFavImport(items: [BiliFav.Video], folderTitle: String, subscription: String? = nil) async -> Int {
+        let pending = BiliFav.pendingVideos(items, existing: playlistKeys(folderTitle).map(playlistIdentity))
+        let tracks = await favoriteTracks(pending)
         guard !Task.isCancelled else { return 0 }
-        rememberTracks(resolved)
-        let bvids = resolved.map(\.bvid)
-        if bvids.isEmpty {
-            note("fav import nothing resolved")
-            return 0
-        }
-        let joined: Int
-        if LocalPlaylistStore.playlists().contains(where: { $0.name == folderTitle }) {
-            joined = LocalPlaylistStore.append(bvids: bvids, name: folderTitle)
-        } else {
+        if let subscription {
+            guard favSubscription(for: folderTitle)?.fid == subscription,
+                  playlists.contains(where: { $0.name == folderTitle }) else { return 0 }
+        } else if !tracks.isEmpty && !playlists.contains(where: { $0.name == folderTitle }) {
             LocalPlaylistStore.create(folderTitle)
-            joined = LocalPlaylistStore.append(bvids: bvids, name: folderTitle)
+            refreshPlaylists()
         }
-        refreshPlaylists()
-        if bvids.count > joined {
-            note("fav import \(bvids.count - joined) already listed")
-        }
-        return bvids.count
+        let added = addTracksToPlaylist(folderTitle, tracks: tracks)
+        if let subscription { LocalFavSubStore.record(fid: subscription, playlistName: folderTitle) }
+        return added
     }
 
-    // MARK: 收藏夹订阅同步 (feat 76, YTM's auto-synced playlist)
-
-    /// The import sheet's automatic bind-on-import (via importBiliFavorites)
-    /// and the playlist menu's 取消订阅 row both land here — the store is
-    /// the only state, so the wrappers stay one line each.
     func recordFavSubscription(fid: String, title: String) {
         LocalFavSubStore.record(fid: fid, playlistName: title)
         note("fav subscribe \(fid) → \(title)")
@@ -2244,44 +2205,7 @@ final class MusicPlayerModel {
         LocalFavSubStore.binding(for: name)
     }
 
-    /// The sync's plan+write half, callable without the network leg (the
-    /// smoke probe drives it directly): plans a folder pull against the
-    /// playlist's rows, feeds the newcomers through applyFavImport (the
-    /// same queue join + cid hop + create/append chain the first import
-    /// used), and re-stamps the binding so a zero-addition pass still
-    /// marks the list synced. A binding whose list vanished (renamed off
-    /// store, deleted by hand) folds out here instead of re-creating a
-    /// list — the delete/rename cascades normally move or drop it.
     @discardableResult
-    func favSyncApply(items: [BiliSearchItem], playlistName: String) async -> Int {
-        guard let binding = LocalFavSubStore.binding(for: playlistName) else {
-            note("fav sync no binding \(playlistName)")
-            return 0
-        }
-        let existing = LocalPlaylistStore.playlists()
-            .first(where: { $0.name == playlistName })?.bvids ?? []
-        let plan = PlaybackState.favSyncPlan(existing: existing.compactMap { PlaylistTrackReference($0)?.bvid }, fetched: items)
-        guard !plan.newItems.isEmpty else {
-            LocalFavSubStore.record(fid: binding.fid, playlistName: playlistName)
-            note("fav sync \(playlistName) nothing new (skipped \(plan.skippedCount))")
-            return 0
-        }
-        let resolved = await applyFavImport(items: plan.newItems, folderTitle: playlistName)
-        LocalFavSubStore.record(fid: binding.fid, playlistName: playlistName)
-        note("fav sync \(playlistName) +\(resolved) (skipped \(plan.skippedCount))")
-        return resolved
-    }
-
-    /// One full sync pass over every binding: pull the folder pages (the
-    /// import's same 5-page cap), plan against the bound list, apply the
-    /// newcomers. Returns the toast line for a manual sync; the library's
-    /// appear runs the same pass silently (its nil/failure both note).
-    /// CI's empty pull legs make each pass a no-op there, so the appear
-    /// hook is smoke-safe.
-    @discardableResult
-    /// `onlyFids` 限定本轮同步面(feat 182 后台腿只喂陈账 fid); nil =
-    /// 全量, 前台手动腿与曲库页 appear 腿原样。过滤不掉的绑定(比如
-    /// 只传了已删除的 fid)自然空跑, 与既有空收藏夹行为同形。
     func syncFavSubscriptions(onlyFids: [String]? = nil) async -> String? {
         let allBindings = LocalFavSubStore.all()
         let bindings = onlyFids.map { fids in allBindings.filter { fids.contains($0.fid) } } ?? allBindings
@@ -2294,17 +2218,11 @@ final class MusicPlayerModel {
                 note("fav sync stale binding \(binding.fid) → \(binding.playlistName)")
                 continue
             }
-            var fetched: [BiliSearchItem] = []
-            for page in 1...5 {
-                guard let leg = try? await BiliDirectClient.shared.favFolderItems(fid: binding.fid, page: page) else {
-                    note("fav sync page \(page) failed \(binding.fid)")
-                    break
-                }
-                fetched.append(contentsOf: leg.items)
-                if fetched.count >= leg.total { break }
-            }
-            guard !fetched.isEmpty else { continue }
-            addedTotal += await favSyncApply(items: fetched, playlistName: binding.playlistName)
+            let fetched = await fetchFavorites(fid: binding.fid, binding: false)
+            guard !Task.isCancelled else { return nil }
+            guard !fetched.isEmpty, favSubscription(for: binding.playlistName)?.fid == binding.fid else { continue }
+            addedTotal += await applyFavImport(items: fetched, folderTitle: binding.playlistName,
+                                                subscription: binding.fid)
             syncedCount += 1
         }
         let summary = syncedCount == 0 ? nil : "已同步 \(syncedCount) 个收藏夹，新增 \(addedTotal) 首"
@@ -5940,12 +5858,7 @@ final class MusicPlayerModel {
         print("HARNESS dedupe queue seed: index=\(queueIndex) count=\(queue.count) dupAt=2"); fflush(stdout)
     }
 
-    /// Test-only seed for 65-fav-import: three stream-free rows (cid=0)
-    /// whose bvids are exactly the import items' shared keys — every
-    /// resolved import row rides applyFavImport's already-queued skip, so
-    /// the store half runs with zero mount legs and the queue must come
-    /// out unchanged. The playing cursor parks at 0 like the dedupe seed.
-    func harnessSeedFavImportQueue() {
+    func harnessSeedFavImportQueue() -> [BiliFav.Video] {
         let base = DemoTrack.bilibiliSample
         let rows = (0..<3).map { i -> DemoTrack in
             DemoTrack(
@@ -5955,7 +5868,7 @@ final class MusicPlayerModel {
                 lyrics: base.lyrics,
                 bilibiliURL: base.bilibiliURL,
                 bvid: "BVfav\(i)",
-                cid: 0,
+                cid: UInt64(i + 1),
                 duration: base.duration,
                 version: base.version,
                 lyricsTranslation: base.lyricsTranslation
@@ -5963,7 +5876,18 @@ final class MusicPlayerModel {
         }
         replaceQueue(with: rows, at: 0)
         seedFixtureLibrary()
-        print("HARNESS fav import queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+        let parts = #"[{"page":1,"cid":2,"duration":30,"part":"P1"},{"page":2,"cid":4,"duration":30,"part":"P2"}]"#
+        TestHarness.harnessOffsitePageList = [
+            "BVfav1": try! JSONDecoder().decode([BiliPage].self, from: Data(parts.utf8)),
+            "BVfavfake": []
+        ]
+        return rows.map { row in
+            let item = BiliSearchItem(bvid: row.bvid, title: row.title, author: "probe",
+                                      durationSeconds: 60, pic: nil, play: 0)
+            return BiliFav.Video(item: item, pageCount: row.cid == 2 ? 2 : 1, firstCID: row.cid)
+        } + [BiliFav.Video(item: BiliSearchItem(bvid: "BVfavfake", title: "fake", author: "probe",
+                                               durationSeconds: 60, pic: nil, play: 0),
+                          pageCount: nil, firstCID: nil)]
     }
 
     /// Test-only library seed for 211-library-index: the smoke library is
