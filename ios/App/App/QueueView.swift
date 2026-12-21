@@ -24,7 +24,7 @@ private struct QueueDurationLabel: View {
 
 struct QueueView: View {
     @Environment(PlaylistPicker.self) private var picker
-    private enum Mode: Equatable { case browse, search, reorder, select }
+    private enum Mode: Equatable { case browse, search, reorder, select(fromSearch: Bool) }
     private enum Anchor: Hashable { case current }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,14 +41,18 @@ struct QueueView: View {
     @State private var searchScope = SearchScope.all
     @State private var versionFilter = VersionFilter.all
     @State private var selection: Set<UUID> = []
-    @State private var selectionOrigin = Mode.browse
     @State private var showsPlayed = false
     @State private var showsHistory = false
     @State private var historyPicker = PlaylistPicker()
     @State private var isSaveQueuePrompted = false
     @State private var saveQueueName = ""
 
-    private var isSelecting: Bool { mode == .select }
+    private var isSelecting: Bool {
+        if case .select = mode { return true }
+        return false
+    }
+
+    private var isSearching: Bool { mode == .search || mode == .select(fromSearch: true) }
 
     private var visibleIndices: [Int] {
         let term = keyword
@@ -60,7 +64,7 @@ struct QueueView: View {
     }
 
     private var selectableIndices: [Int] {
-        let source = selectionOrigin == .search ? visibleIndices : player.queuePlaybackOrder
+        let source = isSearching ? visibleIndices : player.queuePlaybackOrder
         return source.filter { $0 != player.queueIndex }
     }
 
@@ -131,6 +135,7 @@ struct QueueView: View {
 
     var body: some View {
         let selectable = isSelecting ? selectableIndices : []
+        let searchTerm = isSearching ? keyword : ""
         return NavigationStack {
             VStack(spacing: 0) {
                 // feat 256: multiselect controls left the strip above the
@@ -147,7 +152,14 @@ struct QueueView: View {
                         .onChange(of: player.isShuffle) { scrollToCurrent(proxy) }
                 }
             }
-            .navigationTitle(mode == .select ? "已选 \(selection.count) 首" : "播放队列")
+            .task(id: searchTerm) { await searchCatalog(searchTerm) }
+            .onChange(of: isSearching) { _, active in
+                #if DEBUG
+                if player.harnessQueueFilter || player.harnessQueueAdd { return }
+                #endif
+                searchFocused = active
+            }
+            .navigationTitle(isSelecting ? "已选 \(selection.count) 首" : "播放队列")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -232,18 +244,18 @@ struct QueueView: View {
         let revision = player.queueRevision
         return List {
             switch mode {
-            case .search:
-                let matches = visibleIndices
-                let adds = addCandidates
-                let searchAdds = searchAddCandidates
+            case .search, .select:
+                let matches = isSelecting ? selectable : visibleIndices
+                let adds = mode == .search ? addCandidates : []
+                let searchAdds = mode == .search ? searchAddCandidates : []
                 if matches.isEmpty && adds.isEmpty && searchAdds.isEmpty {
-                    if !keyword.isEmpty && catalog.term != keyword {
+                    if !isSelecting && !keyword.isEmpty && catalog.term != keyword {
                         ProgressView().frame(maxWidth: .infinity)
                     } else {
                         ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
                     }
                 } else if !matches.isEmpty {
-                    queueRows(matches, upcomingIndex: next, isPlayed: Set(order.played).contains)
+                    queueRows(matches, upcomingIndex: isSelecting ? nil : next, isPlayed: Set(order.played).contains)
                 }
                 if !adds.isEmpty {
                     Section("从曲库添加") {
@@ -259,8 +271,6 @@ struct QueueView: View {
                         }
                     }
                 }
-            case .select:
-                queueRows(selectable, isPlayed: Set(order.played).contains)
             case .browse, .reorder:
                 let upcoming = order.upcoming
                 if mode == .browse, !player.queue.isEmpty {
@@ -279,7 +289,7 @@ struct QueueView: View {
                     }
                     queueRows(upcoming, upcomingIndex: next)
                         .onMove(perform: mode == .reorder ? { offsets, destination in
-                            guard revision == player.queueRevision, upcoming == player.playbackOrder.upcoming else { return }
+                            guard revision == player.queueRevision, order.current == player.queueIndex else { return }
                             let start = order.position + 1
                             player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
                         } : nil)
@@ -356,7 +366,6 @@ struct QueueView: View {
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
                 .onSubmit { finishSearchEditing() }
-                .task(id: keyword) { await searchCatalog(keyword) }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
@@ -389,12 +398,6 @@ struct QueueView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .onAppear {
-            #if DEBUG
-            if player.harnessQueueFilter || player.harnessQueueAdd { return }
-            #endif
-            searchFocused = true
-        }
     }
 
     private var queueMenu: some View {
@@ -403,8 +406,7 @@ struct QueueView: View {
                 Button("排序接下来的歌曲", systemImage: "arrow.up.arrow.down") { mode = .reorder }
                     .disabled(player.playbackOrder.upcomingCount < 2)
                 Button("选择歌曲", systemImage: "checkmark.circle") {
-                    selectionOrigin = .browse
-                    mode = .select
+                    mode = .select(fromSearch: false)
                 }
                     .disabled(player.queue.count < 2)
                 Button("保存为歌单", systemImage: "text.badge.plus") { isSaveQueuePrompted = true }
@@ -469,7 +471,7 @@ struct QueueView: View {
             dismiss()
             return
         }
-        if mode == .select {
+        if isSelecting {
             exitSelection()
             return
         }
@@ -504,7 +506,7 @@ struct QueueView: View {
             mode = .search
             query = player.harnessQueueAddQuery ?? ""
         } else if player.harnessQueueSelectDrill {
-            mode = .select
+            mode = .select(fromSearch: false)
             selection = Set(player.queueRowIDs.lazy.filter { $0 != player.currentQueueRowID }.prefix(2))
         }
     }
@@ -512,14 +514,13 @@ struct QueueView: View {
 
     private func enterSelection(first id: UUID) {
         guard player.queueIndex(for: id) != nil, id != player.currentQueueRowID else { return }
-        selectionOrigin = mode
         searchFocused = false
-        mode = .select
+        mode = .select(fromSearch: mode == .search)
         selection = [id]
     }
 
     private func exitSelection() {
-        mode = selectionOrigin
+        mode = isSearching ? .search : .browse
         selection = []
     }
 
