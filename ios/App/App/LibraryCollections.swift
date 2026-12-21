@@ -633,27 +633,16 @@ private struct CollectionTrackRow: View {
     }
 }
 
-/// The 收藏夹绑定 sheet (feat 65, 摘导入流程后的形状 — B 站's shared
-/// favorites folder): one link/fid field, a bind button, and the live
-/// status line. The bind runs the model's halves — the page pull
-/// (network) then applyFavImport (catalog+playlist writes) — and the
-/// model records the fid↔same-name-playlist binding in the same call
-/// (一一对应,feat 76 同步链从这一刻接管); the sheet reports the one-line
-/// outcome and failures surface as the same line instead of a toast so a
-/// failed pull stays readable.
 struct FavImportPage: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
-    /// The field holds a shared link (…favlist?media_id=…) or bare digits;
-    /// BiliFav.parseFid sorts the shapes out.
     @State private var input = ""
-    /// The bind's outcome line, nil while a run is in flight or before
-    /// the first attempt. favImportStatus (the model's own) carries the
-    /// in-flight progress.
     @State private var outcome: String?
-    @State private var isImporting = false
+    @State private var showsFolders = false
+    @FocusState private var editing: Bool
 
     var body: some View {
+        let busy = player.favImportStatus != nil
         NavigationStack {
             Form {
                 Section {
@@ -661,304 +650,153 @@ struct FavImportPage: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .disabled(isImporting)
-                } footer: {
-                    Text("粘贴 B 站收藏夹分享链接（含 media_id=…）或纯数字 fid；曲目保存到曲库和同名歌单，歌单与收藏夹一一对应并自动同步新增。")
-                }
-                Section {
-                    // feat 111 账号收藏夹 picker: model-side sheet flag so
-                    // the smoke probe can present it like every other sheet.
+                        .focused($editing)
                     Button {
-                        player.isFavPickerPresented = true
+                        editing = false
+                        showsFolders = true
                     } label: {
                         Label("从账号收藏夹选择", systemImage: "folder.badge.person.crop")
                     }
-                    .disabled(isImporting)
+                } footer: {
+                    Text("绑定后，收藏夹里的歌曲会保存到同名歌单。多分 P 视频按顺序加入，新增内容会自动同步。")
                 }
+                .disabled(busy)
+
                 Section {
                     Button {
-                        isImporting = true
+                        editing = false
                         outcome = nil
                         Task {
                             let result = await player.importBiliFavorites(input: input)
-                            outcome = result ?? "绑定失败：检查链接或网络"
-                            isImporting = false
+                            outcome = result ?? "绑定失败，请检查收藏夹链接或网络"
                         }
                     } label: {
-                        Label("绑定", systemImage: "square.and.arrow.down")
+                        if let status = player.favImportStatus {
+                            HStack {
+                                ProgressView()
+                                Text(status)
+                            }
+                        } else {
+                            Label("绑定", systemImage: "square.and.arrow.down")
+                        }
                     }
-                    .disabled(isImporting || input.trimmingCharacters(in: .whitespaces).isEmpty)
-                    // Progress (第 N 页…) and the finished outcome share
-                    // one line — both are transient, both read best in place.
-                    if isImporting, let status = player.favImportStatus {
-                        Text(status)
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    } else if let outcome {
-                        Text(outcome)
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
+                    .disabled(busy || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if let outcome {
+                        Text(outcome).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
+            .onChange(of: input) { _, _ in outcome = nil }
             .navigationTitle("绑定收藏夹")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
             }
-            // feat 111: the picker is a model-side sheet (isFavPickerPresented)
-            // so the smoke probe can present it; a pick writes the fid back
-            // into the field for the same 绑定 flow.
-            .sheet(isPresented: Binding(
-                get: { player.isFavPickerPresented },
-                set: { player.isFavPickerPresented = $0 }
-            )) {
-                FavFolderPickerSheet { fid in
-                    input = fid
+            .sheet(isPresented: $showsFolders) {
+                FavFolderPickerSheet(title: "选择收藏夹", icon: "chevron.right") { folder in
+                    input = folder.id
                 }
             }
+            #if DEBUG
+            .onChange(of: player.harnessFavPickerPresented) { _, visible in showsFolders = visible }
+            #endif
         }
     }
 }
 
-/// feat 111 账号收藏夹 picker: the signed-in account's created folders as
-/// tappable rows; a pick hands the fid back to the host sheet's field
-/// for the same 绑定 flow. CI runs credential-less, so the needLogin
-/// hint is the smoke-visible surface (zero network legs) — the loaded
-/// rows leg runs only on a real device with SESSDATA filled.
 struct FavFolderPickerSheet: View {
+    let title: String
+    let icon: String
+    let onPick: (BiliFavFolderSummary) -> Void
+    @Environment(\.dismiss) private var dismiss
+    #if DEBUG
     @Environment(MusicPlayerModel.self) private var player
-    let onPick: (String) -> Void
+    #endif
+
+    private enum Phase {
+        case loading, needLogin, failed
+        case loaded([BiliFavFolderSummary])
+    }
+
+    @State private var phase = Phase.loading
+    @State private var attempt = 0
 
     var body: some View {
         NavigationStack {
-            favPickerList
-                .navigationTitle("选择收藏夹")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("取消") { player.isFavPickerPresented = false }
+            List {
+                switch phase {
+                case .loading:
+                    HStack {
+                        ProgressView()
+                        Text("正在加载收藏夹…").foregroundStyle(.secondary)
+                    }
+                case .needLogin:
+                    Text("请先在「账号」页扫码登录 B 站")
+                case .failed:
+                    Button("加载失败，点按重试") { attempt += 1 }
+                case .loaded(let folders):
+                    if folders.isEmpty {
+                        Text("没有自建收藏夹").foregroundStyle(.secondary)
+                    }
+                    ForEach(folders) { folder in
+                        Button { select(folder) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(folder.title)
+                                    Text("\(folder.mediaCount) 个视频")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: icon).font(.footnote).foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(.primary)
                     }
                 }
-                .onAppear { player.loadFavFolders() }
-        }
-    }
-
-    // List+switch 深上下文整表达式 type-check 超时(run 48566762504):
-    // switch 四 case 内联大表达式+ForEach 嵌套把 body 撑爆。拆层——
-    // switch 只分发,每个 case 一条成员引用。
-    @ViewBuilder
-    private var favPickerList: some View {
-        List {
-            switch player.favFolderPickerState {
-            case .idle, .loading:
-                favPickerLoadingRow
-            case .needLogin:
-                favPickerNeedLoginView
-            case .failed:
-                favPickerFailedView
-            case .loaded:
-                favPickerLoadedRows
             }
-        }
-    }
-
-    @ViewBuilder
-    private var favPickerLoadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-            Text("正在加载收藏夹…")
-                .foregroundStyle(Color.secondary)
-        }
-    }
-
-    @ViewBuilder
-    private var favPickerNeedLoginView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("未登录 B 站")
-                .font(.headline)
-            Text("在「账号」页扫码登录后重试。")
-                .font(.footnote)
-                .foregroundStyle(Color.secondary)
-        }
-    }
-
-    @ViewBuilder
-    private var favPickerFailedView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("加载失败")
-                .font(.headline)
-            Button("重试") { player.loadFavFolders() }
-        }
-    }
-
-    @ViewBuilder
-    private var favPickerLoadedRows: some View {
-        // List+switch 深上下文里 ForEach 对成员属性的泛型推断悬崖:
-        // keypath \.id 推不出 → Data 重载淘汰,级联飘到 Binding 重载。
-        // 局部 let 提取具体数组类型一刀切开(同 QueueView 悬崖家族)。
-        let folders = player.favFolders
-        if folders.isEmpty {
-            Text("没有自建收藏夹")
-                .foregroundStyle(Color.secondary)
-        }
-        ForEach(folders, id: \.id) { folder in
-            favFolderRow(folder)
-        }
-    }
-
-    private func favFolderRow(_ folder: BiliFavFolderSummary) -> some View {
-        Button {
-            onPick(folder.id)
-            player.isFavPickerPresented = false
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(folder.title)
-                    Text("\(folder.mediaCount) 个视频")
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote)
-                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
             }
+            .task(id: attempt) { await load() }
+            #if DEBUG
+            .onChange(of: player.harnessFavTargetFire) { _, fire in
+                guard let index = Int(fire), case .loaded(let folders) = phase,
+                      folders.indices.contains(index) else { return }
+                player.harnessFavTargetFire = ""
+                select(folders[index])
+            }
+            #endif
         }
-        .foregroundStyle(Color.primary)
+    }
+
+    private func select(_ folder: BiliFavFolderSummary) {
+        onPick(folder)
+        dismiss()
+    }
+
+    private func load() async {
+        #if DEBUG
+        if let folders = player.harnessFavTargetFolders {
+            phase = .loaded(folders)
+            player.harnessFavTargetOut = folders.map { "\($0.title)(\($0.mediaCount))" }.joined(separator: ",")
+            return
+        }
+        #endif
+        phase = .loading
+        do {
+            phase = .loaded(try await BiliDirectClient.shared.fetchFavFolders())
+        } catch BiliDirectError.needLogin {
+            phase = .needLogin
+        } catch {
+            if !Task.isCancelled { phase = .failed }
+        }
     }
 }
-
-/// feat 212 选夹收进 picker: same four-state list as FavFolderPickerSheet
-/// but self-contained — a pick runs the real write path straight through
-/// (favToBilibili(folderID:folderTitle:)) instead of handing a fid back.
-/// The presentation site calls loadFavFolders(); the sheet itself stays
-/// passive so the smoke harness can seed .loaded without being clobbered
-/// by an onAppear re-pull. The 212 fire key rides the loaded rows: an
-/// onChange consumes the index and walks the same pick callback, echoing
-/// 「fid|title|bvid」 through harnessFavTargetFired.
-struct BiliFavTargetSheet: View {
-    @Environment(MusicPlayerModel.self) private var player
-
-    var body: some View {
-        NavigationStack {
-            favTargetList
-                .navigationTitle("收进指定收藏夹")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("取消") { player.isFavTargetPickerPresented = false }
-                    }
-                }
-                #if DEBUG
-                .onAppear {
-                    // 212 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
-                    if player.favFolderPickerState == .loaded, player.harnessFavTargetOut.isEmpty {
-                        let folders = player.favFolders
-                        player.harnessFavTargetOut = folders
-                            .map { "\($0.title)(\($0.mediaCount))" }
-                            .joined(separator: ",")
-                    }
-                }
-                .onChange(of: player.harnessFavTargetFire) { fire in
-                    // 211 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
-                    guard !fire.isEmpty, let index = Int(fire) else { return }
-                    let folders = player.favFolders
-                    guard folders.indices.contains(index) else { return }
-                    let folder = folders[index]
-                    let bvid = player.pendingFavTargetBvid ?? player.track.bvid
-                    player.favToBilibili(bvid: bvid, folderID: folder.id, folderTitle: folder.title)
-                    player.pendingFavTargetBvid = nil
-                    player.harnessFavTargetFired = "\(folder.id)|\(folder.title)|\(bvid)"
-                    player.harnessFavTargetFire = ""
-                }
-                #endif
-        }
-    }
-
-    // List+switch 深上下文: switch 只分发,每个 case 一条成员引用
-    // (48566762504 悬崖同族)。
-    @ViewBuilder
-    private var favTargetList: some View {
-        List {
-            switch player.favFolderPickerState {
-            case .idle, .loading:
-                favTargetLoadingRow
-            case .needLogin:
-                favTargetNeedLoginView
-            case .failed:
-                favTargetFailedView
-            case .loaded:
-                favTargetLoadedRows
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var favTargetLoadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-            Text("正在加载收藏夹…")
-                .foregroundStyle(Color.secondary)
-        }
-    }
-
-    @ViewBuilder
-    private var favTargetNeedLoginView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("未登录 B 站")
-                .font(.headline)
-            Text("在「账号」页扫码登录后重试。")
-                .font(.footnote)
-                .foregroundStyle(Color.secondary)
-        }
-    }
-
-    @ViewBuilder
-    private var favTargetFailedView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("加载失败")
-                .font(.headline)
-            Button("重试") { player.loadFavFolders() }
-        }
-    }
-
-    @ViewBuilder
-    private var favTargetLoadedRows: some View {
-        // ForEach keypath 悬崖: 局部 let 提取具体数组类型(543 同族)。
-        let folders = player.favFolders
-        if folders.isEmpty {
-            Text("没有自建收藏夹")
-                .foregroundStyle(Color.secondary)
-        }
-        ForEach(folders, id: \.id) { folder in
-            favTargetRow(folder)
-        }
-    }
-
-    private func favTargetRow(_ folder: BiliFavFolderSummary) -> some View {
-        Button {
-            let bvid = player.pendingFavTargetBvid ?? player.track.bvid
-            player.favToBilibili(bvid: bvid, folderID: folder.id, folderTitle: folder.title)
-                    player.pendingFavTargetBvid = nil
-            player.isFavTargetPickerPresented = false
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(folder.title)
-                    Text("\(folder.mediaCount) 个视频")
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                }
-                Spacer()
-                Image(systemName: "star")
-                    .font(.footnote)
-                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
-            }
-        }
-        .foregroundStyle(Color.primary)
-    }
-}
-

@@ -16,6 +16,10 @@ struct MusicHomeView: View {
     @State var sheetPicker = PlaylistPicker()
     @State private var showsTrackDetails = false
     @State var playerCover: PlayerCover?
+    struct FavoriteTarget: Identifiable {
+        let id: String
+    }
+    @State var favoriteTarget: FavoriteTarget?
     @State private var isInlineVideoDetached = false
 
     private enum PanelDrag {
@@ -143,8 +147,15 @@ struct MusicHomeView: View {
                 }
                 .environment(player)
         }
-        .sheet(isPresented: $player.isFavTargetPickerPresented) {
-            BiliFavTargetSheet()
+        .sheet(item: $favoriteTarget) { target in
+            FavFolderPickerSheet(title: "收进指定收藏夹", icon: "star") { folder in
+                player.favToBilibili(bvid: target.id, folderID: folder.id, folderTitle: folder.title)
+                #if DEBUG
+                if player.harnessFavTargetFolders != nil {
+                    player.harnessFavTargetFired = "\(folder.id)|\(folder.title)|\(target.id)"
+                }
+                #endif
+            }
         }
         .fullScreenCover(item: $playerCover, onDismiss: { isInlineVideoDetached = false }) { cover in
             switch cover {
@@ -1121,9 +1132,7 @@ struct MusicHomeView: View {
                     mainPicker.present(.toggle(item: player.track))
                 }
                 Button("收进指定收藏夹…") {
-                    player.loadFavFolders()
-                    player.pendingFavTargetBvid = player.track.bvid
-                    player.isFavTargetPickerPresented = true
+                    favoriteTarget = FavoriteTarget(id: player.track.bvid)
                 }
             } label: {
                 HStack(spacing: 6) { Image(systemName: "plus"); Text("保存") }

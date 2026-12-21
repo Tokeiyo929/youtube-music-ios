@@ -2156,51 +2156,6 @@ final class MusicPlayerModel {
         note("fav unsubscribe \(fid)")
     }
 
-    // MARK: 账号收藏夹 picker (feat 111)
-
-    /// The import sheet's nested picker presentation flag — a model-side
-    /// flag (not a view-local @State) so the smoke probe can present it
-    /// the same way it drives every other sheet.
-    var isFavPickerPresented = false
-
-    /// The picker sheet's rendered state: idle until it opens, then one
-    /// of four states. CI runs without SESSDATA, so needLogin's hint is
-    /// the smoke-visible surface (zero network legs).
-    enum FavFolderPickerState: Equatable {
-        case idle, loading, loaded
-        case needLogin // 未填 SESSDATA
-        case failed // 网络/挑战/凭据过期
-    }
-
-    private(set) var favFolderPickerState: FavFolderPickerState = .idle
-    private(set) var favFolders: [BiliFavFolderSummary] = []
-    private var favFoldersTask: Task<Void, Never>?
-
-    /// Loads the signed-in account's created folders for the picker.
-    /// Single-flight: a pull in flight serves any reopen; the sheet
-    /// re-pulls on every open so a just-refilled SESSDATA takes effect.
-    func loadFavFolders() {
-        guard favFoldersTask == nil else { return }
-        favFolderPickerState = .loading
-        favFoldersTask = Task {
-            defer { favFoldersTask = nil }
-            do {
-                let folders = try await BiliDirectClient.shared.fetchFavFolders()
-                favFolders = folders
-                favFolderPickerState = .loaded
-                note("fav folders \(folders.count)")
-            } catch BiliDirectError.needLogin {
-                favFolderPickerState = .needLogin
-                note("fav folders need login")
-            } catch {
-                favFolderPickerState = .failed
-                note("fav folders failed")
-            }
-        }
-    }
-
-    /// The playlist menu's binding lookup (by name, since the menu only
-    /// holds the list's name).
     func favSubscription(for name: String) -> LocalFavSubStore.Binding? {
         LocalFavSubStore.binding(for: name)
     }
@@ -3306,11 +3261,6 @@ final class MusicPlayerModel {
     /// star chip 亮态 (feat 179)：只反映本 app 亲手收进的那批 bvid，
     /// B 站收藏夹本身没有读回端点可拉（has/fav 404 实证）。
     var isFavToBilibili: Bool { bilibiliFavBvids.contains(track.bvid) }
-
-    /// feat 212 选夹收进目标：选夹 sheet 呈现前钉住要收进的 bvid
-    /// （sheet 回调只带夹 fid，bvid 从这里取）。
-    var pendingFavTargetBvid: String?
-    var isFavTargetPickerPresented = false
 
     /// 收藏写操作的 fire-and-forget 腿。outcome 进 note 链之外还有
     /// 人话 toast 回执——按下 star 零反馈比重复收藏更迷惑（feat 162
@@ -6445,31 +6395,19 @@ final class MusicPlayerModel {
         print("HARNESS bili fav cleared"); fflush(stdout)
     }
 
-    // MARK: feat 212 选夹收进 harness 键
-    /// harnessFavTargetFire: 烟窗写入的夹序号("0"/"1")，选夹 sheet 的
-    /// onChange 消费走真回调路径 (favToBilibili(folderID:)) 并回报
-    /// fired=「fid|title|bvid」；Out: 行清单回写「title(fN 个)」逗号连
-    /// 接。fire 写入后同刻清空防重复（211 火种同门）。
+    var harnessFavPickerPresented = false
+    var harnessFavTargetFolders: [BiliFavFolderSummary]?
     var harnessFavTargetFire = ""
     var harnessFavTargetOut = ""
     var harnessFavTargetFired = ""
 
-    /// 212 烟窗种子：绕开网络腿直接置 loaded 两夹（ASCII 夹名防 Edit
-    /// 截断），钉住 pending bvid（合成值，CI 写腿豁免不会真发）。
     func harnessSeedFavTargetFolders() {
-        favFolders = [BiliFavFolderSummary(id: "111", title: "Fav One", mediaCount: 3),
-                      BiliFavFolderSummary(id: "222", title: "Fav Two", mediaCount: 7)]
-        favFolderPickerState = .loaded
-        pendingFavTargetBvid = "BV1xx411c7mD"
-        print("HARNESS fav target seeded: 2 folders"); fflush(stdout)
+        harnessFavTargetFolders = [BiliFavFolderSummary(id: "111", title: "Fav One", mediaCount: 3),
+                                   BiliFavFolderSummary(id: "222", title: "Fav Two", mediaCount: 7)]
     }
 
-    /// 212 跨 launch 残留防御：三键清零 + 种子态归 idle。
     func harnessClearFavTarget() {
-        favFolders = []
-        favFolderPickerState = .idle
-        pendingFavTargetBvid = nil
-        isFavTargetPickerPresented = false
+        harnessFavTargetFolders = nil
         harnessFavTargetFire = ""
         harnessFavTargetOut = ""
         harnessFavTargetFired = ""

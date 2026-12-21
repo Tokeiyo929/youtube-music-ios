@@ -4797,7 +4797,7 @@ extension MusicHomeView {
     // 111-fav-folder-picker (feat 111 账号收藏夹 picker): 三层呈现双拍
     // 尾窗——曲库 sheet → 绑定收藏夹 → picker sheet。第一拍冻结绑定面
     // (输入框 + 「从账号收藏夹选择」入口行, 65-fav-import 的输入面契约——绑定改版后输入框+入口行原样);
-    // 第二拍置 isFavPickerPresented 叠 picker sheet, CI 无 SESSDATA,
+    // 第二拍置 harnessFavPickerPresented 叠 picker sheet, CI 无 SESSDATA,
     // fetchFavFolders 走 needLogin 短路 (零网络腿), picker 冻结
     // 「未登录 B 站」提示面。无种子无持久态改动, 还原纯关三层净零。
     private func runFavFolderPickerProbe() async {
@@ -4817,15 +4817,14 @@ extension MusicHomeView {
         }
         // 第二拍: 叠 picker sheet。CI 无 SESSDATA → needLogin 提示面
         // (零网络腿), note 报 picker 状态机落位做执行判据。
-        player.isFavPickerPresented = true
+        player.harnessFavPickerPresented = true
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        player.note("fav picker state=\(String(describing: player.favFolderPickerState))")
         TestHarness.writeMarker(mode: "smoke", name: "111-fav-folder-picker-login")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("111-fav-folder-picker-login") { cont.resume() }
         }
         // 还原: 关 picker → 关绑定 → 关曲库, 净零 (无种子无存储改动)。
-        player.isFavPickerPresented = false
+        player.harnessFavPickerPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.isFavImportPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -7394,11 +7393,11 @@ extension MusicHomeView {
         player.harnessClearFavTarget()
         player.harnessSeedFavTargetFolders()
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.isFavTargetPickerPresented = true
+        favoriteTarget = FavoriteTarget(id: "BV1xx411c7mD")
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         // Shot 1: onAppear echo of row list + pinned pending bvid.
         let rowsOut = player.harnessFavTargetOut
-        let pending = player.pendingFavTargetBvid ?? ""
+        let pending = favoriteTarget?.id ?? ""
         player.note("fav target rows=" + rowsOut + " pending=" + pending + " expected rows=Fav One(3),Fav Two(7) pending=BV1xx411c7mD")
         TestHarness.writeMarker(mode: "smoke", name: "212-fav-target")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -7409,18 +7408,18 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 900_000_000)
         let fired = player.harnessFavTargetFired
         let fireCleared = player.harnessFavTargetFire.isEmpty
-        let pendingCleared = player.pendingFavTargetBvid == nil
+        let pendingCleared = favoriteTarget == nil
         player.note("fav target fire 1 landed=" + fired + " fireCleared=" + String(fireCleared) + " pendingCleared=" + String(pendingCleared) + " expected landed=222|Fav Two|BV1xx411c7mD fireCleared=true pendingCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "212-fav-target-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("212-fav-target-2") { cont.resume() }
         }
         // Restore to zero: close sheet then harnessClearFavTarget.
-        player.isFavTargetPickerPresented = false
+        favoriteTarget = nil
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessClearFavTarget()
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let allCleared = player.harnessFavTargetOut.isEmpty && player.harnessFavTargetFired.isEmpty && player.pendingFavTargetBvid == nil
+        let allCleared = player.harnessFavTargetOut.isEmpty && player.harnessFavTargetFired.isEmpty && favoriteTarget == nil
         player.note("fav target probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
         TestHarness.writeMarker(mode: "smoke", name: "212-fav-target-restored")
         // 链尾 finishSmoke 不在本窗 (历史叙述已随 213 摘除)。
