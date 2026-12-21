@@ -100,13 +100,10 @@ private struct SubtitleOverlayView: View {
                     .padding(.vertical, 8)
                     .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
                     .padding(.horizontal, 24)
-                    .padding(.bottom, 86)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .transition(.opacity)
                     .animation(.easeInOut(duration: 0.2), value: cue.text)
                 }
             }
-            .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
             .onAppear {
                 observer = PlaybackClock.observeBoundaries(on: model.videoPlayer, at: timeline.boundaries) {
@@ -166,11 +163,7 @@ struct VideoFullscreenView: View {
             RemoteVideoView(player: model.videoPlayer, gravity: model.videoGravity)
                 .ignoresSafeArea()
             videoGestureSurface
-            if model.isSubtitlesOn {
-                SubtitleOverlayView(model: model, translationOn: translationOn)
-                    .id(model.subtitles.revision)
-                    .subtitleTranslation(model, enabled: translationOn)
-            }
+            controls
             if let scrub = surfaceScrub {
                 Text(PlaybackState.scrubBubble(elapsed: scrub.origin, offset: scrub.offset, duration: scrub.duration))
                     .font(.title3.monospacedDigit().weight(.semibold))
@@ -178,11 +171,6 @@ struct VideoFullscreenView: View {
                     .padding(.horizontal, 18).padding(.vertical, 10)
                     .background(Capsule().fill(Color.black.opacity(0.55)))
                     .allowsHitTesting(false)
-            }
-            if showsControls {
-                controls
-                    .simultaneousGesture(TapGesture().onEnded { lastControlTap = UUID() })
-                    .transition(.opacity)
             }
         }
         .task(id: hideControlsRequest) {
@@ -269,85 +257,99 @@ struct VideoFullscreenView: View {
 
     private var controls: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button { dismiss() } label: {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("退出全屏")
-                Text(model.track.title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Spacer()
+            if showsControls {
+                header
+                    .transition(.opacity)
             }
-            .padding(.horizontal, 16)
-            Spacer()
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    // feat 49 画面比例: the cycle chip — fit letterboxes,
-                    // fill crops. The tap writes through the model's
-                    // persisted setter so it survives relaunch, and the
-                    // video layer re-derives its AVPlayerLayer.gravity on
-                    // the next updateUIView pass.
-                    Button {
-                        model.setVideoGravity(PlaybackState.nextVideoGravity(after: model.videoGravity))
-                    } label: {
-                        Text(PlaybackState.videoGravityLabel(for: model.videoGravity))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1))
-                    }
-                    .accessibilityLabel("画面比例")
-                    Button(action: model.cycleABLoop) {
-                        Text(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(model.abLoopStart == nil && model.abLoopEnd == nil ? .white : Color.black)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background {
-                                if model.abLoopStart != nil || model.abLoopEnd != nil {
-                                    Capsule().fill(Color.white)
-                                } else {
-                                    Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
-                                }
-                            }
-                    }
-                    .disabled(model.duration <= 0 && model.abLoopEnd == nil)
-                    .accessibilityLabel("A-B 循环")
-                    .accessibilityValue(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
-                    .accessibilityHint(model.abLoopEnd != nil ? "取消循环" : model.abLoopStart != nil ? "设置终点" : "设置起点")
-                    if model.isSubtitlesOn && model.subtitleDualAvailable {
-                        Button {
-                            translationOn.toggle()
-                        } label: {
-                            Text("翻译")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(translationOn ? Color.black : .white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background {
-                                    if translationOn {
-                                        Capsule().fill(Color.white)
-                                    } else {
-                                        Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 1)
-                                    }
-                                }
-                        }
-                        .accessibilityLabel(translationOn ? "关闭字幕翻译" : "开启字幕翻译")
-                    }
-                    Spacer()
-                }
-                ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,
-                            surfacePreview: surfaceScrub?.target, onScrubbingChanged: { isTimelineScrubbing = $0 })
+            Spacer(minLength: 0)
+            if model.isSubtitlesOn {
+                SubtitleOverlayView(model: model, translationOn: translationOn)
+                    .id(model.subtitles.revision)
+                    .subtitleTranslation(model, enabled: translationOn)
+                    .padding(.bottom, showsControls ? 8 : 24)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            if showsControls {
+                footer
+                    .simultaneousGesture(TapGesture().onEnded { lastControlTap = UUID() })
+                    .transition(.opacity)
+            }
         }
     }
 
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button { dismiss() } label: {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.body.weight(.bold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("退出全屏")
+            Text(model.track.title)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
+                .allowsHitTesting(false)
+            Spacer()
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .background {
+            LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    option(PlaybackState.videoGravityLabel(for: model.videoGravity)) {
+                        model.setVideoGravity(PlaybackState.nextVideoGravity(after: model.videoGravity))
+                    }
+                    .accessibilityLabel("画面比例")
+                    .accessibilityValue(PlaybackState.videoGravityLabel(for: model.videoGravity))
+
+                    let loop = PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd)
+                    option(loop, active: model.abLoopStart != nil, action: model.cycleABLoop)
+                        .disabled(model.duration <= 0 && model.abLoopEnd == nil)
+                        .accessibilityLabel("A-B 循环")
+                        .accessibilityValue(loop)
+                        .accessibilityHint(model.abLoopEnd != nil ? "取消循环" : model.abLoopStart != nil ? "设置终点" : "设置起点")
+
+                    if model.isSubtitlesOn && model.subtitleDualAvailable {
+                        option("翻译", active: translationOn) { translationOn.toggle() }
+                            .accessibilityLabel(translationOn ? "关闭字幕翻译" : "开启字幕翻译")
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .fixedSize(horizontal: false, vertical: true)
+            ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,
+                        surfacePreview: surfaceScrub?.target, onScrubbingChanged: { isTimelineScrubbing = $0 })
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .background {
+            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func option(_ title: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(active ? Color.black : .white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(active ? Color.white : .black.opacity(0.4), in: Capsule())
+                .overlay { Capsule().strokeBorder(.white.opacity(0.5)) }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }
