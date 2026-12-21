@@ -452,6 +452,7 @@ final class MusicPlayerModel {
     private(set) var trackSelection = UUID()
     // Search and automatic transitions share one pending play request.
     @ObservationIgnored private var pendingPlayback: UUID?
+    @ObservationIgnored private var playbackSearch: Task<[BiliSearchItem], Error>?
     private struct StreamIntent: Equatable {
         let selection: UUID
         let mode: PlaybackMode
@@ -885,7 +886,7 @@ final class MusicPlayerModel {
         trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
         modeFallback = nil
-        pendingPlayback = nil
+        cancelPlaybackRequest()
         cancelStreamLoad()
         seekRequest = nil
         requestedStartTime = nil
@@ -1022,7 +1023,7 @@ final class MusicPlayerModel {
     }
 
     func togglePlayback() {
-        pendingPlayback = nil
+        cancelPlaybackRequest()
         if isPlaying {
             pausePlayback()
         } else {
@@ -1336,7 +1337,7 @@ final class MusicPlayerModel {
         let index = requested ?? order?.first ?? 0
         guard rows.indices.contains(index) else { return }
         let keepPlaying = keepCurrentItem && !queue.isEmpty && track.mediaID == rows[index].mediaID
-        pendingPlayback = nil
+        cancelPlaybackRequest()
         if shuffle != isShuffle { LocalPlaybackModeStore.save(shuffle: shuffle) }
         replaceQueue(with: rows, at: index, shuffle: shuffle, order: order)
         cancelRadioLoad()
@@ -2388,7 +2389,7 @@ final class MusicPlayerModel {
                 await play(at: index)
                 return
             }
-            let rows = (try? await BiliDirectClient.shared.search(keyword: text)) ?? []
+            guard let rows = try? await searchForPlayback(text) else { return }
             guard let row = rows.first else {
                 note("shortcut search empty: \(text)")
                 return
@@ -2440,11 +2441,26 @@ final class MusicPlayerModel {
         }
     }
 
-    /// The search page's row tap (YouTube Music plays on row tap; the +
-    /// only queues): resolve the missing cid, reuse the queue entry when
-    /// the hit is already there, then start playback through the same
-    /// play(at:) path a queue row tap uses.
+    private func cancelPlaybackRequest() {
+        pendingPlayback = nil
+        playbackSearch?.cancel()
+        playbackSearch = nil
+    }
+
+    // Keep a text lookup cancellable without blocking natural queue advancement.
+    private func searchForPlayback(_ keyword: String) async throws -> [BiliSearchItem]? {
+        cancelPlaybackRequest()
+        let search = Task { try await BiliDirectClient.shared.search(keyword: keyword) }
+        playbackSearch = search
+        let result = await search.result
+        guard !search.isCancelled else { return nil }
+        playbackSearch = nil
+        guard !Task.isCancelled else { return nil }
+        return try result.get()
+    }
+
     func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, startAt: Double? = nil) async {
+        cancelPlaybackRequest()
         let request = UUID()
         pendingPlayback = request
         defer { if pendingPlayback == request { pendingPlayback = nil } }
@@ -2476,7 +2492,7 @@ final class MusicPlayerModel {
         let keyword = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
         do {
-            let hits = try await BiliDirectClient.shared.search(keyword: keyword)
+            guard let hits = try await searchForPlayback(keyword) else { return }
             guard let item = BiliSearch.BestMatchPlan.playPick(items: hits, query: keyword) else {
                 showAppendToast("没搜到这首歌")
                 return
@@ -7529,7 +7545,7 @@ extension MusicPlayerModel {
     }
 
     func remotePause() {
-        pendingPlayback = nil
+        cancelPlaybackRequest()
         if isPlaying {
             pausePlayback()
         } else {
@@ -7552,7 +7568,7 @@ extension MusicPlayerModel {
                 guard let self else { return }
                 switch type {
                 case .began:
-                    self.pendingPlayback = nil
+                    self.cancelPlaybackRequest()
                     guard self.isPlaying else {
                         self.playbackState.consumeResume(.device)
                         self.playbackState.consumeResume(.network)
@@ -7600,7 +7616,7 @@ extension MusicPlayerModel {
     func routeChangeTick(_ semantic: RouteChangeSemantic) -> Bool {
         switch semantic {
         case .oldDeviceUnavailable:
-            pendingPlayback = nil
+            cancelPlaybackRequest()
             if isPlaying {
                 pausePlayback(resumeOn: isRouteResumeOn ? .device : nil)
             } else {
