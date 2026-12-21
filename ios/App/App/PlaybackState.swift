@@ -110,6 +110,8 @@ struct PlaybackState {
     /// setLyricOffset)。行原始时间轴不动, 译文表/点击跳行/逐字 lineEnd
     /// 都按原始秒读, 只有 now 侧加偏移。显式 Double: 0.5s 步进是小数。
     private(set) var lyricOffset: Double = 0
+    enum ResumeTrigger { case device, network, interruption }
+    private var resumeTrigger: ResumeTrigger?
     private(set) var isPlaying = false
     private(set) var duration: Double
     private var lyricTimes: [Double]
@@ -241,8 +243,22 @@ struct PlaybackState {
         updateLyricIndex()
     }
 
-    mutating func play() { isPlaying = true }
-    mutating func pause() { isPlaying = false }
+    mutating func play() {
+        resumeTrigger = nil
+        isPlaying = true
+    }
+
+    mutating func pause(resumeOn trigger: ResumeTrigger? = nil) {
+        resumeTrigger = isPlaying ? trigger : nil
+        isPlaying = false
+    }
+
+    @discardableResult
+    mutating func consumeResume(_ trigger: ResumeTrigger) -> Bool {
+        guard resumeTrigger == trigger else { return false }
+        resumeTrigger = nil
+        return true
+    }
 
     mutating func seek(progress: Double) {
         guard progress.isFinite else { return }
@@ -3001,30 +3017,6 @@ enum RouteChangeSemantic {
     case unrelated
 }
 
-/// feat 272 回连自动恢复门: 纯函数裁决路由回连是否应恢复播放。判
-/// 定与写入分离, 期望四元组 (isOn/autoPausedByDeviceLoss/isPlaying/
-/// shouldResume) 由调用方逐项供给, 钉测零状态。
-///
-/// 规则 (与 155 一样逐维单例枚举):
-/// 1. 开关关 → 不恢复。默认关 (unexpected audio 险), 用户显式开启才
-///    参与裁决。
-/// 2. 无自动暂停旗 → 不恢复。旗只在「本会话内因旧设备消失而自动暂
-///    停」时武装; 冷启动、手动暂停、被来电打断都不武装——回连恢复
-///    只回滚自家动作, 不翻任何别的暂停 (YTM 参考行为)。
-/// 3. 已在播放 → 不恢复。旗武装后用户可能已手动点播放; 消费即清旗,
-///    重复 route 事件 (AirPods 稳定后多次 newDeviceAvailable 抖动) 不
-///    能再触发第二次。
-/// 4. 全过 → 恢复 (调用方清旗 + remotePlay)。
-struct DeviceResumePlan {
-    static func shouldResumeOnRouteConnect(isOn: Bool,
-                                           autoPausedByDeviceLoss: Bool,
-                                           isPlaying: Bool) -> Bool {
-        guard isOn else { return false }
-        guard autoPausedByDeviceLoss else { return false }
-        return !isPlaying
-    }
-}
-
 /// feat 273 网络状态变化语义: NWPathMonitor 的顶层纯函数投影 (core
 /// 车道不 import Network, 观察者侧负责 status 投影)。
 enum NetworkChangeSemantic {
@@ -3036,38 +3028,5 @@ enum NetworkChangeSemantic {
         if wasAvailable && !isNowAvailable { return .wentOffline }
         if !wasAvailable && isNowAvailable { return .recovered }
         return .unrelated
-    }
-}
-
-/// feat 273 断网恢复自动续播门: 纯函数裁决网络恢复是否应恢复播放。
-/// 判定与写入分离, 期望四元组 (isOn/autoPausedByNetworkLoss/isPlaying/
-/// shouldResume) 由调用方逐项供给, 钉测零状态。与 DeviceResumePlan 同构
-/// (272 家族), 三门逐维单例:
-/// 1. 开关关 → 不恢复。默认关 (自动重试挂载可能再撞风控/计费网危险,
-///    playsync-default-off 判例), 用户显式开启才参与裁决。
-/// 2. 无断网自动暂停旗 → 不恢复。旗只在「本会话内因断网解析失败而自
-///    动暂停」时武装 (failPlayback 且离线); 手动暂停、片尾停止、风控
-///    降级面都不武装——恢复续播只回滚自家动作, 不翻任何别的暂停。
-/// 3. 已在播放 → 不恢复。旗武装后用户可能已手动点播放; 消费即清旗,
-///    重复 recovered 事件 (路径抖动) 不能再触发第二次。
-/// 4. 全过 → 恢复 (调用方清旗 + remotePlay, isResolveFailed 重试面由
-///    togglePlayback 既有 retry 腿处理)。
-struct NetworkResumePlan {
-    static func shouldResumeOnNetworkRecovery(isOn: Bool,
-                                              autoPausedByNetworkLoss: Bool,
-                                              isPlaying: Bool) -> Bool {
-        guard isOn else { return false }
-        guard autoPausedByNetworkLoss else { return false }
-        return !isPlaying
-    }
-
-    /// feat 273 旗武装面: 解析失败收尾 (failPlayback) 时是否种自动暂停
-    /// 旗。三条件: 确实在播 (用户主动触发的播放腿, 而非静默预备)、当时
-    /// 离线 (线上失败走既有熔断腿, 与断网面无关)、stop-after 未武装
-    /// (用户已声明片尾停, 恢复续播违背其意图)。
-    static func shouldArmNetworkLossPause(wasPlaying: Bool,
-                                          isNetworkAvailable: Bool,
-                                          isStopAfterArmed: Bool) -> Bool {
-        wasPlaying && !isNetworkAvailable && !isStopAfterArmed
     }
 }

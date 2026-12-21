@@ -277,22 +277,19 @@ struct CorePlaybackTests {
     /// "__nomatch__" 空手)；搜索词「标题 艺人」+ trim 承重 + 标题空
     /// 没得搜；判词三支走"可搜=成功"单一定义(成功但字段全空的形状
     /// 自动归未识别，不出现空白结果卡)。
-    /// feat 272 回连自动恢复门: 三维逐维单例钉 (开关关/无旗/已在播放)
-    /// + 全过正例; isPlaying 是布尔二值面无恰等值风险 (pin-boundary
-    /// 判例), store 钉默认关 + 往返 (isolated suite, defer 清理沿族)。
     static func routeResumeChecks() {
-        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
-            isOn: false, autoPausedByDeviceLoss: true, isPlaying: false) == false,
-                     "gate off must never resume")
-        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
-            isOn: true, autoPausedByDeviceLoss: false, isPlaying: false) == false,
-                     "no device-loss flag must not resume")
-        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
-            isOn: true, autoPausedByDeviceLoss: true, isPlaying: true) == false,
-                     "already playing must not resume")
-        precondition(DeviceResumePlan.shouldResumeOnRouteConnect(
-            isOn: true, autoPausedByDeviceLoss: true, isPlaying: false) == true,
-                     "armed flag + on + paused must resume")
+        var playback = PlaybackState(duration: 60, lyricTimes: [])
+        playback.pause(resumeOn: .device)
+        precondition(!playback.consumeResume(.device), "already paused")
+        playback.play()
+        playback.pause(resumeOn: .device)
+        precondition(!playback.consumeResume(.network), "unrelated event")
+        precondition(playback.consumeResume(.device), "device reconnected")
+        precondition(!playback.consumeResume(.device), "repeated connection")
+        playback.play()
+        playback.pause(resumeOn: .device)
+        playback.pause()
+        precondition(!playback.consumeResume(.device), "explicit pause overrides device loss")
 
         let suite = "coretest.routeresume.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
@@ -309,37 +306,20 @@ struct CorePlaybackTests {
                      "off choice must roundtrip")
     }
 
-    /// feat 273 断网恢复自动续播门: 272 家族第四成员, 三维逐维单例钉
-    /// (开关关/无旗/已在播放) + 全过正例; 旗武装面三维 (不在播/在线/
-    /// stop-after 武装) 逐维不武装 + 全过武装正例; 语义投影三向 (断网/
-    /// 恢复/同侧抖动)。isPlaying 是布尔二值面无恰等值风险 (pin-boundary
-    /// 判例), store 钉默认关 + 往返 (isolated suite, defer 清理沿族)。
     static func networkResumeChecks() {
-        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
-            isOn: false, autoPausedByNetworkLoss: true, isPlaying: false) == false,
-                     "gate off must never resume")
-        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
-            isOn: true, autoPausedByNetworkLoss: false, isPlaying: false) == false,
-                     "no network-loss flag must not resume")
-        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
-            isOn: true, autoPausedByNetworkLoss: true, isPlaying: true) == false,
-                     "already playing must not resume")
-        precondition(NetworkResumePlan.shouldResumeOnNetworkRecovery(
-            isOn: true, autoPausedByNetworkLoss: true, isPlaying: false) == true,
-                     "armed flag + on + paused must resume")
-
-        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
-            wasPlaying: false, isNetworkAvailable: false, isStopAfterArmed: false) == false,
-                     "not playing must not arm")
-        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
-            wasPlaying: true, isNetworkAvailable: true, isStopAfterArmed: false) == false,
-                     "online failure is the fuse domain, must not arm")
-        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
-            wasPlaying: true, isNetworkAvailable: false, isStopAfterArmed: true) == false,
-                     "stop-after armed must not arm")
-        precondition(NetworkResumePlan.shouldArmNetworkLossPause(
-            wasPlaying: true, isNetworkAvailable: false, isStopAfterArmed: false) == true,
-                     "playing + offline + no stop-after must arm")
+        var playback = PlaybackState(duration: 60, lyricTimes: [])
+        playback.play()
+        playback.pause(resumeOn: .network)
+        precondition(!playback.consumeResume(.device))
+        precondition(playback.consumeResume(.network))
+        precondition(!playback.consumeResume(.network))
+        playback.play()
+        playback.pause(resumeOn: .network)
+        playback.play()
+        precondition(!playback.consumeResume(.network), "manual play clears recovery")
+        playback.pause(resumeOn: .interruption)
+        playback.pause()
+        precondition(!playback.consumeResume(.interruption), "timer cancels interruption resume")
 
         precondition(NetworkChangeSemantic.project(
             wasAvailable: true, isNowAvailable: false) == .wentOffline,

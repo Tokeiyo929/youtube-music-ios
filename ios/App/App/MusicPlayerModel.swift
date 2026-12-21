@@ -849,15 +849,8 @@ final class MusicPlayerModel {
     private func failPlayback() {
         if restorePreviousMode() { return }
         let shouldAdvance = isPlaying && pathIsAvailable && !isStopAfterTrackArmed
-        // feat 273 断网面不烧熔断 (shouldAdvance 已含离线分支), 只种自
-        // 动暂停旗; 网络恢复后由 networkChangeTick 消费旗续播。线上失败
-        // 走既有熔断腿, 与本旗无关 (NetworkResumePlan 三条件同判)。
-        if NetworkResumePlan.shouldArmNetworkLossPause(
-            wasPlaying: isPlaying, isNetworkAvailable: pathIsAvailable,
-            isStopAfterArmed: isStopAfterTrackArmed) {
-            autoPausedByNetworkLoss = true
-        }
-        pausePlayback()
+        let resumeOnRecovery = isNetworkResumeOn && !pathIsAvailable && !isStopAfterTrackArmed
+        if isPlaying { pausePlayback(resumeOn: resumeOnRecovery ? .network : nil) }
         isResolveFailed = true
         guard shouldAdvance else { return }
         consecutiveResolveFailures += 1
@@ -1058,7 +1051,6 @@ final class MusicPlayerModel {
 
     func togglePlayback() {
         pendingPlayback = nil
-        interruptedSelection = nil
         if isPlaying {
             pausePlayback()
         } else {
@@ -1074,7 +1066,7 @@ final class MusicPlayerModel {
         }
     }
 
-    private func pausePlayback(atEnd: Bool = false) {
+    private func pausePlayback(atEnd: Bool = false, resumeOn trigger: PlaybackState.ResumeTrigger? = nil) {
         audioPlayer.pause()
         videoPlayer.pause()
         if atEnd {
@@ -1082,7 +1074,7 @@ final class MusicPlayerModel {
         } else {
             capturePlaybackPosition()
         }
-        playbackState.pause()
+        playbackState.pause(resumeOn: trigger)
         playbackClock.stop()
         isBuffering = false
         trackFade = .steady
@@ -1091,8 +1083,6 @@ final class MusicPlayerModel {
     }
 
     private func startPlayback() {
-        autoPausedByDeviceLoss = false
-        autoPausedByNetworkLoss = false
         try? AVAudioSession.sharedInstance().setActive(true)
         playbackState.play()
         startActivePlayerIfReady()
@@ -5193,7 +5183,10 @@ final class MusicPlayerModel {
                 self.pathIsAvailable = path.status == .satisfied
                 self.startSmartDownloadsIfAllowed()
                 if previouslyAllowedVideo && self.suppressVideoIfNeeded() { self.requestStreams() }
-                self.networkChangeTick(semantic)
+                if self.networkChangeTick(semantic) {
+                    self.remotePlay()
+                    self.note("网络恢复, 恢复播放")
+                }
             }
         }
         networkMonitor.start(queue: .global(qos: .utility))
@@ -5562,15 +5555,6 @@ final class MusicPlayerModel {
     @ObservationIgnored private var trackFade = TrackFade.steady
     // Lock-screen integration state; behavior lives in the extension below.
     private var interruptionToken: NSObjectProtocol?
-    private var interruptedSelection: UUID?
-    // feat 272 因拔出而自动暂停的旗: 只在路由变化腿真停了播放时武装,
-    // 供回连自动恢复消费; startPlayback (单一启动漏斗) 清旗。类体持有
-    // (extension 不容存储属性, CI 50416735280 首曝)。
-    private var autoPausedByDeviceLoss = false
-    // feat 273 因断网解析失败而自动暂停的旗: 只在 failPlayback 收尾且
-    // 当时离线时武装 (线上失败走熔断腿), 供网络恢复续播消费;
-    // startPlayback (单一启动漏斗) 清旗。类体持有, 同上判例。
-    private var autoPausedByNetworkLoss = false
     private var routeChangeToken: NSObjectProtocol?
     private var cachedArtwork: MPMediaItemArtwork?
     private var artworkSource: URL?
@@ -5663,22 +5647,20 @@ final class MusicPlayerModel {
         note(on ? "下载完成通知开" : "下载完成通知关")
     }
 
-    /// feat 272 耳机回连自动恢复开关: 仅持久化。四维门裁决在
-    /// DeviceResumePlan, 关闭即刻失效, 不需要逐调用点接线。
     func setRouteResume(_ on: Bool) {
         guard isRouteResumeOn != on else { return }
         isRouteResumeOn = on
+        if !on { playbackState.consumeResume(.device) }
         LocalRouteResumePrefStore.save(on)
         note(on ? "耳机回连自动恢复开" : "耳机回连自动恢复关")
     }
 
     private(set) var isRouteResumeOn = LocalRouteResumePrefStore.isOn()
 
-    /// feat 273 断网自动恢复播放开关: 仅持久化。三维门裁决在
-    /// NetworkResumePlan, 关闭即刻失效, 不需要逐调用点接线。
     func setNetworkResume(_ on: Bool) {
         guard isNetworkResumeOn != on else { return }
         isNetworkResumeOn = on
+        if !on { playbackState.consumeResume(.network) }
         LocalNetworkResumePrefStore.save(on)
         note(on ? "断网自动恢复播放开" : "断网自动恢复播放关")
     }
@@ -5736,33 +5718,9 @@ final class MusicPlayerModel {
 
     private var libraryBeforeFixture: [DemoTrack]?
 
-    /// feat 272 探针武装面: 免挂流 CI 无真实播放与拔插事件, 直种自动暂
-    /// 停旗并点亮 playbackState (remotePlay 随之 no-op, 挂载腿不启), 让
-    /// routeChangeTick(.deviceConnected) 确定性过门产出 note 面。
-    func smokeArmDeviceLossResumeFixture() {
-        autoPausedByDeviceLoss = true
+    func smokePauseForResume(_ trigger: PlaybackState.ResumeTrigger) {
         playbackState.play()
-    }
-
-    /// feat 272 探针还原面: 清旗 + playbackState 回暂停 (净零, 后续窗
-    /// /parking 不吃残留播放态)。
-    func smokeDisarmDeviceLossResumeFixture() {
-        autoPausedByDeviceLoss = false
-        playbackState.pause()
-    }
-
-    /// feat 273 探针武装面: 与 272 同构——免挂流 CI 无真实断网事件, 直
-    /// 种自动暂停旗并点亮 playbackState (remotePlay 随之 no-op, 挂载腿
-    /// 不启), 让 networkChangeTick(.recovered) 确定性过门产出 note 面。
-    func smokeArmNetworkResumeFixture() {
-        autoPausedByNetworkLoss = true
-        playbackState.play()
-    }
-
-    /// feat 273 探针还原面: 清旗 + playbackState 回暂停 (净零)。
-    func smokeDisarmNetworkResumeFixture() {
-        autoPausedByNetworkLoss = false
-        playbackState.pause()
+        playbackState.pause(resumeOn: trigger)
     }
 
     /// Newest-first diagnostics lines shown on the player screen; keeps a
@@ -7829,8 +7787,11 @@ extension MusicPlayerModel {
 
     func remotePause() {
         pendingPlayback = nil
-        interruptedSelection = nil
-        if isPlaying { pausePlayback() }
+        if isPlaying {
+            pausePlayback()
+        } else {
+            playbackState.pause()
+        }
     }
 
     /// A call or Siri grab suspends the audio session; mirror that in the UI
@@ -7849,15 +7810,18 @@ extension MusicPlayerModel {
                 switch type {
                 case .began:
                     self.pendingPlayback = nil
-                    guard self.isPlaying else { return }
-                    self.pausePlayback()
-                    self.interruptedSelection = self.trackSelection
+                    guard self.isPlaying else {
+                        self.playbackState.consumeResume(.device)
+                        self.playbackState.consumeResume(.network)
+                        return
+                    }
+                    self.pausePlayback(resumeOn: .interruption)
                     self.note("audio session interrupted")
                 case .ended:
-                    let shouldResume = self.interruptedSelection == self.trackSelection
-                        && AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
-                    self.interruptedSelection = nil
-                    if shouldResume { self.remotePlay() }
+                    if self.playbackState.consumeResume(.interruption),
+                       AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
+                        self.remotePlay()
+                    }
                 @unknown default: break
                 }
             }
@@ -7883,56 +7847,34 @@ extension MusicPlayerModel {
                 semantic = .unrelated
             }
             Task { @MainActor in
-                self?.routeChangeTick(semantic)
+                guard let self, self.routeChangeTick(semantic) else { return }
+                self.remotePlay()
+                self.note("耳机回连, 恢复播放")
             }
         }
     }
 
-    /// feat 272 路由变化语义分流。旧设备消失 → 既有自动暂停腿 (合同
-    /// 不变); 新设备到达 (耳机/蓝牙回连) → DeviceResumePlan 四维门,
-    /// 过门清旗后 remotePlay; 其余语义 no-op。internal: smoke 尾窗 probe
-    /// 跨文件直驱同一裁决 (155 skipSilenceGateTick 契约)。
-    /// (旗 autoPausedByDeviceLoss 住类体, extension 不容存储属性。)
-    func routeChangeTick(_ semantic: RouteChangeSemantic) {
+    func routeChangeTick(_ semantic: RouteChangeSemantic) -> Bool {
         switch semantic {
         case .oldDeviceUnavailable:
-            let wasPlaying = isPlaying
-            remotePause()
-            if wasPlaying { autoPausedByDeviceLoss = true }
+            pendingPlayback = nil
+            if isPlaying {
+                pausePlayback(resumeOn: isRouteResumeOn ? .device : nil)
+            } else {
+                // 输出设备已经断开，网络或音频会话恢复时不能从扬声器续播。
+                playbackState.consumeResume(.network)
+                playbackState.consumeResume(.interruption)
+            }
+            return false
         case .deviceConnected:
-            guard DeviceResumePlan.shouldResumeOnRouteConnect(
-                isOn: isRouteResumeOn,
-                autoPausedByDeviceLoss: autoPausedByDeviceLoss,
-                isPlaying: isPlaying) else { return }
-            autoPausedByDeviceLoss = false
-            remotePlay()
-            note("耳机回连, 恢复播放")
+            return playbackState.consumeResume(.device)
         case .unrelated:
-            break
+            return false
         }
     }
 
-    /// feat 273 网络状态语义分流。断网面由 failPlayback 收尾 (暂停+旗,
-    /// 走既有腿), 此处 no-op; 恢复 → NetworkResumePlan 三维门, 过门清旗
-    /// 后 remotePlay (isResolveFailed 重试面由 togglePlayback 既有 retry
-    /// 腿处理, 不在此重复); 其余语义 no-op。internal: smoke 尾窗 probe
-    /// (旗 autoPausedByNetworkLoss 住类体, extension 不容存储属性。)
-    /// 跨文件直驱同一裁决 (272 routeChangeTick 同判据同构)。
-    func networkChangeTick(_ semantic: NetworkChangeSemantic) {
-        switch semantic {
-        case .wentOffline:
-            break
-        case .recovered:
-            guard NetworkResumePlan.shouldResumeOnNetworkRecovery(
-                isOn: isNetworkResumeOn,
-                autoPausedByNetworkLoss: autoPausedByNetworkLoss,
-                isPlaying: isPlaying) else { return }
-            autoPausedByNetworkLoss = false
-            remotePlay()
-            note("网络恢复, 恢复播放")
-        case .unrelated:
-            break
-        }
+    func networkChangeTick(_ semantic: NetworkChangeSemantic) -> Bool {
+        semantic == .recovered && playbackState.consumeResume(.network)
     }
 
     private func loadArtworkIfNeeded() {

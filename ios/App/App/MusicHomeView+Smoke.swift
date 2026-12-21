@@ -10365,18 +10365,6 @@ extension MusicHomeView {
         // 链尾 finishSmoke 已移交 272-route-resume (摘调用不是写注释)。
     }
 
-    /// 272-route-resume (feat 272 耳机/蓝牙回连自动恢复) 尾窗: 270 承接
-    /// 链尾, finishSmoke 单点兜底随本窗完成路径。全免挂流零网络窗: 不动
-    /// 队列, 只走 note 面四维门裁决——smokeArmDeviceLossResumeFixture 种
-    /// 旗+点亮 playbackState (remotePlay 在 playbackState.isPlaying=true
-    /// 下 no-op, 挂载腿不启), 探针直驱 routeChangeTick(.deviceConnected)
-    /// 与真观察者同一裁决 (155 skipSilenceGateTick 契约)。
-    /// 拍1 过门: 判据 = note 链顶含 tick 文案「耳机回连, 恢复播放」
-    /// (setRouteResume 的「自动恢复开/关」不含此子串, 判据不撞自家开关
-    /// note)。拍2 消费即清旗: 同参数二次 tick 必被 rule2 (无旗) 拦成
-    /// 静默 no-op——判据 = diagnostics 与拍前逐字节相等 (AirPods 抖动
-    /// 重复 route 事件不双触发, note() 的秒级戳在同秒同参下也稳定)。
-    /// 还原: 旗/playbackState 净零 (disarm fixture) + 开关回拍前原值。
     func runRouteResumeProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("270-history-play-all-restored", retries: 7200) { cont.resume() }
@@ -10384,30 +10372,21 @@ extension MusicHomeView {
         let preRouteResume = player.isRouteResumeOn
         player.setRouteResume(true)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.smokeArmDeviceLossResumeFixture()
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        player.routeChangeTick(.deviceConnected)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let ok1 = player.diagnostics.contains("耳机回连, 恢复播放")
+        player.smokePauseForResume(.device)
+        let ok1 = player.routeChangeTick(.deviceConnected)
         print("HARNESS routeResumeProbe probe: tickFired=\(ok1), writing marker"); fflush(stdout)
         player.note("route resume probe tick=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "272-route-resume")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("272-route-resume") { cont.resume() }
         }
-        // 拍2: 旗已被拍1消费清空, 二次 tick 静默 no-op (rule2 拦截)。
-        let diagBefore = player.diagnostics
-        player.routeChangeTick(.deviceConnected)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let ok2 = player.diagnostics == diagBefore
+        let ok2 = !player.routeChangeTick(.deviceConnected)
         print("HARNESS routeResumeProbe probe: repeatRejected=\(ok2), writing marker"); fflush(stdout)
         player.note("route resume probe repeat=" + String(ok2))
         TestHarness.writeMarker(mode: "smoke", name: "272-route-resume-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("272-route-resume-2") { cont.resume() }
         }
-        // 还原净零: 旗清空 + playbackState 回暂停 + 开关回拍前原值。
-        player.smokeDisarmDeviceLossResumeFixture()
         if player.isRouteResumeOn != preRouteResume { player.setRouteResume(preRouteResume) }
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS routeResumeProbe probe: restored flag=\(player.isRouteResumeOn) expected=\(preRouteResume)"); fflush(stdout)
@@ -10416,18 +10395,6 @@ extension MusicHomeView {
         // 链尾 finishSmoke 已移交 273-network-resume (摘调用不是写注释)。
     }
 
-    /// 273-network-resume (feat 273 断网恢复自动续播) 尾窗: 272 承接
-    /// 链尾, finishSmoke 单点兜底随本窗完成路径。全免挂流零网络窗: 不动
-    /// 队列, 只走 note 面三维门裁决——smokeArmNetworkResumeFixture 种
-    /// 旗+点亮 playbackState (remotePlay 在 playbackState.isPlaying=true
-    /// 下 no-op, 挂载腿不启), 探针直驱 networkChangeTick(.recovered)
-    /// 与真观察者同一裁决 (272 routeChangeTick 同构)。
-    /// 拍1 过门: 判据 = note 链顶含 tick 文案「网络恢复, 恢复播放」
-    /// (setNetworkResume 的「断网自动恢复播放开/关」不含此子串, 判据不
-    /// 撞自家开关 note)。拍2 消费即清旗: 同参数二次 tick 必被 rule2
-    /// (无旗) 拦成静默 no-op——判据 = diagnostics 与拍前逐字节相等
-    /// (路径抖动重复 recovered 事件不双触发)。
-    /// 还原: 旗/playbackState 净零 (disarm fixture) + 开关回拍前原值。
     func runNetworkResumeProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("272-route-resume-restored", retries: 7200) { cont.resume() }
@@ -10435,30 +10402,21 @@ extension MusicHomeView {
         let preNetworkResume = player.isNetworkResumeOn
         player.setNetworkResume(true)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.smokeArmNetworkResumeFixture()
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        player.networkChangeTick(.recovered)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let ok1 = player.diagnostics.contains("网络恢复, 恢复播放")
+        player.smokePauseForResume(.network)
+        let ok1 = player.networkChangeTick(.recovered)
         print("HARNESS networkResumeProbe probe: tickFired=\(ok1), writing marker"); fflush(stdout)
         player.note("network resume probe tick=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "273-network-resume")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("273-network-resume") { cont.resume() }
         }
-        // 拍2: 旗已被拍1消费清空, 二次 tick 静默 no-op (rule2 拦截)。
-        let diagBefore = player.diagnostics
-        player.networkChangeTick(.recovered)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let ok2 = player.diagnostics == diagBefore
+        let ok2 = !player.networkChangeTick(.recovered)
         print("HARNESS networkResumeProbe probe: repeatRejected=\(ok2), writing marker"); fflush(stdout)
         player.note("network resume probe repeat=" + String(ok2))
         TestHarness.writeMarker(mode: "smoke", name: "273-network-resume-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("273-network-resume-2") { cont.resume() }
         }
-        // 还原净零: 旗清空 + playbackState 回暂停 + 开关回拍前原值。
-        player.smokeDisarmNetworkResumeFixture()
         if player.isNetworkResumeOn != preNetworkResume { player.setNetworkResume(preNetworkResume) }
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS networkResumeProbe probe: restored flag=\(player.isNetworkResumeOn) expected=\(preNetworkResume)"); fflush(stdout)
