@@ -545,7 +545,6 @@ struct AccountView: View {
     @State private var account: BiliNavAccount?
     @State private var loadFailed = false
     @State private var hasCredential = false
-    @State private var confirmSignOut = false
 
     var body: some View {
         NavigationStack {
@@ -621,9 +620,9 @@ struct AccountView: View {
                 // refresh() 重读翻面。凭据不存在时按钮无意义, 不呈现。
                 if hasCredential {
                     Button(role: .destructive) {
-                        confirmSignOut = true
+                        player.beginBiliSignOut()
                     } label: {
-                        Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                        Label(PlaybackState.SignOutPrompt.actionLabel(), systemImage: "rectangle.portrait.and.arrow.right")
                     }
                 }
             } footer: {
@@ -652,15 +651,21 @@ struct AccountView: View {
         .onChange(of: player.isQRLoginPresented) { _, isPresented in
             if !isPresented { Task { await refresh() } }
         }
-        // feat 252: 退出登录二次确认——清凭据不可逆, 走 destructive alert。
-        .alert("退出登录？", isPresented: $confirmSignOut) {
-            Button("退出登录", role: .destructive) {
-                player.signOutBiliCredentials()
+        // feat 347: 退出登录二次确认迁 284 pending 闸三件套 (334 同族)——
+        // 闸住 model, 弹窗随 isPresented 消失, 确认腿走 confirmBiliSignOut
+        // 摘闸后原路调 signOutBiliCredentials (252)。文案三件走 SignOutPrompt
+        // 单源, 确认键与菜单按钮同词。
+        .alert(PlaybackState.SignOutPrompt.confirmTitle(), isPresented: Binding(
+            get: { player.pendingBiliSignOut },
+            set: { if !$0 { player.cancelBiliSignOut() } }
+        )) {
+            Button(PlaybackState.SignOutPrompt.actionLabel(), role: .destructive) {
+                player.confirmBiliSignOut()
                 Task { await refresh() }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将清除本机保存的 SESSDATA 与 bili_jct。登录后解锁的功能（CC 字幕、评论点赞、收藏）回到未登录形状。")
+            Text(PlaybackState.SignOutPrompt.confirmMessage())
         }
     }
 

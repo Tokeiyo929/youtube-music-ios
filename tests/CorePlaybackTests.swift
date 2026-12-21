@@ -98,6 +98,7 @@ struct CorePlaybackTests {
         trackVersionChecks()
         localPlayCounterChecks()
         statsResetChecks()
+        signOutPromptChecks()
         playCountPullChecks()
         localLikeStoreChecks()
         likeUpsertingChecks()
@@ -519,6 +520,17 @@ struct CorePlaybackTests {
                      "the message names the song count and what survives the wipe")
         precondition(PlaybackState.StatsResetPrompt.actionLabel() == "重置收听统计", "the confirm key matches the menu wording")
         precondition(PlaybackState.statsResetUndoMessage(count: 12) == "已重置 12 首歌曲的收听统计", "the undo pill names the song count")
+    }
+
+    /// feat 347 退出登录确认迁 284 pending 闸三件套 (334 StatsResetPrompt
+    /// 同族第二成员)。闸与确认腿是 model/UI 域, core 可钉面 = 文案三件
+    /// 单源——确认键与账号页凭据行菜单按钮同词。perform 行为面 (清两键+
+    /// 落旗+回执 hadAny) 已被 252 的钉组覆盖, 不重钉。
+    static func signOutPromptChecks() {
+        precondition(PlaybackState.SignOutPrompt.confirmTitle() == "退出登录？", "the title is a fixed question")
+        precondition(PlaybackState.SignOutPrompt.confirmMessage() == "将清除本机保存的 SESSDATA 与 bili_jct。登录后解锁的功能（CC 字幕、评论点赞、收藏）回到未登录形状。",
+                     "the message names the keys wiped and what reverts to the logged-out shape")
+        precondition(PlaybackState.SignOutPrompt.actionLabel() == "退出登录", "the confirm key matches the menu wording")
     }
 
     static func playCountPullChecks() {

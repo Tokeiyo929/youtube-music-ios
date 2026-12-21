@@ -591,6 +591,33 @@ final class MusicPlayerModel {
         note("bili sign out cleared=" + String(hadAny))
     }
 
+    // MARK: Bili sign-out confirmation (feat 347)
+
+    /// feat 347 退出登录二次确认：挂起待执行的登出 (284 pending 闸范式,
+    /// 334 StatsResetPrompt 同族第二成员)。账号页凭据行菜单原本视图本地
+    /// @State + .alert 破坏确认, 是全站最后一个游离在 pending 闸之外的
+    /// 破坏面 (B-1 审计)。没有撤销条——凭据清场后重新登录只能走扫码,
+    /// 代码无法恢复 (346 移出分组/334 清零统计都可回滚, 这里语义更重,
+    /// 破坏梯度对齐 288 删除分组二次确认而非撤销族)。
+    var pendingBiliSignOut = false
+
+    func beginBiliSignOut() {
+        pendingBiliSignOut = true
+    }
+
+    func cancelBiliSignOut() {
+        pendingBiliSignOut = false
+    }
+
+    /// 确认执行：先摘闸再清场 (284 判例: confirm 先摘闸, 弹窗随
+    /// isPresented 消失, 真清理随后)。现役本体 signOutBiliCredentials
+    /// (252) 原路调用, probe 车道也直走本体。
+    func confirmBiliSignOut() {
+        guard pendingBiliSignOut else { return }
+        pendingBiliSignOut = false
+        signOutBiliCredentials()
+    }
+
     /// feat 325 歌单自定义封面移除撤销: 撤销族第十八成员, 68 菜单
     /// 「恢复默认封面」破坏面补齐。单槽快照 + 5 秒窗口, 与 324 同族;
     /// 窗口内重新设置任何封面 (含从相册选图) 会盖掉更新动作, offer 门

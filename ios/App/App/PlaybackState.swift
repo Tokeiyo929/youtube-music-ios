@@ -1185,6 +1185,25 @@ struct PlaybackState {
         }
     }
 
+    /// feat 347 退出登录确认文案 (334 StatsResetPrompt 同族第二成员, 284
+    /// 范式): 账号页退出登录是全站最后一个仍用视图本地 @State + .alert 的
+    /// 破坏确认 (重构浪潮 B-1 审计), 迁入 model pending 闸三件套时文案
+    /// 走这里单源——确认键与菜单按钮同词。
+    enum SignOutPrompt {
+        static func confirmTitle() -> String {
+            return "退出登录？"
+        }
+
+        static func confirmMessage() -> String {
+            return "将清除本机保存的 SESSDATA 与 bili_jct。登录后解锁的功能（CC 字幕、评论点赞、收藏）回到未登录形状。"
+        }
+
+        /// 确认键与菜单按钮同词，单入口的词汇一致 (284 范式)。
+        static func actionLabel() -> String {
+            return "退出登录"
+        }
+    }
+
     /// Sleep-timer fade curve: full loudness until `fadeSpan` seconds remain
     /// on the deadline, then a linear ramp to silence as it passes. The app
     /// applies this straight to the AVPlayers so the persisted volume never
