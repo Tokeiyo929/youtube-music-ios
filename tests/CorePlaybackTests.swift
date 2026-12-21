@@ -144,6 +144,7 @@ struct CorePlaybackTests {
         playbackModeChecks()
         volumeChecks()
         lyricScaleChecks()
+        lyricOffsetChecks()
         lyricsTranslationChecks()
         bilibiliLinkChecks()
         listenStatsChecks()
@@ -5081,6 +5082,53 @@ struct CorePlaybackTests {
         var state = PlaybackState(duration: 60, lyricTimes: [5, 15, 25])
         state.seek(progress: 0.25) // exactly 15.0s: binary-exact, no FP drift
         precondition(state.lyricIndex == 1, "the plain clock picks the current line")
+    }
+
+    /// Per-track lyrics offset (feat 345 歌词偏移校准): the clamp folds
+    /// out-of-range writes into ±10 and discards non-finite input, the
+    /// store round-trips per track id with an empty id as a silent no-op,
+    /// and only the display clock gains the offset — raw line seconds are
+    /// untouched, so a negative offset drops the intro back below the
+    /// first line and yields no active line.
+    static func lyricOffsetChecks() {
+        precondition(LocalLyricOffsetStore.clamped(10.5) == 10.0, "the upper clamp folds to the range edge")
+        precondition(LocalLyricOffsetStore.clamped(-10.5) == -10.0, "the lower clamp folds to the range edge")
+        precondition(LocalLyricOffsetStore.clamped(10.0) == 10.0, "the boundary itself is valid")
+        precondition(LocalLyricOffsetStore.clamped(0.0) == 0.0, "zero is the identity")
+        precondition(LocalLyricOffsetStore.clamped(.infinity) == 0.0, "non-finite input reads as no offset")
+        precondition(LocalLyricOffsetStore.clamped(.nan) == 0.0, "NaN reads as no offset")
+
+        let suite = "coretest.lyricoffset.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(LocalLyricOffsetStore.offset(forTrackID: "BV1", defaults: defaults) == nil, "no offset stored yet")
+        LocalLyricOffsetStore.save(0.5, forTrackID: "BV1", defaults: defaults)
+        precondition(LocalLyricOffsetStore.offset(forTrackID: "BV1", defaults: defaults) == 0.5, "the calibration persists")
+        LocalLyricOffsetStore.save(99, forTrackID: "BV1", defaults: defaults)
+        precondition(LocalLyricOffsetStore.offset(forTrackID: "BV1", defaults: defaults) == 10.0, "an out-of-range write clamps on save")
+        LocalLyricOffsetStore.save(nil, forTrackID: "BV1", defaults: defaults)
+        precondition(LocalLyricOffsetStore.offset(forTrackID: "BV1", defaults: defaults) == nil, "the reset removes the entry")
+        LocalLyricOffsetStore.save(1.0, forTrackID: "", defaults: defaults)
+        precondition(LocalLyricOffsetStore.offset(forTrackID: "", defaults: defaults) == nil, "an empty track id is a silent no-op")
+
+        // The display clock only: 6.0s sits on line 0 (raw 5s); +2 keeps
+        // it, +9 lands exactly on the raw 15s line, -8 sinks into the
+        // intro. Every assertion pins the index shift the offset causes.
+        var state = PlaybackState(duration: 60, lyricTimes: [5, 15, 25])
+        state.seek(progress: 0.1) // exactly 6.0s
+        precondition(state.lyricIndex == 0, "the plain clock picks the current line")
+        state.setLyricOffset(2) // 6+2=8s: still the 5s line
+        precondition(state.lyricIndex == 0 && state.lyricOffset == 2.0, "a small advance keeps the line and mirrors the offset")
+        state.setLyricOffset(2) // identity: the guard skips the recalculation
+        precondition(state.lyricIndex == 0, "an identity offset is a no-op")
+        state.setLyricOffset(9) // 6+9=15s: exactly the raw 15s line
+        precondition(state.lyricIndex == 1, "a larger advance lights the next line")
+        state.setLyricOffset(-8) // 6-8=-2s: no line is active
+        precondition(state.lyricIndex == -1, "a delayed clock falls back into the intro")
+        state.setLyricOffset(99)
+        precondition(state.lyricOffset == 10.0, "the offset clamps on set")
     }
 
     /// Lyrics translation (YTM's lyrics translation): the sample's
