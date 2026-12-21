@@ -16,6 +16,7 @@
 		AACC0200000000000000000E /* LibraryCollections.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000E /* LibraryCollections.swift */; };
 		AACC0200000000000000000F /* PlaylistViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC0100000000000000000F /* PlaylistViews.swift */; };
 		AACC02000000000000000008 /* MusicSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000008 /* MusicSearchView.swift */; };
+		4CA4B55887D1480C9430F7A2 /* MusicSearchSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA4B55887D1480C9430F7A1 /* MusicSearchSession.swift */; };
 		4CA4B55887D1480C9430F7F2 /* SearchCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA4B55887D1480C9430F7F1 /* SearchCapture.swift */; };
 		B8109E8F66A2414D83FD0462 /* VideoActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8109E8F66A2414D83FD0461 /* VideoActions.swift */; };
 		AACC02000000000000000007 /* CommentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC01000000000000000007 /* CommentsView.swift */; };
@@ -95,6 +96,7 @@
 		AACC0100000000000000000E /* LibraryCollections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCollections.swift; sourceTree = "<group>"; };
 		AACC0100000000000000000F /* PlaylistViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistViews.swift; sourceTree = "<group>"; };
 		AACC01000000000000000008 /* MusicSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSearchView.swift; sourceTree = "<group>"; };
+		4CA4B55887D1480C9430F7A1 /* MusicSearchSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicSearchSession.swift; sourceTree = "<group>"; };
 		4CA4B55887D1480C9430F7F1 /* SearchCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchCapture.swift; sourceTree = "<group>"; };
 		B8109E8F66A2414D83FD0461 /* VideoActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoActions.swift; sourceTree = "<group>"; };
 		AACC01000000000000000007 /* CommentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsView.swift; sourceTree = "<group>"; };
@@ -191,6 +193,7 @@
 				AACC0100000000000000000F /* PlaylistViews.swift */,
 				99FEED00000000000000FEE9 /* HomeFeedView.swift */,
 				AACC01000000000000000008 /* MusicSearchView.swift */,
+				4CA4B55887D1480C9430F7A1 /* MusicSearchSession.swift */,
 				4CA4B55887D1480C9430F7F1 /* SearchCapture.swift */,
 				B8109E8F66A2414D83FD0461 /* VideoActions.swift */,
 				AACC01000000000000000007 /* CommentsView.swift */,
@@ -344,6 +347,7 @@
 				AACC0200000000000000000F /* PlaylistViews.swift in Sources */,
 				99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */,
 				AACC02000000000000000008 /* MusicSearchView.swift in Sources */,
+				4CA4B55887D1480C9430F7A2 /* MusicSearchSession.swift in Sources */,
 				4CA4B55887D1480C9430F7F2 /* SearchCapture.swift in Sources */,
 				B8109E8F66A2414D83FD0462 /* VideoActions.swift in Sources */,
 				AACC02000000000000000007 /* CommentsView.swift in Sources */,

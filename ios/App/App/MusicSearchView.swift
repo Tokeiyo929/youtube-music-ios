@@ -1,64 +1,12 @@
 import SwiftUI
 import UIKit
 
-private enum MusicSearchKind: Hashable, CaseIterable {
-    case videos
-    case users
-
-    var label: String { self == .videos ? "视频" : "UP主" }
-}
-
-private struct MusicSearchResults {
-    var videos: [BiliSearchItem] = []
-    var users: [BiliSearchUser] = []
-    var bestMatch: BiliSearchItem?
-    var lyrics: [LyricsSearch.Match] = []
-    private var videoIDs: Set<String> = []
-    private var userIDs: Set<UInt64> = []
-
-    mutating func appendVideos(_ hits: [BiliSearchItem], keyword: String) -> Bool {
-        let firstPage = videoIDs.isEmpty
-        var fresh = hits.filter { videoIDs.insert($0.bvid).inserted }
-        if fresh.isEmpty {
-            if firstPage {
-                lyrics = LyricsSearch.matches(query: keyword, entries: LocalLyricsStore.entries())
-            }
-            return false
-        }
-        if firstPage, let best = BiliSearch.BestMatchPlan.topCard(items: fresh, query: keyword) {
-            bestMatch = best
-            fresh.removeAll { $0.bvid == best.bvid }
-        }
-        videos += fresh
-        return true
-    }
-
-    mutating func appendUsers(_ hits: [BiliSearchUser]) -> Bool {
-        let fresh = hits.filter { userIDs.insert($0.mid).inserted }
-        users += fresh
-        return !fresh.isEmpty
-    }
-}
-
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
-    @State private var linkQuery: String?
-    @State private var pageLists: [String: [BiliPage]] = [:]
     @State private var videoLookup = VideoLookup()
     @State private var query = ""
-    @State private var submittedQuery: String?
-    @State private var searchTask: Task<Void, Never>?
-    @State private var searchGeneration = UUID()
-    @State private var results = MusicSearchResults()
-    @State private var kind: MusicSearchKind = .videos
-    @State private var sort: MusicSearchSort = .comprehensive
-    @State private var durationFilter: MusicSearchDuration = .all
-    @State private var isSearching = false
-    @State private var failure = false
-    @State private var paginationFailed = false
-    @State private var searchPage = 1
-    @State private var hasMoreResults = false
-    @State private var isLoadingMore = false
+    @State private var results = MusicSearchSession()
+    @State private var filters = MusicSearchFilters()
     /// Recent terms: the same persisted store the queue search feeds.
     @State private var searchHistory = LocalSearchHistory.all()
     /// 打字中的实时联想（YTM 的 suggestions row）：防抖 250ms 拉一次
@@ -90,20 +38,10 @@ struct MusicSearchView: View {
         LocalSearchHistory.save(updated)
     }
 
-    private func resetSearchResults() {
-        searchTask?.cancel()
-        searchGeneration = UUID()
-        submittedQuery = nil
-        linkQuery = nil
+    private func resetSearchResults(_ term: String = "") {
+        results.cancel()
         videoLookup.cancel()
-        pageLists.removeAll()
-        isSearching = false
-        failure = false
-        results = MusicSearchResults()
-        searchPage = 1
-        hasMoreResults = false
-        isLoadingMore = false
-        paginationFailed = false
+        results = MusicSearchSession(term: term, filters: filters)
     }
 
     private func runSearch(_ term: String) {
@@ -111,97 +49,21 @@ struct MusicSearchView: View {
         guard !keyword.isEmpty else { return }
         capture.stop()
         capture.match = nil
-        resetSearchResults()
         query = keyword
         fieldFocused = false
         suggestTask?.cancel()
         suggestions = []
+        if results.term == keyword, results.filters == filters, !results.isLink, results.phase != .failed {
+            return
+        }
+        resetSearchResults(keyword)
         if let link = SearchVideoLink(keyword) {
-            openVideoLink { link }
-            return
-        }
-        if let code = BiliShortCodeProbe.detect(keyword) {
-            openVideoLink { try await SearchVideoLink.resolve(code) }
-            return
-        }
-        submittedQuery = keyword
-        recordSearch()
-        loadSearchPage(keyword, page: 1)
-    }
-
-    private func loadMoreResults() {
-        guard let keyword = submittedQuery, hasMoreResults, !isLoadingMore, !isSearching else { return }
-        loadSearchPage(keyword, page: searchPage + 1)
-    }
-
-    private func loadSearchPage(_ keyword: String, page: Int) {
-        let firstPage = page == 1
-        isSearching = firstPage
-        isLoadingMore = !firstPage
-        paginationFailed = false
-        let generation = searchGeneration
-        let scope = kind
-        let order = sort.rawValue
-        let duration = durationFilter.rawValue
-        searchTask = Task {
-            defer {
-                if searchGeneration == generation {
-                    isSearching = false
-                    isLoadingMore = false
-                }
-            }
-            do {
-                switch scope {
-                case .videos:
-                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, page: page,
-                                                                        order: order, duration: duration)
-                    guard !Task.isCancelled, searchGeneration == generation else { return }
-                    hasMoreResults = results.appendVideos(hits, keyword: keyword)
-                    #if DEBUG
-                    if firstPage { player.harnessSearchResults = hits }
-                    #endif
-                case .users:
-                    let hits = try await BiliDirectClient.shared.searchUsers(keyword: keyword, page: page)
-                    guard !Task.isCancelled, searchGeneration == generation else { return }
-                    hasMoreResults = results.appendUsers(hits)
-                }
-                searchPage = page
-            } catch {
-                guard !Task.isCancelled, searchGeneration == generation else { return }
-                failure = firstPage
-                paginationFailed = !firstPage
-            }
-        }
-    }
-
-    private func openVideoLink(_ resolve: @escaping () async throws -> SearchVideoLink) {
-        linkQuery = query
-        isSearching = true
-        let generation = searchGeneration
-        let selection = player.trackSelection
-        searchTask = Task {
-            defer { if searchGeneration == generation { isSearching = false } }
-            do {
-                let link = try await resolve()
-                try Task.checkCancellation()
-                let pages = try await player.videoPages(link.bvid)
-                guard !Task.isCancelled, searchGeneration == generation,
-                      player.selectedTab == .search, !player.isPlayerPresented,
-                      player.presentedSheet == nil else { return }
-                guard let first = pages.first else { throw BiliDirectError.badPageListResponse }
-                let title = pages.count > 1 || first.title.isEmpty ? link.bvid : first.title
-                let item = BiliSearchItem(bvid: link.bvid, title: title, author: "站外视频",
-                                          durationSeconds: pages.reduce(0) { $0 + $1.seconds }, pic: nil, play: 0)
-                results.videos = [item]
-                isSearching = false
-                pageLists[item.bvid] = pages
-                guard player.trackSelection == selection else { return }
-                await player.handleVideo(item, pages: pages, fallbackCID: nil, action: .open, link: link)
-            } catch {
-                guard !Task.isCancelled, searchGeneration == generation else { return }
-                failure = true
-                player.showAppendToast("打不开这条链接")
-            }
+            results.openLink(using: player) { link }
+        } else if let code = BiliShortCodeProbe.detect(keyword) {
+            results.openLink(using: player) { try await SearchVideoLink.resolve(code) }
+        } else {
+            recordSearch()
+            results.loadPage(using: player)
         }
     }
 
@@ -209,25 +71,25 @@ struct MusicSearchView: View {
         { action in
             capture.stop()
             fieldFocused = false
-            let generation = searchGeneration
+            let session = results
             guard let pages = await videoLookup.pages(for: item.bvid, using: player, action: action,
-                                                       cached: pageLists[item.bvid]) else { return }
+                                                       cached: results.pageLists[item.bvid]) else { return }
             switch action {
             case .open, .save:
-                guard generation == searchGeneration, player.selectedTab == .search,
+                guard session === results, player.selectedTab == .search,
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
             case .enqueue, .download:
                 break
             }
-            if generation == searchGeneration, !pages.isEmpty { pageLists[item.bvid] = pages }
+            if session === results, !pages.isEmpty { results.pageLists[item.bvid] = pages }
             await player.handleVideo(item, pages: pages, fallbackCID: cid, action: action)
         }
     }
 
     private func searchRow(_ item: BiliSearchItem, cid: UInt64? = nil) -> some View {
-        let knownPages = pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
+        let knownPages = results.pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
         return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid,
-                              showsPlayCount: linkQuery == nil, showsMenu: true,
+                              showsPlayCount: !results.isLink, showsMenu: true,
                               partCount: knownPages?.count, onCurrentTap: endVideoLookup,
                               videoAction: remoteVideoAction(item, cid: cid))
     }
@@ -238,7 +100,7 @@ struct MusicSearchView: View {
                                   author: track?.artist ?? "",
                                   durationSeconds: track.map { Int($0.duration.rounded()) } ?? 0,
                                   pic: track?.artworkURL, play: 0)
-        let snippet = LyricsSearch.snippet(line: match.line, query: submittedQuery ?? query)
+        let snippet = LyricsSearch.snippet(line: match.line, query: results.term)
         return RemoteTrackRow(item: item, cid: match.cid, displayTitle: snippet,
                               showsPlayCount: false, showsMenu: true, partCount: 1,
                               onCurrentTap: endVideoLookup, videoAction: { action in
@@ -289,7 +151,7 @@ struct MusicSearchView: View {
                 } else if let outcome = capture.match {
                     songMatchCard(outcome)
                 }
-                if submittedQuery != nil {
+                if !results.term.isEmpty && !results.isLink {
                     searchFilters
                 }
                 resultsList
@@ -323,7 +185,7 @@ struct MusicSearchView: View {
         }
         .onChange(of: query) { _, newValue in
             videoLookup.cancel()
-            if let active = submittedQuery ?? linkQuery, active != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if !results.term.isEmpty, results.term != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
                 resetSearchResults()
             }
             refreshSuggestions(newValue)
@@ -341,7 +203,7 @@ struct MusicSearchView: View {
         }
         .onDisappear {
             videoLookup.cancel()
-            if linkQuery != nil && isSearching { resetSearchResults() }
+            if results.isLink && results.phase == .loading { resetSearchResults() }
             capture.stop()
         }
         #if DEBUG
@@ -354,10 +216,9 @@ struct MusicSearchView: View {
                 player.harnessBestMatchRows = nil
                 player.harnessBestMatchQuery = nil
                 query = seed
-                submittedQuery = seed
-                results = MusicSearchResults()
-                _ = results.appendVideos(rows, keyword: seed)
-                kind = .videos
+                filters.kind = .videos
+                resetSearchResults(seed)
+                _ = results.appendVideos(rows)
             }
             // Harness seed (the QueueView's harnessQueueFilter contract:
             // state exists before presentation, consumed exactly once at
@@ -370,7 +231,7 @@ struct MusicSearchView: View {
                 // duration chip is armed before presentation and consumed
                 // exactly once here.
                 if let duration = player.harnessSearchDuration {
-                    durationFilter = MusicSearchDuration(rawValue: max(0, duration)) ?? .all
+                    filters.duration = MusicSearchDuration(rawValue: max(0, duration)) ?? .all
                     player.harnessSearchDuration = nil
                 }
                 runSearch(seed)
@@ -378,10 +239,9 @@ struct MusicSearchView: View {
             if let seed = player.harnessLyricsQuery {
                 player.harnessLyricsQuery = nil
                 query = seed
-                submittedQuery = seed
-                kind = .videos
-                results = MusicSearchResults()
-                _ = results.appendVideos([], keyword: seed)
+                filters.kind = .videos
+                resetSearchResults(seed)
+                _ = results.appendVideos([])
                 player.harnessLyricsOut = "hits:\(results.lyrics.count)"
             }
             // feat 147 语音搜索：mic 钮入口注册给尾窗 probe（106-follow-up
@@ -539,12 +399,12 @@ struct MusicSearchView: View {
     }
 
     @ViewBuilder private var resultsList: some View {
-        if isSearching {
+        if results.phase == .loading {
             ProgressView("正在搜索")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if failure {
+        } else if results.phase == .failed {
             ContentUnavailableView {
-                Label("搜索失败", systemImage: "wifi.exclamationmark")
+                Label(results.isLink ? "打不开这条链接" : "搜索失败", systemImage: "wifi.exclamationmark")
             } actions: {
                 Button("重试") { runSearch(query) }
                     .buttonStyle(.bordered)
@@ -553,18 +413,18 @@ struct MusicSearchView: View {
             suggestionList
         } else if query.isEmpty {
             historyList
-        } else if linkQuery != nil, let item = results.videos.first {
+        } else if results.isLink, let item = results.videos.first {
             List { searchRow(item) }
                 .listStyle(.plain)
-        } else if submittedQuery == nil {
+        } else if results.term.isEmpty {
             ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
-        } else if kind == .users && !results.users.isEmpty {
+        } else if filters.kind == .users && !results.users.isEmpty {
             List {
                 ForEach(results.users, id: \.mid) { user in userRow(user) }
                 moreFooter
             }
             .listStyle(.plain)
-        } else if kind == .videos && (results.bestMatch != nil || !results.videos.isEmpty) {
+        } else if filters.kind == .videos && (results.bestMatch != nil || !results.videos.isEmpty) {
             List {
                 if let top = results.bestMatch {
                     Section("最佳匹配") {
@@ -591,25 +451,30 @@ struct MusicSearchView: View {
             }
             .listStyle(.plain)
         } else {
-            ContentUnavailableView.search(text: submittedQuery ?? query)
+            ContentUnavailableView.search(text: results.term)
         }
     }
 
     @ViewBuilder private var moreFooter: some View {
-        if hasMoreResults {
+        switch results.phase {
+        case .more, .loadingMore, .moreFailed:
             HStack {
                 Spacer()
-                if isLoadingMore {
+                if results.phase == .loadingMore {
                     ProgressView()
-                } else if paginationFailed {
-                    Button("重试加载更多") { loadMoreResults() }
                 } else {
-                    Button("加载更多") { loadMoreResults() }
+                    Button(results.phase == .moreFailed ? "重试加载更多" : "加载更多") {
+                        results.loadPage(using: player)
+                    }
                 }
                 Spacer()
             }
             .listRowBackground(Color.clear)
-            .onAppear { if !paginationFailed { loadMoreResults() } }
+            .onAppear {
+                if results.phase == .more { results.loadPage(using: player) }
+            }
+        default:
+            EmptyView()
         }
     }
 
@@ -772,7 +637,7 @@ struct MusicSearchView: View {
     private func refreshSuggestions(_ term: String) {
         suggestTask?.cancel()
         let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty, keyword != submittedQuery, keyword != linkQuery else {
+        guard !keyword.isEmpty, keyword != results.term else {
             suggestions = []
             return
         }
@@ -788,39 +653,39 @@ struct MusicSearchView: View {
 
     private var searchFilters: some View {
         HStack {
-            Picker("结果类型", selection: $kind) {
+            Picker("结果类型", selection: $filters.kind) {
                 ForEach(MusicSearchKind.allCases, id: \.self) { candidate in
                     Text(candidate.label).tag(candidate)
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: kind) { _, _ in runSearch(query) }
+            .onChange(of: filters.kind) { _, _ in runSearch(query) }
 
-            if kind == .videos {
+            if filters.kind == .videos {
                 Menu {
-                    Picker("排序", selection: $sort) {
+                    Picker("排序", selection: $filters.sort) {
                         ForEach(MusicSearchSort.allCases, id: \.self) { candidate in
                             Text(candidate.label).tag(candidate)
                         }
                     }
                 } label: {
-                    Label(sort.label, systemImage: "arrow.up.arrow.down")
+                    Label(filters.sort.label, systemImage: "arrow.up.arrow.down")
                         .frame(minHeight: 44)
                 }
-                .accessibilityLabel("搜索结果排序，\(sort.label)")
-                .onChange(of: sort) { _, _ in runSearch(query) }
+                .accessibilityLabel("搜索结果排序，\(filters.sort.label)")
+                .onChange(of: filters.sort) { _, _ in runSearch(query) }
                 Menu {
-                    Picker("时长", selection: $durationFilter) {
+                    Picker("时长", selection: $filters.duration) {
                         ForEach(MusicSearchDuration.allCases, id: \.self) { candidate in
                             Text(candidate.label).tag(candidate)
                         }
                     }
                 } label: {
-                    Label(durationFilter.label, systemImage: "clock")
+                    Label(filters.duration.label, systemImage: "clock")
                         .frame(minHeight: 44)
                 }
-                .accessibilityLabel("搜索结果时长筛选，\(durationFilter.label)")
-                .onChange(of: durationFilter) { _, _ in runSearch(query) }
+                .accessibilityLabel("搜索结果时长筛选，\(filters.duration.label)")
+                .onChange(of: filters.duration) { _, _ in runSearch(query) }
             }
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
