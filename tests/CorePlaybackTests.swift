@@ -55,6 +55,7 @@ struct CorePlaybackTests {
         cachePlaybackPlanChecks()
         cacheRecentSortChecks()
         cacheListStoreChecks()
+        searchFaceStoreChecks()
         crossfadeChecks()
         playNextChecks()
         insertNextChecks()
@@ -5837,6 +5838,37 @@ struct CorePlaybackTests {
 
         suite.set("nonsense", forKey: LocalCacheListStore.sortStorageKey)
         precondition(LocalCacheListStore.sort(defaults: suite) == .size, "unknown rawValue reads as size, never a crash")
+
+        suite.removePersistentDomain(forName: name)
+    }
+
+    /// feat 350 搜索查询面持久化 (LocalSearchFaceStore, 298 隔离套件
+    /// 同族): 缺席回落、往返保真、脏 rawValue 过滤。kind 的宽容规则
+    /// 单独钉——"users" 之外一切字符串都读回 .videos,字面量拼写漂移
+    /// 不让查询面落到 UP主。
+    static func searchFaceStoreChecks() {
+        let name = "local-search-face-store-checks"
+        let suite = UserDefaults(suiteName: name)!
+        suite.removePersistentDomain(forName: name)
+
+        precondition(LocalSearchFaceStore.term(defaults: suite).isEmpty, "absent term reads empty")
+        precondition(LocalSearchFaceStore.duration(defaults: suite) == .all, "absent duration falls back to all")
+        precondition(LocalSearchFaceStore.kind(defaults: suite) == .videos, "absent kind falls back to videos")
+
+        LocalSearchFaceStore.save(term: "周杰伦", defaults: suite)
+        LocalSearchFaceStore.save(duration: .mid10to30, defaults: suite)
+        LocalSearchFaceStore.save(kind: .users, defaults: suite)
+        precondition(LocalSearchFaceStore.term(defaults: suite) == "周杰伦", "round trip keeps the term text")
+        precondition(LocalSearchFaceStore.duration(defaults: suite) == .mid10to30, "round trip keeps the duration tier")
+        precondition(LocalSearchFaceStore.kind(defaults: suite) == .users, "round trip keeps the kind chip")
+
+        suite.set("nonsense", forKey: LocalSearchFaceStore.durationStorageKey)
+        suite.set("UpZhu", forKey: LocalSearchFaceStore.kindStorageKey)
+        precondition(LocalSearchFaceStore.duration(defaults: suite) == .all, "unknown duration rawValue reads as all, never a crash")
+        precondition(LocalSearchFaceStore.kind(defaults: suite) == .videos, "unknown kind string reads as videos, never UP主")
+
+        LocalSearchFaceStore.save(duration: .all, defaults: suite)
+        precondition(LocalSearchFaceStore.duration(defaults: suite) == .all, "saving the zero tier persists 0, not a key delete")
 
         suite.removePersistentDomain(forName: name)
     }

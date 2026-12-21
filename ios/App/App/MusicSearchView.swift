@@ -144,8 +144,29 @@ struct MusicSearchView: View {
             results.openLink(using: player) { try await SearchVideoLink.resolve(code) }
         } else {
             history.record(keyword)
+            // 350 查询面持久化: plain keyword 路径是唯一写点——
+            // link/shortcode 执行不是查询面,还原时也不该重跑。
+            LocalSearchFaceStore.save(term: keyword)
+            LocalSearchFaceStore.save(duration: filters.duration)
+            LocalSearchFaceStore.save(kind: filters.kind)
             results.loadPage(using: player)
         }
+    }
+
+    /// 350 查询面持久化: 重进搜索面时还原上次执行的查询面。空存储与
+    /// 「本次呈现已消费同词」(results.term == term, 无论用户先手还是
+    /// harness 种子先跑) 都让路,两个 onAppear 到达顺序无关。
+    private func restoreSearchFaceIfNeeded() {
+        let term = LocalSearchFaceStore.term()
+        guard !term.isEmpty, results.term != term else { return }
+        query = term
+        filters.duration = LocalSearchFaceStore.duration()
+        filters.kind = LocalSearchFaceStore.kind()
+        resetSearchResults(term)
+        results.loadPage(using: player)
+        #if DEBUG
+        player.harnessSearchFaceRestored = term
+        #endif
     }
 
     private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (VideoAction) async -> Void {
@@ -248,6 +269,7 @@ struct MusicSearchView: View {
             if phase == .background { endVideoLookup() }
         }
         .onDisappear { endVideoLookup() }
+        .onAppear { restoreSearchFaceIfNeeded() }
         #if DEBUG
         .onAppear {
             // feat 156 最佳匹配置顶卡: harness 侧门直注行集+query

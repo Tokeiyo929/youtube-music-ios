@@ -1,12 +1,8 @@
 import Foundation
 import Observation
 
-enum MusicSearchKind: Hashable, CaseIterable {
-    case videos
-    case users
-
-    var label: String { self == .videos ? "视频" : "UP主" }
-}
+// MusicSearchKind 已迁 CatalogModels.swift (350: 与 Sort/Duration 聚族,
+// 让 LocalSearchFaceStore 进 core 车道清单)。
 
 struct MusicSearchFilters: Equatable {
     var kind: MusicSearchKind = .videos

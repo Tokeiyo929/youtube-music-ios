@@ -5123,6 +5123,14 @@ final class MusicPlayerModel {
     /// the 全部时长 default untouched.
     var harnessSearchDuration: Int?
 
+    /// Test-only: feat 350's restore-observation door (outbound, not a
+    /// seed): the search view writes the restored term here when
+    /// restoreSearchFaceIfNeeded actually rebuilds a face. The probe
+    /// reads it to distinguish a real restore from a skipped one
+    /// (empty store / same-term guard). nil means the onAppear either
+    /// did not fire a restore or found an empty store.
+    var harnessSearchFaceRestored: String?
+
     /// Test-only: feat 147's voice-search seed (the harnessSearchQuery
     /// contract, but consumed at the mic button instead of onAppear). The
     /// CI simulator has no mic and no speech authorization, so the probe

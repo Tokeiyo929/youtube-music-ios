@@ -2264,6 +2264,47 @@ enum LocalCacheListStore {
     }
 }
 
+/// 350 搜索查询面持久化 (YTM's search persistence, LocalCacheListStore
+/// 298 同族): the last executed query face — term, duration tier and
+/// kind chip — survives a relaunch, so reopening the search face shows
+/// what the user last searched instead of an empty field. Only the
+/// plain keyword path writes (link/shortcode executions are not query
+/// faces and must not re-run on restore); absent reads as the initial
+/// face. Kind is stored as a literal string with a tolerant two-case
+/// fallback rather than making MusicSearchKind RawRepresentable, like
+/// LocalCrossfadeStore's manual ladder check. Isolated-suite testable
+/// like the other local stores.
+enum LocalSearchFaceStore {
+    static let termStorageKey = "local_search_face_term"
+    static let durationStorageKey = "local_search_face_duration"
+    static let kindStorageKey = "local_search_face_kind"
+
+    static func term(defaults: UserDefaults = .standard) -> String {
+        defaults.string(forKey: termStorageKey) ?? ""
+    }
+
+    static func duration(defaults: UserDefaults = .standard) -> MusicSearchDuration {
+        MusicSearchDuration(rawValue: max(0, defaults.integer(forKey: durationStorageKey))) ?? .all
+    }
+
+    static func kind(defaults: UserDefaults = .standard) -> MusicSearchKind {
+        guard let raw = defaults.string(forKey: kindStorageKey) else { return .videos }
+        return raw == "users" ? .users : .videos
+    }
+
+    static func save(term: String, defaults: UserDefaults = .standard) {
+        defaults.set(term, forKey: termStorageKey)
+    }
+
+    static func save(duration: MusicSearchDuration, defaults: UserDefaults = .standard) {
+        defaults.set(duration.rawValue, forKey: durationStorageKey)
+    }
+
+    static func save(kind: MusicSearchKind, defaults: UserDefaults = .standard) {
+        defaults.set(kind == .users ? "users" : "videos", forKey: kindStorageKey)
+    }
+}
+
 /// 曲间过渡 (YTM's crossfade) span choice, persisted like the other
 /// playback preferences so a relaunch keeps the ramp armed. Zero means
 /// off; the key is absent until the user first picks a span, so a fresh
@@ -2822,6 +2863,17 @@ enum ForgottenFavoritesPlan {
             .sorted { $0.value < $1.value }
             .map(\.key)
     }
+}
+
+/// 搜索面种类 chip (视频/UP主)。宿主 MusicSearchSession.swift 依赖
+/// MusicPlayerModel 进不了 core 车道清单，而 LocalSearchFaceStore
+/// (350) 与 298 同族住 CatalogModels——枚举随之迁来与 Sort/Duration
+/// 聚族；模块内引用零改动。
+enum MusicSearchKind: Hashable, CaseIterable {
+    case videos
+    case users
+
+    var label: String { self == .videos ? "视频" : "UP主" }
 }
 
 /// 搜索排序筛选（YouTube Music's filter row）：综合排序是 B 站的空参数

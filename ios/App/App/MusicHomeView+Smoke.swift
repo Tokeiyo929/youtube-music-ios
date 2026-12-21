@@ -1594,6 +1594,9 @@ extension MusicHomeView {
             // 349 播放页菜单家族收官窗: 摘 348 链尾 finishSmoke 后在此接棒。
             print("HARNESS queueRowMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueRowMenuProbe() }
+            // 350 搜索查询面持久化窗: 摘 349 链尾 finishSmoke 后在此接棒。
+            print("HARNESS searchFacePersistProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSearchFacePersistProbe() }
         })
     }
 
@@ -14270,7 +14273,95 @@ extension MusicHomeView {
         print("HARNESS queueRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
         player.note("queue row menu probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu-restored")
-        // 终点: 349 家族收官链尾, finishSmoke 单点兜底随本窗。
+        // finishSmoke 单点兜底移交 350-search-face (284 判例链尾归属)。
+    }
+
+    /// 350-search-face (feat 350 搜索查询面持久化) 尾窗: 349 承接链尾,
+    /// finishSmoke 单点兜底移交本窗。免挂流持久化窗: 查询词/时长档/类型
+    /// 三维经 LocalSearchFaceStore 冷启动记忆——拍1 直接种 store 后零种子
+    /// 呈现, 验 onAppear restore 回灌 (门镜像 harnessSearchFaceRestored
+    /// 即执行判据, note 通道); 拍2 经既有 harnessSearchQuery 种子契约走
+    /// 真实 runSearch, 验执行侧 save 落盘 (plain keyword else 分支是唯一
+    /// 写点); 拍3 清空 store 再呈现, 验空存储让路 (restore 守卫
+    /// !term.isEmpty, 门保持 nil)。onAppear 顺序无关: restore 先于种子
+    /// 消费, 拍2 门值残留 "晴天" 属预期, store 断言只认 "稻香"。
+    private func runSearchFacePersistProbe() async {
+        print("HARNESS searchFacePersistProbe: waiting for 349 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("349-queue-row-menu-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: store 三键清空 + 搜索种子/侧门归零 (跨 launch 残留铁律)。
+        player.presentedSheet = nil
+        player.harnessSearchQuery = nil
+        player.harnessSearchDuration = nil
+        player.harnessSearchResults = nil
+        player.harnessSearchFaceRestored = nil
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.termStorageKey)
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.durationStorageKey)
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.kindStorageKey)
+        let preOK = LocalSearchFaceStore.term().isEmpty && player.harnessSearchFaceRestored == nil
+
+        // 拍1: restore——种面 (晴天/10-30分/视频) 后零种子呈现, 门镜像
+        // 即回灌执行证据; 时长/类型档还原面由截图目检 + core 钉测盖。
+        LocalSearchFaceStore.save(term: "晴天", duration: .mid10to30, kind: .videos)
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        let restoreOK = player.harnessSearchFaceRestored == "晴天" && preOK
+        player.note("search face restore ok=\(restoreOK) door=\(player.harnessSearchFaceRestored ?? "nil")")
+        print("HARNESS searchFacePersistProbe: restore ok=\(restoreOK) door=\(player.harnessSearchFaceRestored ?? "nil")"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "350-search-face-1")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("350-search-face-1") { cont.resume() }
+        }
+
+        // 拍2: save——重呈现先关后开 (sheet-and-cover 铁律), 种子契约
+        // 消费 runSearch("稻香"), else 分支 save 三键; 换词对照拍1 的
+        // "晴天" 锁死 save 真源是执行侧而非呈现侧。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessSearchQuery = "稻香"
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        let savedOK = LocalSearchFaceStore.term() == "稻香"
+            && LocalSearchFaceStore.duration() == .all && LocalSearchFaceStore.kind() == .videos
+        player.note("search face save ok=\(savedOK) term=\(LocalSearchFaceStore.term())")
+        print("HARNESS searchFacePersistProbe: save ok=\(savedOK) term=\(LocalSearchFaceStore.term())"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "350-search-face-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("350-search-face-2") { cont.resume() }
+        }
+
+        // 拍3: 空存储让路——三键 removeObject 后再呈现, restore 守卫
+        // !term.isEmpty 直接 return, 门保持 nil (absence 证明)。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.harnessSearchFaceRestored = nil
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.termStorageKey)
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.durationStorageKey)
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.kindStorageKey)
+        player.isSearchPresented = true
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let emptyOK = player.harnessSearchFaceRestored == nil && LocalSearchFaceStore.term().isEmpty
+        player.note("search face empty ok=\(emptyOK) door=\(player.harnessSearchFaceRestored ?? "nil")")
+        print("HARNESS searchFacePersistProbe: empty ok=\(emptyOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "350-search-face-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("350-search-face-3") { cont.resume() }
+        }
+
+        // 还原净零: 关 sheet + 种子/结果/store 三键清零。队列/播放全程
+        // 未碰 (门镜像自身即断言面)。
+        player.isSearchPresented = false
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.termStorageKey)
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.durationStorageKey)
+        UserDefaults.standard.removeObject(forKey: LocalSearchFaceStore.kindStorageKey)
+        player.note("search face probe done restored")
+        print("HARNESS searchFacePersistProbe: restored, finishing smoke"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "350-search-face-restored")
+        // 终点: 350 承接链尾, finishSmoke 单点兜底随本窗 (349 移交至此)。
         TestHarness.finishSmoke()
     }
 
