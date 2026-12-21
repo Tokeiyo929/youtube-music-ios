@@ -75,27 +75,38 @@ struct PlaybackQueue {
 /// may be used to access tracks or select an AVPlayer item.
 struct QueueOrder {
     let indices: [Int]
-    let isShuffle: Bool
+    private let positions: [Int]?
     private(set) var position: Int
 
     init(count: Int, current: Int, shuffled: [Int]?) {
         indices = shuffled ?? Array(0..<count)
-        isShuffle = shuffled != nil
-        position = shuffled?.firstIndex(of: current) ?? current
+        if let shuffled {
+            var inverse = Array(repeating: 0, count: count)
+            for (offset, index) in shuffled.enumerated() { inverse[index] = offset }
+            positions = inverse
+            position = inverse[current]
+        } else {
+            positions = nil
+            position = current
+        }
     }
 
+    var isShuffle: Bool { positions != nil }
     var current: Int { indices[position] }
     var shuffled: [Int]? { isShuffle ? indices : nil }
     private var count: Int { indices.count }
     private func row(at offset: Int) -> Int { indices[offset] }
 
+    func position(of index: Int) -> Int { positions?[index] ?? index }
+    func isPlayed(_ index: Int) -> Bool { position(of: index) < position }
+
     mutating func select(_ index: Int) {
-        position = isShuffle ? indices.firstIndex(of: index)! : index
+        position = position(of: index)
     }
 
-    var played: [Int] { Array(indices.prefix(position)) }
+    var played: ArraySlice<Int> { indices.prefix(position) }
     var upcomingCount: Int { count - position - 1 }
-    var upcoming: [Int] { Array(indices.dropFirst(position + 1)) }
+    var upcoming: ArraySlice<Int> { indices.dropFirst(position + 1) }
 
     enum Destination {
         case top, next, end

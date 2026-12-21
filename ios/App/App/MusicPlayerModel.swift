@@ -1149,11 +1149,6 @@ final class MusicPlayerModel {
 
     var queuePlaybackOrder: [Int] { playbackOrder.indices }
 
-    func queuePositions(_ indices: [Int]) -> [(index: Int, id: UUID)] {
-        let ids = queueRowIDs
-        return indices.map { ($0, ids[$0]) }
-    }
-
     func queueIndex(for id: UUID) -> Int? { queueRowIDs.firstIndex(of: id) }
 
     func playQueueRow(_ id: UUID) async {
@@ -1230,18 +1225,18 @@ final class MusicPlayerModel {
     }
 
     func clearUpNext() {
-        let upcoming = Set(playbackOrder.upcoming)
-        guard !upcoming.isEmpty else { return }
-        trimQueue(keeping: queue.indices.filter { !upcoming.contains($0) },
-                  message: "已清除 \(upcoming.count) 首待播曲目")
+        let order = playbackOrder
+        guard order.upcomingCount > 0 else { return }
+        trimQueue(keeping: queue.indices.filter { order.position(of: $0) <= order.position },
+                  message: "已清除 \(order.upcomingCount) 首待播曲目")
     }
 
     @discardableResult
     func clearPlayed() -> String? {
-        let played = Set(playbackOrder.played)
-        guard !played.isEmpty else { return nil }
-        let message = "已移出 \(played.count) 首已播曲目"
-        trimQueue(keeping: queue.indices.filter { !played.contains($0) }, message: message)
+        let order = playbackOrder
+        guard order.position > 0 else { return nil }
+        let message = "已移出 \(order.position) 首已播曲目"
+        trimQueue(keeping: queue.indices.filter { !order.isPlayed($0) }, message: message)
         return message
     }
 

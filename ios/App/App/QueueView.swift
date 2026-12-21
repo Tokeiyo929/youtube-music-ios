@@ -255,7 +255,7 @@ struct QueueView: View {
                         ContentUnavailableView("没有匹配的曲目", systemImage: "magnifyingglass")
                     }
                 } else if !matches.isEmpty {
-                    queueRows(matches, upcomingIndex: isSelecting ? nil : next, isPlayed: Set(order.played).contains)
+                    queueRows(matches, upcomingIndex: isSelecting ? nil : next, isPlayed: order.isPlayed)
                 }
                 if !adds.isEmpty {
                     Section("从曲库添加") {
@@ -319,10 +319,12 @@ struct QueueView: View {
         }
     }
 
-    private func queueRows(_ indices: [Int], upcomingIndex: Int? = nil,
+    private func queueRows(_ indices: some RandomAccessCollection<Int>, upcomingIndex: Int? = nil,
                            isPlayed: @escaping (Int) -> Bool = { _ in false }) -> some DynamicViewContent {
         let tracks = player.queue
-        return ForEach(player.queuePositions(indices), id: \.id) { row in
+        let ids = player.queueRowIDs
+        let rows = indices.lazy.map { (index: $0, id: ids[$0]) }
+        return ForEach(rows, id: \.id) { row in
             queueRow(tracks[row.index], id: row.id, isUpcoming: row.index == upcomingIndex, isPlayed: isPlayed(row.index))
                 .id(row.id)
         }

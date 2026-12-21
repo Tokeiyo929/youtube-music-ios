@@ -10052,7 +10052,7 @@ extension MusicHomeView {
         // 行 3/4 不淡显。
         let played1 = player.playbackOrder.played
         let ok1 = player.queue.count == 5 && player.queueIndex == 2
-            && played1 == Array(player.queuePlaybackOrder.prefix(while: { $0 != 2 }))
+            && played1 == player.queuePlaybackOrder.prefix(while: { $0 != 2 })
         print("HARNESS queuePlayedDimProbe probe: on count=\(player.queue.count) index=\(player.queueIndex) played=\(played1) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("queue played dim probe on index=" + String(player.queueIndex) + " played=" + played1.map(String.init).joined(separator: ",") + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "266-queue-played-dim")
