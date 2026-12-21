@@ -4,7 +4,8 @@ struct RelatedSongsView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var failedFor: String?
-    @State private var pending: (row: BiliRelatedRow, action: SearchVideoAction)?
+    @State private var videoLookup = VideoLookup()
+    @State private var pending: Set<String> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -13,12 +14,16 @@ struct RelatedSongsView: View {
         }
         .foregroundStyle(.white)
         .background((player.themeColor ?? PlayerStyle.background).ignoresSafeArea())
-        .onChange(of: player.track.bvid) { pending = nil }
-        .task(id: pending?.row.item.bvid) {
-            guard let (row, action) = pending else { return }
-            let pages = (try? await player.videoPages(row.item.bvid)) ?? []
-            await player.handleVideo(row.item, pages: pages, fallbackCID: row.cid, action: action)
-            if !Task.isCancelled { pending = nil }
+        .onChange(of: player.track.bvid) { videoLookup.cancel() }
+        .onDisappear { videoLookup.cancel() }
+    }
+
+    private func perform(_ action: SearchVideoAction, on row: BiliRelatedRow) {
+        let bvid = row.item.bvid
+        pending.insert(bvid)
+        Task {
+            defer { pending.remove(bvid) }
+            await videoLookup.resolve(row.item, using: player, action: action, fallbackCID: row.cid)
         }
     }
 
@@ -29,9 +34,9 @@ struct RelatedSongsView: View {
                 ContentUnavailableView("暂无相关歌曲", systemImage: "sparkles.rectangle.stack")
             } else {
                 List(rows, id: \.item.bvid) { row in
-                    let opening = pending?.row.item.bvid == row.item.bvid
+                    let opening = pending.contains(row.item.bvid)
                     Button {
-                        pending = (row, .open)
+                        perform(.open, on: row)
                     } label: {
                         TrackActionLabel(title: row.item.title, artist: row.item.author, artwork: row.item.pic,
                                          icon: "play.circle", pending: opening)
@@ -40,7 +45,7 @@ struct RelatedSongsView: View {
                     .disabled(opening)
                     .contextMenu {
                         VideoMenuActions(item: row.item, track: nil, offersNext: row.item.bvid != player.track.bvid) {
-                            pending = (row, $0)
+                            perform($0, on: row)
                         }
                         .disabled(opening)
                     }

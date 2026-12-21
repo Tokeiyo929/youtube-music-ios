@@ -29,6 +29,7 @@ private struct LocalHistoryList: View {
     let dismiss: DismissAction
     @State private var query = ""
     @State private var pageDetail: PagesSheetData?
+    @State private var videoLookup = VideoLookup()
     // Feature 110's bucketing granularity, persisted like YTM remembers
     // your last History view; the smoke probe writes this key directly and
     // re-presents the page so the first render shows the new bucketing.
@@ -80,6 +81,9 @@ private struct LocalHistoryList: View {
             }
         }
         .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
+        .onDisappear { videoLookup.cancel() }
+        .onChange(of: query) { videoLookup.cancel() }
+        .onChange(of: isSelecting) { videoLookup.cancel() }
         .searchable(text: $query, prompt: "搜索播放历史")
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
@@ -268,7 +272,7 @@ private struct LocalHistoryList: View {
         if let song = player.libraryTrack(bvid: bvid, cid: cid) {
             let interaction: QueueRow.Interaction = isSelecting
                 ? .select(checked: checked.wrappedValue, toggle: { checked.wrappedValue.toggle() })
-                : .collection
+                : .collection(onTap: videoLookup.cancel)
             QueueRow(item: song, icon: "clock.arrow.circlepath", interaction: interaction,
                      removeFromHistory: isSelecting ? nil : { player.removePlayHistory(bvid: bvid) })
         } else {
@@ -276,12 +280,13 @@ private struct LocalHistoryList: View {
                                       durationSeconds: 0, pic: cover.flatMap(BiliSearch.httpsPic), play: 0)
             let current = player.track.bvid == bvid && (cid == nil || cid == player.track.cid)
             let track = cid.map { player.searchTrack(item, cid: $0, page: nil) }
-            CollectionTrackRow(item: item, track: track, isCurrent: current, selection: isSelecting ? checked : nil,
+            CollectionTrackRow(lookup: videoLookup, item: item, track: track, isCurrent: current,
+                               selection: isSelecting ? checked : nil,
                                removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
                 if let cid {
                     await player.playSearchResult(item, knownCID: cid)
                 } else {
-                    await player.resolveVideo(item, action: .open) { pageDetail = $0 }
+                    await videoLookup.resolve(item, using: player, action: .open) { pageDetail = $0 }
                 }
             }, remove: {
                 player.removePlayHistory(bvid: bvid)
@@ -325,6 +330,7 @@ struct SavedTracksPage: View {
     // bottom bar sweeps the checked rows out of the likes in one batch.
     @State private var query = ""
     @State private var pageDetail: PagesSheetData?
+    @State private var videoLookup = VideoLookup()
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
 
@@ -361,6 +367,9 @@ struct SavedTracksPage: View {
                 }
             }
             .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
+            .onDisappear { videoLookup.cancel() }
+            .onChange(of: query) { videoLookup.cancel() }
+            .onChange(of: isSelecting) { videoLookup.cancel() }
             .searchable(text: $query, prompt: "搜索喜欢的歌曲")
             .navigationTitle("喜欢的歌曲")
             .navigationBarTitleDisplayMode(.inline)
@@ -487,12 +496,13 @@ struct SavedTracksPage: View {
                                   durationSeconds: 0, pic: track?.artworkURL, play: 0)
         let current = track.map { player.track.mediaID == $0.mediaID } ?? (player.track.bvid == bvid)
         let checked = $selection.membership(of: bvid)
-        return CollectionTrackRow(item: item, track: track, isCurrent: current, selection: isSelecting ? checked : nil,
+        return CollectionTrackRow(lookup: videoLookup, item: item, track: track, isCurrent: current,
+                                  selection: isSelecting ? checked : nil,
                                   removeTitle: "从喜欢的歌曲移出", removeIcon: "heart.slash", play: {
             if let start = tracks.firstIndex(where: { $0.bvid == bvid }) {
                 await player.selectListRow(at: start, in: tracks, origin: "喜欢的歌曲")
             } else {
-                await player.resolveVideo(item, action: .open) { pageDetail = $0 }
+                await videoLookup.resolve(item, using: player, action: .open) { pageDetail = $0 }
             }
         }, remove: {
             if player.likedBvids.contains(bvid) { player.toggleLike(bvid: bvid) }
@@ -503,6 +513,7 @@ struct SavedTracksPage: View {
 private struct CollectionTrackRow: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var pending = false
+    let lookup: VideoLookup
     let item: BiliSearchItem
     let track: DemoTrack?
     let isCurrent: Bool
@@ -520,7 +531,10 @@ private struct CollectionTrackRow: View {
             Button {
                 if let selection {
                     selection.wrappedValue.toggle()
-                } else if isActive {
+                    return
+                }
+                lookup.cancel()
+                if isActive {
                     player.togglePlayback()
                 } else {
                     pending = true
@@ -602,7 +616,7 @@ private struct CollectionTrackRow: View {
                 pending = true
                 Task {
                     defer { pending = false }
-                    await player.resolveVideo(item, action: action)
+                    await lookup.resolve(item, using: player, action: action)
                 }
             }
         }

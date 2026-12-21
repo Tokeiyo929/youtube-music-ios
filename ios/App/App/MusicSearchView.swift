@@ -49,6 +49,44 @@ enum SearchVideoAction {
     case save(@MainActor ([DemoTrack]) -> Void)
 }
 
+/// Each page owns one pending navigation. Explicit queue and download
+/// commands run independently of subsequent taps.
+@MainActor
+final class VideoLookup {
+    private var request: Task<[BiliPage], Never>?
+
+    func cancel() {
+        request?.cancel()
+        request = nil
+    }
+
+    func pages(for bvid: String, using player: MusicPlayerModel, action: SearchVideoAction,
+               cached: [BiliPage]? = nil) async -> [BiliPage]? {
+        switch action {
+        case .next, .append, .download:
+            if let cached { return cached }
+            return (try? await player.videoPages(bvid)) ?? []
+        case .open, .save:
+            cancel()
+            if let cached { return cached }
+            let selection = player.trackSelection
+            let task = Task { (try? await player.videoPages(bvid)) ?? [] }
+            request = task
+            let pages = await task.value
+            guard !task.isCancelled else { return nil }
+            request = nil
+            if case .open = action, selection != player.trackSelection { return nil }
+            return pages
+        }
+    }
+
+    func resolve(_ item: BiliSearchItem, using player: MusicPlayerModel, action: SearchVideoAction,
+                 fallbackCID: UInt64? = nil, showPages: ((PagesSheetData) -> Void)? = nil) async {
+        guard let pages = await pages(for: item.bvid, using: player, action: action) else { return }
+        await player.handleVideo(item, pages: pages, fallbackCID: fallbackCID, action: action, showPages: showPages)
+    }
+}
+
 extension MusicPlayerModel {
     func videoPages(_ bvid: String) async throws -> [BiliPage] {
         #if DEBUG
@@ -63,12 +101,6 @@ extension MusicPlayerModel {
             pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
         }
         return MusicService.PlayingArchive(detail: nil, pages: pages).pages
-    }
-
-    func resolveVideo(_ item: BiliSearchItem, action: SearchVideoAction,
-                      showPages: ((PagesSheetData) -> Void)? = nil) async {
-        let pages = (try? await videoPages(item.bvid)) ?? []
-        await handleVideo(item, pages: pages, fallbackCID: nil, action: action, showPages: showPages)
     }
 
     func handleVideo(_ item: BiliSearchItem, pages: [BiliPage], fallbackCID: UInt64?,
@@ -173,7 +205,7 @@ struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var linkQuery: String?
     @State private var pageLists: [String: [BiliPage]] = [:]
-    @State private var openingVideo: UUID?
+    @State private var videoLookup = VideoLookup()
     @State private var query = ""
     @State private var submittedQuery: String?
     @State private var searchTask: Task<Void, Never>?
@@ -237,7 +269,7 @@ struct MusicSearchView: View {
         searchGeneration = UUID()
         submittedQuery = nil
         linkQuery = nil
-        openingVideo = nil
+        videoLookup.cancel()
         pageLists.removeAll()
         isSearching = false
         failure = false
@@ -318,12 +350,13 @@ struct MusicSearchView: View {
         linkQuery = query
         isSearching = true
         let generation = searchGeneration
+        let selection = player.trackSelection
         searchTask = Task {
             defer { if searchGeneration == generation { isSearching = false } }
             do {
                 let link = try await resolve()
                 try Task.checkCancellation()
-                let pages = try await videoPages(link.bvid)
+                let pages = try await player.videoPages(link.bvid)
                 guard !Task.isCancelled, searchGeneration == generation,
                       player.selectedTab == .search, !player.isPlayerPresented,
                       player.presentedSheet == nil else { return }
@@ -334,6 +367,7 @@ struct MusicSearchView: View {
                 results.videos = [item]
                 isSearching = false
                 pageLists[item.bvid] = pages
+                guard player.trackSelection == selection else { return }
                 await player.handleVideo(item, pages: pages, fallbackCID: nil, action: .open, link: link)
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
@@ -343,26 +377,20 @@ struct MusicSearchView: View {
         }
     }
 
-    private func videoPages(_ bvid: String) async throws -> [BiliPage] {
-        if let pages = pageLists[bvid] { return pages }
-        return try await player.videoPages(bvid)
-    }
-
     private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (SearchVideoAction) async -> Void {
         { action in
             fieldFocused = false
             let generation = searchGeneration
-            let selection = player.trackSelection
-            let request = UUID()
-            if case .open = action { openingVideo = request }
-            let pages = (try? await videoPages(item.bvid)) ?? []
-            guard !Task.isCancelled, generation == searchGeneration else { return }
-            if case .open = action {
-                guard openingVideo == request, selection == player.trackSelection, player.selectedTab == .search,
+            guard let pages = await videoLookup.pages(for: item.bvid, using: player, action: action,
+                                                       cached: pageLists[item.bvid]) else { return }
+            switch action {
+            case .open, .save:
+                guard generation == searchGeneration, player.selectedTab == .search,
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
-                openingVideo = nil
+            case .next, .append, .download:
+                break
             }
-            if !pages.isEmpty { pageLists[item.bvid] = pages }
+            if generation == searchGeneration, !pages.isEmpty { pageLists[item.bvid] = pages }
             await player.handleVideo(item, pages: pages, fallbackCID: cid, action: action)
         }
     }
@@ -392,7 +420,7 @@ struct MusicSearchView: View {
 
     private func endVideoLookup() {
         fieldFocused = false
-        openingVideo = nil
+        videoLookup.cancel()
     }
 
     /// feat 309 清除搜索记录撤销条 (251/303/307/308 pill 同族样式): 门在
@@ -467,7 +495,7 @@ struct MusicSearchView: View {
             runSearch(seed)
         }
         .onChange(of: query) { _, newValue in
-            openingVideo = nil
+            videoLookup.cancel()
             if let active = submittedQuery ?? linkQuery, active != newValue.trimmingCharacters(in: .whitespacesAndNewlines) {
                 resetSearchResults()
             }
@@ -476,11 +504,11 @@ struct MusicSearchView: View {
         .onChange(of: player.isPlayerPresented) { _, isPresented in
             if isPresented {
                 fieldFocused = false
-                openingVideo = nil
+                videoLookup.cancel()
             }
         }
         .onDisappear {
-            openingVideo = nil
+            videoLookup.cancel()
             if linkQuery != nil && isSearching { resetSearchResults() }
             stopVoiceSearch()
             stopIdentification()
@@ -923,7 +951,7 @@ struct MusicSearchView: View {
                         ForEach(Chart.allCases, id: \.self) { option in
                             chartChip(option.rawValue, selected: chart == option) {
                                 guard chart != option else { return }
-                                openingVideo = nil
+                                videoLookup.cancel()
                                 chart = option
                             }
                         }
@@ -1266,6 +1294,7 @@ struct SpaceVideosView: View {
     let artistName: String
     var knownMID: UInt64? = nil
     @State private var pageDetail: PagesSheetData?
+    @State private var videoLookup = VideoLookup()
 
     @State private var mid: UInt64?
     @State private var rows: [BiliSearchItem] = []
@@ -1334,7 +1363,7 @@ struct SpaceVideosView: View {
                             ForEach(rows, id: \.bvid) { item in
                                 RemoteTrackRow(item: item, showsAuthor: knownMID != nil,
                                                showsMenu: knownMID != nil, videoAction: { action in
-                                    await player.resolveVideo(item, action: action) { pageDetail = $0 }
+                                    await videoLookup.resolve(item, using: player, action: action) { pageDetail = $0 }
                                 })
                             }
                             if hasMoreResults {
@@ -1360,6 +1389,7 @@ struct SpaceVideosView: View {
             if mid == nil && failureDetail == nil { await resolveAndLoad() }
         }
         .onDisappear {
+            videoLookup.cancel()
             request?.cancel()
             request = nil
             pendingOrder = nil

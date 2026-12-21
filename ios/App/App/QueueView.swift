@@ -706,7 +706,7 @@ struct PlayerQueuePane: View {
 struct QueueRow: View {
     enum Interaction {
         case queue(select: (() -> Void)?)
-        case collection
+        case collection(onTap: () -> Void)
         case reorder
         case select(checked: Bool, toggle: () -> Void)
     }
@@ -783,7 +783,8 @@ struct QueueRow: View {
                 toggle()
             } else if let queueID {
                 Task { await player.playQueueRow(queueID) }
-            } else {
+            } else if case let .collection(onTap) = interaction {
+                onTap()
                 Task { await player.playLibraryTrack(item) }
             }
         } label: {
