@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import AVKit
+import Combine
 import UIKit
 
 struct RemoteVideoView: UIViewRepresentable {
@@ -63,24 +64,6 @@ final class VideoPlayerView: UIView {
     }
 }
 
-/// Keep the clock local to each overlay. Paused playback and buffering
-/// need only a static frame, updated by seeks through the model.
-private struct VideoOverlayClock<Content: View>: View {
-    let model: MusicPlayerModel
-    let fps: Double
-    @ViewBuilder var content: (Double) -> Content
-
-    var body: some View {
-        if model.isPlaying && !model.isBuffering {
-            TimelineView(.animation(minimumInterval: 1 / fps)) { _ in
-                content(model.livePlaybackSeconds)
-            }
-        } else {
-            content(model.livePlaybackSeconds)
-        }
-    }
-}
-
 extension View {
     @MainActor
     func subtitleTranslation(_ player: MusicPlayerModel, enabled: Bool) -> some View {
@@ -94,12 +77,14 @@ extension View {
 private struct SubtitleOverlayView: View {
     let model: MusicPlayerModel
     let translationOn: Bool
+    @State private var observer: AnyCancellable?
+    @State private var cue: SubtitleCue?
 
     var body: some View {
         let timeline = model.subtitles.timeline
         if !timeline.isEmpty {
-            VideoOverlayClock(model: model, fps: 15) { seconds in
-                if let cue = timeline.cue(at: seconds) {
+            ZStack {
+                if let cue {
                     let translation = translationOn ? model.subtitles.translations[cue.lyricSeconds] : nil
                     VStack(spacing: 2) {
                         Text(cue.text)
@@ -123,6 +108,15 @@ private struct SubtitleOverlayView: View {
             }
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
+            .onAppear {
+                observer = PlaybackClock.observeBoundaries(on: model.videoPlayer, at: timeline.boundaries) {
+                    cue = timeline.cue(at: model.livePlaybackSeconds)
+                }
+            }
+            .onChange(of: model.elapsedSeconds, initial: true) { _, _ in
+                cue = timeline.cue(at: model.livePlaybackSeconds)
+            }
+            .onDisappear { observer = nil }
         }
     }
 }
@@ -181,6 +175,7 @@ struct VideoFullscreenView: View {
             videoGestureSurface
             if model.isSubtitlesOn {
                 SubtitleOverlayView(model: model, translationOn: translationOn)
+                    .id(model.subtitles.revision)
                     .subtitleTranslation(model, enabled: translationOn)
             }
             if let scrub = surfaceScrub {

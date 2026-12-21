@@ -2341,6 +2341,17 @@ struct SubtitleTimeline {
         sequential = zip(cues, cues.dropFirst()).allSatisfy { previous, next in previous.to <= next.from }
     }
 
+    var boundaries: [Double] {
+        var times: [Double] = []
+        times.reserveCapacity(cues.count * 2)
+        for cue in cues {
+            times.append(cue.from)
+            times.append(cue.to)
+        }
+        if !sequential { times.sort() }
+        return times
+    }
+
     func cue(at seconds: Double) -> SubtitleCue? {
         guard seconds.isFinite else { return nil }
         guard sequential else { return cues.last { $0.from <= seconds && seconds < $0.to } }

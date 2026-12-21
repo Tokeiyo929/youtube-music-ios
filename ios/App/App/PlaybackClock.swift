@@ -28,9 +28,13 @@ final class PlaybackClock {
         let next = Markers(loopEnd: loopEnd, firstLine: lyrics.first?.id)
         guard markers != next else { return }
         markers = next
-        boundary = nil
+        boundary = Self.observeBoundaries(on: player, at: lyrics.lazy.map(\.seconds),
+                                          endingAt: loopEnd, tick: tick)
+    }
 
-        // Queue one observer for the sorted line starts and B.
+    static func observeBoundaries(on player: AVPlayer, at seconds: some Sequence<Double>,
+                                  endingAt end: Double? = nil,
+                                  tick: @escaping @MainActor () -> Void) -> AnyCancellable? {
         // Round up so a callback never samples just before a boundary.
         var times: [NSValue] = []
         var last: Int64 = 0
@@ -39,17 +43,16 @@ final class PlaybackClock {
             times.append(NSValue(time: CMTime(value: time, timescale: 60_000)))
             last = time
         }
-        for line in lyrics {
-            let start = line.seconds
-            if let loopEnd, start >= loopEnd { break }
-            append(start)
+        for time in seconds {
+            if let end, time >= end { break }
+            append(time)
         }
-        if let loopEnd { append(loopEnd) }
-        guard !times.isEmpty else { return }
+        if let end { append(end) }
+        guard !times.isEmpty else { return nil }
         let token = player.addBoundaryTimeObserver(forTimes: times, queue: .main) {
             MainActor.assumeIsolated { tick() }
         }
-        boundary = AnyCancellable { player.removeTimeObserver(token) }
+        return AnyCancellable { player.removeTimeObserver(token) }
     }
 
     func stop() {
