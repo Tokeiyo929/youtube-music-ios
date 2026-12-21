@@ -68,8 +68,6 @@ struct CorePlaybackTests {
         queueBatchMovePlanChecks()
         queueBatchMoveTopPlanChecks()
         batchDownloadPlanChecks()
-        favoriteCommentStoreChecks()
-        favoriteSortChecks()
         threadPagePlanChecks()
         reportReasonChecks()
         pinnedCommentChecks()
@@ -2068,53 +2066,6 @@ struct CorePlaybackTests {
         // Wording pin: the toast names the requested size, counting the
         // rows the funnel will short-circuit as already cached.
         precondition(PlaybackState.batchDownloadToast(count: 2) == "已加入 2 首下载", "the batch toast counts the requested rows")
-    }
-
-    /// feat 192 favorite-comment store (LocalFavoriteCommentStore): a
-    /// fresh rpid starts unfavored, the toggle inserts newest-first and
-    /// persists in the injected defaults suite, a second toggle removes
-    /// (never duplicates) — flip semantics keyed by rpid alone, so a
-    /// re-toggle of the same rpid with a drifted snapshot unfavorites
-    /// instead of resurrecting.
-    static func favoriteCommentStoreChecks() {
-        let suite = "coretest.favcom.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalFavoriteCommentStore.isFavorited("smoke-rpid-1", defaults: defaults), "a fresh rpid starts unfavored")
-        let first = FavoriteComment(rpid: "smoke-rpid-1", bvid: "BV1FT30Orphan0", uname: "路人甲", message: "前排", like: 3, action: 0, timeText: "1分钟前", avatarURL: nil)
-        precondition(LocalFavoriteCommentStore.toggle(first, defaults: defaults), "the first toggle favorites the comment")
-        precondition(LocalFavoriteCommentStore.isFavorited("smoke-rpid-1", defaults: defaults), "the favorite persists in the store")
-        let second = FavoriteComment(rpid: "smoke-rpid-2", bvid: "BV1FT30Orphan0", uname: "路人乙", message: "赞", like: 9, action: 1, timeText: "2分钟前", avatarURL: "https://i0.hdslb.com/bfs/face/a.png")
-        LocalFavoriteCommentStore.toggle(second, defaults: defaults)
-        let records = LocalFavoriteCommentStore.records(defaults: defaults)
-        precondition(records.count == 2, "two favorites persist: \(records.count)")
-        precondition(records.map { $0.rpid } == ["smoke-rpid-2", "smoke-rpid-1"], "newest favorite reads first")
-        precondition(!LocalFavoriteCommentStore.toggle(second, defaults: defaults), "a second toggle unfavorites")
-        precondition(LocalFavoriteCommentStore.records(defaults: defaults).map { $0.rpid } == ["smoke-rpid-1"], "only the other favorite remains")
-        let refreshed = FavoriteComment(rpid: "smoke-rpid-1", bvid: "BV1FT30Orphan0", uname: "路人甲", message: "前排", like: 7, action: 1, timeText: "3分钟前", avatarURL: nil)
-        precondition(!LocalFavoriteCommentStore.toggle(refreshed, defaults: defaults), "a second toggle on a drifted snapshot still unfavorites")
-        precondition(LocalFavoriteCommentStore.records(defaults: defaults).isEmpty, "the flip matches by rpid regardless of snapshot drift")
-    }
-
-    /// feat 197 favorite-tab sorting: collected is the identity
-    /// projection of the store order (collection recency), liked is a
-    /// like-count descending pass whose equal-like ties keep the
-    /// collection order (explicit offset tie-break, not documented-stable
-    /// sorted). Empty and single-row boundaries pin the edges.
-    static func favoriteSortChecks() {
-        let a = FavoriteComment(rpid: "r1", bvid: "BV1FT30Orphan0", uname: "甲", message: "m1", like: 3, action: 0, timeText: "t", avatarURL: nil)
-        let b = FavoriteComment(rpid: "r2", bvid: "BV1FT30Orphan0", uname: "乙", message: "m2", like: 9, action: 0, timeText: "t", avatarURL: nil)
-        let c = FavoriteComment(rpid: "r3", bvid: "BV1FT30Orphan0", uname: "丙", message: "m3", like: 3, action: 0, timeText: "t", avatarURL: nil)
-        let disk = [b, a, c]
-        precondition(FavoriteCommentSort.sorted(disk, by: .collected) == disk, "collected keeps the store order verbatim")
-        let liked = FavoriteCommentSort.sorted(disk, by: .liked)
-        precondition(liked.map { $0.rpid } == ["r2", "r1", "r3"], "liked is like-descending and the like-3 tie keeps collection order: \(liked.map { $0.rpid })")
-        precondition(FavoriteCommentSort.sorted([], by: .liked).isEmpty, "an empty favorites tab sorts to empty")
-        precondition(FavoriteCommentSort.sorted([a], by: .liked) == [a], "a single favorite sorts to itself")
-        precondition(FavoriteCommentSort.allCases == [.collected, .liked], "the sort chips enumerate collected then liked")
-        precondition(FavoriteCommentSort.sorted(disk, by: .liked) == [b, a, c] && disk == [b, a, c], "sorting returns a new array and never mutates the input")
     }
 
     /// feat 198 reply-thread load-more paging: the ceil-based page math

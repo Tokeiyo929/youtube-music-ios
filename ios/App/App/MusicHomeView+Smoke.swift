@@ -876,18 +876,11 @@ extension MusicHomeView {
             // 凭据零触碰; done.txt 单点终局承接 (177 承接 171)。
             print("HARNESS qrLoginProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQRLoginProbe() }
-        }, commentFavoriteProbe: {
-            // 192-comment-favorite (feat 192) 尾窗: 177 移交链尾后经 model
-            // toggleFavoriteComment 种两条收藏 (store 落笔+镜像同步), 开评论
-            // sheet 落收藏页签拍收藏行 (拍1), contextMenu 同口撤一条 (拍2);
-            // 还原净零+链尾 finishSmoke (192 承接 177)。
-            print("HARNESS commentFavoriteProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runCommentFavoriteProbe() }
         }, commentSpaceProbe: {
             // 195-comment-space (feat 195) 尾窗: 192 移交链尾后开评论
             // sheet 常规页签, 头像块触发推入 UP 主空间页 (knownMID 直入免
             // resolve 网络腿) 拍空间页; 收 sheet 还原+链尾 finishSmoke
-            // (195 承接 192)。
+            // (195 承接 177)。
             print("HARNESS commentSpaceProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentSpaceProbe() }
         }, commentMentionProbe: {
@@ -897,15 +890,8 @@ extension MusicHomeView {
             // 页; 收 sheet 还原+链尾 finishSmoke (196 承接 195)。
             print("HARNESS commentMentionProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runCommentMentionProbe() }
-        }, commentFavoriteSortProbe: {
-            // 197-comment-favorite-sort (feat 197) 尾窗: 196 移交链尾后种
-            // 两条收藏 (like 12/34), 收藏页签拍 collected 序 (拍1), chip
-            // 触发切 liked 拍倒序 (拍2); 还原净零+链尾 finishSmoke
-            // (197 承接 196)。
-            print("HARNESS commentFavoriteSortProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runCommentFavoriteSortProbe() }
         }, replyThreadPagingProbe: {
-            // 198-reply-thread-paging (feat 198) 尾窗: 197 移交链尾后注入
+            // 198-reply-thread-paging (feat 198) 尾窗: 196 移交链尾后注入
             // 两页楼内行 (楼主行 nestedCount=25, 页1 20 行+页2 5 行), 展开
             // 拍1 (20/25 药丸在) + 加载更多拍2 (25/25 药丸收敛消失, pn 走
             // ceil 折算); 还原净零+200 承接链尾。
@@ -6227,83 +6213,17 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "177-qr-login-restored")
     }
 
-    /// 192-comment-favorite: 收藏评论净零双拍——177 移交链尾后经 model
-    /// toggleFavoriteComment 种两条种子评论 (LocalFavoriteCommentStore 落笔
-    /// +favoriteComments 镜像同步), 开评论 sheet 直落收藏页签
-    /// (harnessCommentsFavoritesMode 免点书签 chip, 收藏行渲染自 store
-    /// 快照零网络腿) 拍收藏行 (拍1), 再经 contextMenu 取消收藏 (同一
-    /// toggle 入口, 快照 rpid 命中去重移除) 撤一条 (拍2); 还原净零:
-    /// sheet 收起+旗归零+剩余收藏同口撤空, 镜像回 0。done.txt 单点终局
-    /// 承接 (192 承接 177), 链尾最后一只 finishSmoke。
-    func runCommentFavoriteProbe() async {
-        // 链门: 177 的 restored marker (双门分离契约)。
-        print("HARNESS commentFavoriteProbe: waiting for 177 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("177-qr-login-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        player.harnessCommentsFavoritesMode = false
-        // 种两条收藏: 种子取 smokeSeedComments 同源免网络腿; bvid 用免挂
-        // 流桩 (BV1FT30Orphan0 是历史页展示 key, 挂载链零依赖)。
-        let seed = CommentsView.smokeSeedComments()
-        guard seed.count >= 2 else {
-            player.note("comment favorite seed missing count=\(seed.count) expected>=2")
-            TestHarness.finishSmoke()
-            return
-        }
-        player.toggleFavoriteComment(seed[0], bvid: "BV1FT30Orphan0")
-        player.toggleFavoriteComment(seed[1], bvid: "BV1FT30Orphan0")
-        player.note("comment favorite seeded count=\(player.favoriteComments.count) expected=2")
-        // 拍1: 开评论 sheet, 收藏页签直落。
-        player.harnessCommentsFavoritesMode = true
-        player.presentedSheet = .comments("BV1FT30Orphan0")
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        player.note("comment favorite favorites live count=\(player.favoriteComments.count) expected=2")
-        TestHarness.writeMarker(mode: "smoke", name: "192-comment-favorite")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("192-comment-favorite") { cont.resume() }
-        }
-        // 拍2: contextMenu 同口撤一条——快照经 reconstructed 成员序,
-        // rpid 命中 store 去重移除; 页签保持收藏态, 行数 2→1 是判据。
-        if let record = player.favoriteComments.first {
-            let snapshot = BiliComment(id: record.rpid, uname: record.uname, avatarURL: record.avatarURL.flatMap(URL.init(string:)), message: record.message, like: record.like, action: record.action, nestedCount: 0, nested: [], timeText: record.timeText)
-            player.toggleFavoriteComment(snapshot, bvid: record.bvid)
-        }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.note("comment favorite unstarred count=\(player.favoriteComments.count) expected=1")
-        TestHarness.writeMarker(mode: "smoke", name: "192-comment-favorite-settled")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("192-comment-favorite-settled") { cont.resume() }
-        }
-        // 还原净零: 收 sheet+旗归零, 剩余收藏同口撤空 (store 与镜像双清,
-        // 常规页签表面零污染)。
-        player.presentedSheet = nil
-        player.harnessCommentsFavoritesMode = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        for record in player.favoriteComments {
-            let snapshot = BiliComment(id: record.rpid, uname: record.uname, avatarURL: record.avatarURL.flatMap(URL.init(string:)), message: record.message, like: record.like, action: record.action, nestedCount: 0, nested: [], timeText: record.timeText)
-            player.toggleFavoriteComment(snapshot, bvid: record.bvid)
-        }
-        player.note("comment favorite probe done restored count=\(player.favoriteComments.count) expected=0")
-        TestHarness.writeMarker(mode: "smoke", name: "192-comment-favorite-restored")
-        // done.txt 单点终局承接 (195 承接 192), finishSmoke 移交新链尾。
-    }
-
-    /// 195-comment-space: 评论头像块直达 UP 主空间页净零单拍——192 移交
+    /// 195-comment-space: 评论头像块直达 UP 主空间页净零单拍——177 移交
     /// 链尾后开评论 sheet 常规页签 (免挂流种子自带 mid=3/4), 行渲染后经
     /// TestHarness.commentSpaceTrigger 头像块点击推入 SpaceVideosView
     /// (knownMID 直入免 resolve 网络腿) 拍空间页头部 (拍1), 收 sheet 还
     /// 原 (settled)。无本地状态落笔, 单拍+还原即净零。done.txt 单点终
     /// 局由新链尾承接 (196 承接 195), finishSmoke 已移交。
     func runCommentSpaceProbe() async {
-        // 链门: 192 的 restored marker (双门分离契约)。
-        print("HARNESS commentSpaceProbe: waiting for 192 restored marker"); fflush(stdout)
+        // 链门: 177 的 restored marker (双门分离契约)。
+        print("HARNESS commentSpaceProbe: waiting for 177 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("192-comment-favorite-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("177-qr-login-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -6366,84 +6286,19 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "196-comment-mention-settled")
     }
 
-    /// 197-comment-favorite-sort: 收藏评论排序净零双拍——196 移交链尾后
-    /// 经 model toggleFavoriteComment 种两条收藏 (like 12/34, store 落笔
-    /// +favoriteComments 镜像同步), 开评论 sheet 直落收藏页签拍 collected
-    /// 序 (拍1), 再经 TestHarness.commentFavoriteSortTrigger 点 chip 切
-    /// .liked 拍倒序 (拍2, 两序可区分=排序证据); 还原净零: sheet 收起+
-    /// 旗归零+剩余收藏同口撤空, 镜像回 0。done.txt 单点终局移交 198
-    /// (198 承接 197), finishSmoke 随链尾迁移, 本体只写 restored marker。
-    func runCommentFavoriteSortProbe() async {
-        // 链门: 196 的 settled marker (双门分离契约)。
-        print("HARNESS commentFavoriteSortProbe: waiting for 196 settled marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("196-comment-mention-settled", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        player.harnessCommentsFavoritesMode = false
-        // 种两条收藏: 种子取 smokeSeedComments 同源免网络腿 (like 12/34)。
-        let seed = CommentsView.smokeSeedComments()
-        guard seed.count >= 2 else {
-            player.note("comment favorite sort seed missing count=" + String(seed.count) + " expected>=2")
-            TestHarness.finishSmoke()
-            return
-        }
-        player.toggleFavoriteComment(seed[0], bvid: "BV1FT30Orphan0")
-        player.toggleFavoriteComment(seed[1], bvid: "BV1FT30Orphan0")
-        player.note("comment favorite sort seeded count=" + String(player.favoriteComments.count) + " expected=2")
-        // 拍1: 开评论 sheet, 收藏页签直落, 收藏行按 collected (store 序)。
-        player.harnessCommentsFavoritesMode = true
-        player.presentedSheet = .comments("BV1FT30Orphan0")
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let collectedOrder = player.favoriteComments.map { $0.rpid }.joined(separator: ",")
-        player.note("comment favorite sort collected order=" + collectedOrder + " expected=smoke-rpid-1,smoke-rpid-2")
-        TestHarness.writeMarker(mode: "smoke", name: "197-comment-favorite-sort")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("197-comment-favorite-sort") { cont.resume() }
-        }
-        // 拍2: chip 同口切 .liked——按 like 倒序 (34→12), 与 collected 序
-        // 可区分; 触发器由收藏 chip onAppear 武装 (CommentsView:418)。
-        // 视图侧序经触发器闭包出站 (model 镜像不随本地 @State 翻转)。
-        let triggerArmed = TestHarness.commentFavoriteSortTrigger != nil
-        TestHarness.commentFavoriteSortTrigger?()
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        let viewOrder = TestHarness.commentFavoriteSortViewOrder ?? "nil"
-        player.note("comment favorite sort liked armed=" + String(triggerArmed) + " view=" + viewOrder + " expected=smoke-rpid-2,smoke-rpid-1")
-        TestHarness.writeMarker(mode: "smoke", name: "197-comment-favorite-sort-settled")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("197-comment-favorite-sort-settled") { cont.resume() }
-        }
-        // 还原净零: 收 sheet+旗归零, 剩余收藏同口撤空 (store 与镜像双清,
-        // 视图侧排序快照同口清)。
-        player.presentedSheet = nil
-        player.harnessCommentsFavoritesMode = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        for record in player.favoriteComments {
-            let snapshot = BiliComment(id: record.rpid, uname: record.uname, avatarURL: record.avatarURL.flatMap(URL.init(string:)), message: record.message, like: record.like, action: record.action, nestedCount: 0, nested: [], timeText: record.timeText)
-            player.toggleFavoriteComment(snapshot, bvid: record.bvid)
-        }
-        player.note("comment favorite sort probe done restored count=" + String(player.favoriteComments.count) + " expected=0")
-        TestHarness.commentFavoriteSortViewOrder = nil
-        TestHarness.writeMarker(mode: "smoke", name: "197-comment-favorite-sort-restored")
-    }
-
-    /// 198-reply-thread-paging: 楼中楼分页净零双拍——197 移交链尾后经侧
+    /// 198-reply-thread-paging: 楼中楼分页净零双拍——196 移交链尾后经侧
     /// 门 replyThreadPageInject 注入两页楼内行 (楼主行 nestedCount=25, 页1
     /// 20 行+页2 5 行, 行数和=nestedCount 保证药丸第二拍自然收敛), 开评论
     /// sheet 拍展开后 20/25 药丸在 (拍1), 再经 replyThreadMoreTrigger 加载
     /// 更多拍 25/25 药丸消失 (拍2, pn 由 ThreadPagePlan ceil 折算, 侧门按
     /// 序弹页零网络腿); 还原净零: sheet 收起+注入表清空+根行/触发器/出站
-    /// 归零。done.txt 单点终局承接 (198 承接 197), 链尾最后一只 finishSmoke。
+    /// 归零。done.txt 单点终局承接 (198 承接 196), 链尾最后一只 finishSmoke。
     func runReplyThreadPagingProbe() async {
-        // 链门: 197 的 restored marker (双门分离契约——197 settled 后还有
-        // 收藏撤空还原腿, 等 restored 不等 settled)。
-        print("HARNESS replyThreadPagingProbe: waiting for 197 restored marker"); fflush(stdout)
+        // 链门: 196 的 settled marker (双门分离契约——196 无还原腿,
+        // settled 即终态)。
+        print("HARNESS replyThreadPagingProbe: waiting for 196 settled marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("197-comment-favorite-sort-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("196-comment-mention-settled", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {

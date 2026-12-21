@@ -471,7 +471,6 @@ final class MusicPlayerModel {
         LocalPlaylistCoverStore.sweepOrphanFiles(
             in: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0])
         playlistSortKeys = LocalPlaylistSortStore.all()
-        favoriteComments = LocalFavoriteCommentStore.records()
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
         preferredVideoQuality = LocalQualityStore.quality()
@@ -2644,22 +2643,6 @@ final class MusicPlayerModel {
         return message
     }
 
-    /// feat 192 收藏评论: snapshots one comment into the persisted
-    /// favorites list (or removes it on a second toggle) and mirrors the
-    /// store — the sheet's bookmark row and the favorites tab both read
-    /// this, same contract as the sender-block toggle above.
-    @discardableResult
-    func toggleFavoriteComment(_ comment: BiliComment, bvid: String) -> Bool {
-        let record = FavoriteComment(
-            rpid: comment.id, bvid: bvid, uname: comment.uname,
-            message: comment.message, like: comment.like, action: comment.action,
-            timeText: comment.timeText,
-            avatarURL: comment.avatarURL?.absoluteString)
-        let favored = LocalFavoriteCommentStore.toggle(record)
-        favoriteComments = LocalFavoriteCommentStore.records()
-        note("comment favorite \(favored) \(record.rpid)")
-        return favored
-    }
 
     /// feat 193 举报评论: fire-and-forget 转接 BiliDirect.reportComment，
     /// 三态归一人话文案回给 CommentsView 的 sheet 级回执行。举报没有
@@ -3017,10 +3000,6 @@ final class MusicPlayerModel {
     /// SwiftUI observes changes; the detail page's sort menu reads the
     /// per-name key and falls back to .custom when the name is absent.
     private(set) var playlistSortKeys: [String: String] = [:]
-    /// feat 192 收藏评论: mirrors LocalFavoriteCommentStore so SwiftUI
-    /// observes the bookmark toggle — the comments sheet's favorites tab
-    /// reads this snapshot, same contract as the mirrors above.
-    private(set) var favoriteComments: [FavoriteComment] = []
     /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
     /// "裁切填充"). Seeds sanitize whatever UserDefaults holds, so a
     /// mangled stored value opens at the fit default.
@@ -5179,11 +5158,6 @@ final class MusicPlayerModel {
     /// 多选 with the first two rows checked (the probe can't reach the
     /// detail view's local selection state).
     var harnessPlaylistDetailName = ""
-    /// 192-comment-favorite's test-only drill: the comments sheet opens on
-    /// the favorites tab so the probe can seed store-backed bookmarks and
-    /// photograph that pane without tapping the bookmark chip (in-sheet
-    /// chips are off the programmatic drive path).
-    var harnessCommentsFavoritesMode = false
     /// 307-comment-delete's test-only drill: the CI runner has no
     /// SESSDATA, so onLoadLoginMid resolves to nil and no row counts as
     /// own; the probe seeds the mid directly so the seed row's 删除菜单
