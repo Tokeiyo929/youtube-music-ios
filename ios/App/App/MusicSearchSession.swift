@@ -70,7 +70,7 @@ final class MusicSearchSession {
         isLink = true
         autoOpenLink = true
         phase = .loading
-        let selection = player.trackSelection
+        let command = player.beginPlaybackCommand()
         request = Task {
             do {
                 let link = try await resolve()
@@ -84,7 +84,7 @@ final class MusicSearchSession {
                 videos = [item]
                 pageLists[item.bvid] = pages
                 phase = .complete
-                guard autoOpenLink, player.trackSelection == selection, player.selectedTab == .search,
+                guard autoOpenLink, player.playbackCommand == command, player.selectedTab == .search,
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
                 await player.handleVideo(item, pages: pages, fallbackCID: nil, action: .open, link: link)
             } catch {

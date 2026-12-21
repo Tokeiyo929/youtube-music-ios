@@ -58,15 +58,23 @@ final class VideoLookup {
             return (try? await player.videoPages(bvid)) ?? []
         case .open, .save:
             cancel()
-            if let cached { return cached }
-            let selection = player.trackSelection
+            if let cached {
+                if case .open = action { player.beginPlaybackCommand() }
+                return cached
+            }
             let task = Task { (try? await player.videoPages(bvid)) ?? [] }
             request = task
+            let command: Int?
+            if case .open = action {
+                command = player.beginPlaybackCommand { task.cancel() }
+            } else {
+                command = nil
+            }
             let pages = await task.value
-            guard !task.isCancelled else { return nil }
+            let current = command.map { player.finishPlaybackLookup($0) } ?? true
+            guard request == task else { return nil }
             request = nil
-            if case .open = action, selection != player.trackSelection { return nil }
-            return pages
+            return current && !task.isCancelled ? pages : nil
         }
     }
 

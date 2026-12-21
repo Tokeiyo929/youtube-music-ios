@@ -440,6 +440,7 @@ final class MusicPlayerModel {
     private var mountedStreams: [PlaybackMode: MountedStream] = [:]
     private(set) var trackSelection = UUID()
     @ObservationIgnored private var pendingRadioAdvance: UUID?
+    @ObservationIgnored private(set) var playbackCommand = 0
     @ObservationIgnored private var cancelLookup: (() -> Void)?
     private struct StreamIntent: Equatable {
         let selection: UUID
@@ -871,7 +872,7 @@ final class MusicPlayerModel {
         trackSelection = UUID()
         queueEnded = false
         modeFallback = nil
-        cancelPlaybackRequest()
+        beginPlaybackCommand()
         cancelStreamLoad()
         seekRequest = nil
         abLoopStart = nil
@@ -1015,11 +1016,11 @@ final class MusicPlayerModel {
     }
 
     func toggleCurrentTrack() {
-        cancelPlaybackRequest()
+        beginPlaybackCommand()
         if isPlaying {
             pausePlayback()
         } else {
-            if queueEnded || (seekRequest == nil && progress >= 1) { seek(to: 0) }
+            if queueEnded || (seekRequest == nil && progress >= 1) { setPlaybackPosition(0) }
             let retry = isResolveFailed
             if retry {
                 isResolveFailed = false
@@ -1330,7 +1331,7 @@ final class MusicPlayerModel {
         let index = requested ?? order?.first ?? 0
         guard rows.indices.contains(index) else { return }
         let keepPlaying = keepCurrentItem && !queue.isEmpty && track.mediaID == rows[index].mediaID
-        cancelPlaybackRequest()
+        beginPlaybackCommand()
         if shuffle != isShuffle { LocalPlaybackModeStore.save(shuffle: shuffle) }
         replaceQueue(with: rows, at: index, shuffle: shuffle, order: order)
         cancelRadioLoad()
@@ -1338,7 +1339,7 @@ final class MusicPlayerModel {
         queueOrigin = origin
         LocalQueueStore.saveOrigin(origin)
         if keepPlaying {
-            if let seconds { seek(to: seconds) }
+            if let seconds { setPlaybackPosition(seconds) }
             if !isPlaying { toggleCurrentTrack() }
         } else {
             await play(at: index, startAt: seconds)
@@ -1356,7 +1357,7 @@ final class MusicPlayerModel {
         prepareTrack(queue[index], fadeIn: fadeIn)
         rememberTracks([track])
         note("switch \(track.bvid)")
-        if let seconds { seek(to: seconds) }
+        if let seconds { setPlaybackPosition(seconds) }
         startPlayback()
         updateNowPlaying()
         return requestStreams()
@@ -2311,20 +2312,27 @@ final class MusicPlayerModel {
         }
     }
 
-    private func cancelPlaybackRequest() {
+    // Pausing or seeking supersedes a pending play even when the track stays the same.
+    @discardableResult
+    func beginPlaybackCommand(cancelLookup: (() -> Void)? = nil) -> Int {
         pendingRadioAdvance = nil
-        cancelLookup?()
+        self.cancelLookup?()
+        self.cancelLookup = cancelLookup
+        playbackCommand += 1
+        return playbackCommand
+    }
+
+    func finishPlaybackLookup(_ command: Int) -> Bool {
+        guard playbackCommand == command else { return false }
         cancelLookup = nil
+        return true
     }
 
     private func lookupForPlayback<T: Sendable>(_ operation: @escaping @MainActor () async throws -> T) async throws -> T? {
-        cancelPlaybackRequest()
         let task = Task { try await operation() }
-        cancelLookup = { task.cancel() }
+        let command = beginPlaybackCommand { task.cancel() }
         let result = await task.result
-        guard !task.isCancelled else { return nil }
-        cancelLookup = nil
-        guard !Task.isCancelled else { return nil }
+        guard finishPlaybackLookup(command), !Task.isCancelled else { return nil }
         return try result.get()
     }
 
@@ -2753,7 +2761,7 @@ final class MusicPlayerModel {
         guard duration > 0, let start = PlaybackState.abLoopEndpoint(
             current: position, start: abLoopStart, end: abLoopEnd
         ) else { return false }
-        seek(to: start * duration)
+        setPlaybackPosition(start * duration)
         return true
     }
 
@@ -3269,13 +3277,14 @@ final class MusicPlayerModel {
     private func advanceAfterTrack(fadeIn: Bool, allowRadio: Bool) {
         let next = playbackOrder.automaticNext(repeatMode)
         if sleepTimer.stopsAtTrackEnd(next: next) {
+            beginPlaybackCommand()
             queueEnded = sleepTimer == .afterQueue
             setSleepTimer(.off)
             return
         }
         guard pendingRadioAdvance == nil else { return }
         if repeatMode == .one {
-            seek(to: 0)
+            setPlaybackPosition(0)
             if fadeIn {
                 trackFade = .rising
                 syncPlayerVolume()
@@ -3468,6 +3477,11 @@ final class MusicPlayerModel {
 
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
+        beginPlaybackCommand()
+        setPlaybackPosition(seconds)
+    }
+
+    private func setPlaybackPosition(_ seconds: Double) {
         queueEnded = false
         let target = max(seconds, 0)
         // The catalog duration is only an estimate. Keep the original seconds
@@ -4892,7 +4906,7 @@ final class MusicPlayerModel {
               target < duration else { return false }
         if let end = abLoopEnd, abLoopStart != nil, target >= end * duration { return false }
         note("skip silence at \(Int(seconds))s")
-        seek(to: target)
+        setPlaybackPosition(target)
         return true
     }
 
@@ -6981,7 +6995,7 @@ extension MusicPlayerModel {
     }
 
     func remotePause() {
-        cancelPlaybackRequest()
+        beginPlaybackCommand()
         if isPlaying {
             pausePlayback()
         } else {
@@ -7004,7 +7018,7 @@ extension MusicPlayerModel {
                 guard let self else { return }
                 switch type {
                 case .began:
-                    self.cancelPlaybackRequest()
+                    self.beginPlaybackCommand()
                     guard self.isPlaying else {
                         self.playbackState.consumeResume(.device)
                         self.playbackState.consumeResume(.network)
@@ -7052,7 +7066,7 @@ extension MusicPlayerModel {
     func routeChangeTick(_ semantic: RouteChangeSemantic) -> Bool {
         switch semantic {
         case .oldDeviceUnavailable:
-            cancelPlaybackRequest()
+            beginPlaybackCommand()
             if isPlaying {
                 pausePlayback(resumeOn: isRouteResumeOn ? .device : nil)
             } else {
