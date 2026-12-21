@@ -244,7 +244,7 @@ struct ScrubSlider: View {
     private var slider: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let buffered = min(max(model.bufferedProgress, 0), 1)
+            let buffered = model.bufferedProgress(at: fraction * model.duration)
             let context = ScrubContext(selection: model.trackSelection, mode: model.mode)
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.3)).frame(height: 3)

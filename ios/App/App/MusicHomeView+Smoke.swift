@@ -14520,30 +14520,13 @@ extension MusicHomeView {
     }
 
     func runBufferedBarProbe() async {
-        // The buffered-bar probe used to be the lane's one production mount:
-        // it planted the sample bvid as a search hit and rode the
-        // playSearchResult chain, polling loadedTimeRanges for a nonzero
-        // bufferedProgress. Under the CI CDN gauntlet that resolve is a
-        // WAF dice roll — run 47819551512 landed a dead stream, and the
-        // failure surface (retry banner over a dark player) survived the
-        // data-only restore and contaminated 55/56/57. The lane now rides
-        // the no-stream contract (harnessShowSampleHead): the queue and the
-        // sounding track stay exactly as 52's restore left them, the
-        // harness pins the bar's rendered width at 0.62, and the capture
-        // freezes the ScrubSlider's trailing buffered capsule. The fraction
-        // arithmetic behind the width is core-pinned (bufferedFraction),
-        // so the screenshot only has to prove the render, not re-derive the
-        // number from a live stream.
         print("HARNESS bufferedBarProbe probe: waiting for 52 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("52-clear-played") { cont.resume() }
         }
         print("HARNESS bufferedBarProbe probe: pre-state index=\(player.queueIndex) count=\(player.queue.count)"); fflush(stdout)
         player.harnessBufferedOverride = 0.62
-        // The bar refreshes on the 0.5s sync tick's progress write, so hold
-        // slightly past one tick before presenting.
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS bufferedBarProbe probe: buffered=\(Int(player.bufferedProgress * 100))% pinned, presenting cover"); fflush(stdout)
+        print("HARNESS bufferedBarProbe probe: buffered=\(Int(player.bufferedProgress(at: player.elapsedSeconds) * 100))% pinned, presenting cover"); fflush(stdout)
         isVideoFullscreen = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         print("HARNESS bufferedBarProbe probe: writing marker"); fflush(stdout)
@@ -14554,7 +14537,7 @@ extension MusicHomeView {
         isVideoFullscreen = false
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.harnessBufferedOverride = nil
-        print("HARNESS bufferedBarProbe probe: restored override=nil buffered=\(Int(player.bufferedProgress * 100))%"); fflush(stdout)
+        print("HARNESS bufferedBarProbe probe: restored override=nil buffered=\(Int(player.bufferedProgress(at: player.elapsedSeconds) * 100))%"); fflush(stdout)
         player.note("buffered bar probe restored")
         // done.txt rides the chain-tail probe's own completion, never a
         // concurrent timer (47722516304).

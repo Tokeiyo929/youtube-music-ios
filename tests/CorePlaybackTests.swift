@@ -2605,22 +2605,20 @@ struct CorePlaybackTests {
         precondition(PlaybackState.abLoopLabel(start: nil, end: 0.7) == "A-B 循环", "a lone end labels the plain name")
     }
 
-    /// 53's buffered-bar ratio: only ranges covering 0 contribute their
-    /// farthest end (a post-seek range says nothing about earlier bytes),
-    /// the end clamps to the duration, and degenerate inputs read 0.
     static func bufferedChecks() {
-        precondition(PlaybackState.bufferedFraction(ranges: [], duration: 240) == 0, "an empty range list reads unbuffered")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, 120)], duration: 0) == 0, "a zero duration reads unbuffered")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, 120)], duration: -5) == 0, "a negative duration reads unbuffered")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, 120)], duration: Double.nan) == 0, "a NaN duration reads unbuffered")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, 120)], duration: 240) == 0.5, "a covering range reads its end over the duration")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, 60), (0, 180)], duration: 240) == 0.75, "multiple ranges take the farthest end")
-        precondition(PlaybackState.bufferedFraction(ranges: [(120, 180)], duration: 240) == 0, "a post-seek range not covering 0 contributes nothing")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, 300)], duration: 240) == 1.0, "an over-running end clamps to full")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, Double.nan)], duration: 240) == 0, "a NaN end drops out")
-        precondition(PlaybackState.bufferedFraction(ranges: [(120, 60)], duration: 240) == 0, "an inverted range drops out")
-        precondition(PlaybackState.bufferedFraction(ranges: [(-5, 60)], duration: 240) == 0.25, "a negative start clamps to 0 and still covers")
-        precondition(PlaybackState.bufferedFraction(ranges: [(0, 180), (240, 300)], duration: 240) == 0.75, "a past-duration range drops while the covering one counts")
+        let head = PlaybackBuffer([(0, 120)])
+        precondition(PlaybackBuffer().fraction(at: 0, duration: 240) == 0)
+        precondition(head.fraction(at: 0, duration: 0) == 0)
+        precondition(head.fraction(at: 0, duration: -5) == 0)
+        precondition(head.fraction(at: 0, duration: .nan) == 0)
+        precondition(head.fraction(at: 0, duration: 240) == 0.5)
+        precondition(head.fraction(at: 0, duration: 90) == 1)
+        let split = PlaybackBuffer([(150, 180), (-5, 60), (120, 150), (130, 165)])
+        precondition(split.fraction(at: 0, duration: 240) == 0.25)
+        precondition(split.end(at: 90) == nil)
+        precondition(split.fraction(at: 125, duration: 240) == 0.75)
+        precondition(split.end(at: 150) == 180)
+        precondition(PlaybackBuffer([(0, .nan), (120, 60)]).end(at: 0) == nil)
     }
 
     static func clearPlayedChecks() {

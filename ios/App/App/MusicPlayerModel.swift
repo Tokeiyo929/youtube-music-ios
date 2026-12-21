@@ -378,25 +378,23 @@ final class MusicPlayerModel {
 
     var liveLyricSeconds: Double { max(0, livePlaybackSeconds) }
 
-    /// feat 53 进度条缓冲段: the active item's loaded ranges compressed
-    /// into (start, end) second pairs and fed through the core ratio.
-    /// AVPlayer isn't @Observable, so the bar refreshes on the 0.5s sync
-    /// tick's progress writes instead of its own KVO — 0.5s granularity
-    /// is exactly how the system scrubber reads anyway.
-    var bufferedProgress: Double {
+    private var playbackBuffer = PlaybackBuffer()
+
+    private func updateBuffer(_ ranges: [NSValue]) {
+        let buffer = PlaybackBuffer(ranges.map {
+            let range = $0.timeRangeValue
+            return (range.start.seconds, range.end.seconds)
+        })
+        if buffer != playbackBuffer { playbackBuffer = buffer }
+    }
+
+    func bufferedProgress(at seconds: Double) -> Double {
         #if DEBUG
         if let pinned = harnessBufferedOverride { return pinned }
         #endif
-        let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
-            let r = range.timeRangeValue
-            return (r.start.seconds, r.start.seconds + r.duration.seconds)
-        } ?? []
-        return PlaybackState.bufferedFraction(ranges: ranges, duration: duration)
+        return playbackBuffer.fraction(at: seconds, duration: duration)
     }
-    /// 56-nerdstats 诊断行 (YTM "Stats for nerds" 的等宽行列表): 组装走
-    /// model 是因为 AVPlayer 对与资产 URL 都私有在这层, 视图只渲染文本。
-    /// Assembled on read (not cached) so the sheet shows the live engine
-    /// state at present time, same spirit as bufferedProgress above.
+
     var nerdDiagnosticLines: [String] {
         var lines: [String] = []
         lines.append("曲目 \(track.title)")
@@ -407,12 +405,8 @@ final class MusicPlayerModel {
         // header-injection lane; anything else hits the CDN directly.
         lines.append("挂载 \(host == "127.0.0.1" ? "本地代理" : host == "未挂流" ? "未挂流" : "直连")")
         lines.append("音质 \(BilibiliStreamResolver.audioLabel(for: preferredAudioQuality) ?? "默认") 蜂窝档 \(BilibiliStreamResolver.audioLabel(for: preferredCellularQuality) ?? "跟随")")
-        let ranges = activePlayer.currentItem?.loadedTimeRanges.map { range -> (Double, Double) in
-            let r = range.timeRangeValue
-            return (r.start.seconds, r.start.seconds + r.duration.seconds)
-        } ?? []
-        let bufferedEnd = ranges.max(by: { $0.1 < $1.1 })?.1
         let now = elapsedSeconds
+        let bufferedEnd = playbackBuffer.end(at: now)
         let health = PlaybackState.nerdBufferHealth(now: now, bufferedEnd: bufferedEnd, duration: playbackState.duration)
         lines.append(String(format: "缓冲 %.1fs", health))
         let statusName = isBuffering ? "缓冲中" : Self.controlStatusName(activePlayer.timeControlStatus)
@@ -724,6 +718,7 @@ final class MusicPlayerModel {
         let label = slot == .audio ? "audio" : "video"
         itemWatchers[slot] = nil
         if player === activePlayer {
+            playbackBuffer = PlaybackBuffer()
             playbackClock.stop()
             seekRequest = nil
         }
@@ -767,11 +762,12 @@ final class MusicPlayerModel {
             }
             .store(in: &subscriptions)
         item.publisher(for: \.loadedTimeRanges)
-            .compactMap { $0.first?.timeRangeValue.duration.seconds }
-            .filter { $0.isFinite }
-            .prefix(1)
+            .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.note("\(label) buffered \(Int($0))s") }
+            .sink { [weak self, weak item] ranges in
+                guard let self, let item, item === self.activePlayer.currentItem else { return }
+                self.updateBuffer(ranges)
+            }
             .store(in: &subscriptions)
         itemWatchers[slot] = subscriptions
 
@@ -3764,6 +3760,7 @@ final class MusicPlayerModel {
         outgoing.currentItem?.cancelPendingSeeks()
         seekRequest = nil
         mode = target
+        updateBuffer(activePlayer.currentItem?.loadedTimeRanges ?? [])
         if activePlayer.currentItem?.status == .readyToPlay { modeFallback = nil }
         adoptMediaDuration()
         if seekRequest == nil { seekActivePlayer() }
@@ -5668,16 +5665,6 @@ final class MusicPlayerModel {
     /// section renders without any B站 search leg.
     var harnessLyricsQuery: String?
 
-    /// Test-only: 53-buffered-bar's buffered-bar width override (nil reads
-    /// the live AVPlayer as always). The bar's fraction arithmetic is
-    /// core-pinned via bufferedFraction, so the smoke capture only needs to
-    /// prove the ScrubSlider renders the trailing capsule at the modeled
-    /// width — pinning that through a real stream was the lane's one
-    /// production playSearchResult mount, and under the CI CDN gauntlet a
-    /// failed resolve left the failure surface contaminating every later
-    /// window (run 47819551512: 53/55/56 black, 57 the bare player). The
-    /// no-stream contract from harnessShowSampleHead: mirror only the
-    /// presentation side.
     var harnessBufferedOverride: Double?
 
     /// Test-only: the History page's onAppear reads this into its local

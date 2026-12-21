@@ -81,6 +81,31 @@ enum SleepTimer: Equatable {
     }
 }
 
+/// Only continuous media ahead of the playhead can play without a stall.
+struct PlaybackBuffer: Equatable {
+    private var spans: [ClosedRange<Double>] = []
+
+    init(_ ranges: [(Double, Double)] = []) {
+        let valid = ranges.filter { $0.0.isFinite && $0.1.isFinite && $0.0 < $0.1 }
+        for (start, end) in valid.sorted(by: { $0.0 < $1.0 }) {
+            if let last = spans.last, start <= last.upperBound {
+                spans[spans.count - 1] = last.lowerBound...max(last.upperBound, end)
+            } else {
+                spans.append(start...end)
+            }
+        }
+    }
+
+    func end(at seconds: Double) -> Double? {
+        spans.first { $0.contains(seconds) }?.upperBound
+    }
+
+    func fraction(at seconds: Double, duration: Double) -> Double {
+        guard duration > 0, let end = end(at: seconds) else { return 0 }
+        return min(end / duration, 1)
+    }
+}
+
 struct PlaybackState {
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0
@@ -825,24 +850,6 @@ struct PlaybackState {
         case (let s?, let e?): return "A-B \(Int((s * 100).rounded()))-\(Int((e * 100).rounded()))%"
         default: return "A-B 循环"
         }
-    }
-
-    /// feat 53 进度条缓冲段's ratio: loaded time ranges arrive as
-    /// (start, end) second pairs and the bar paints "buffered from 0" as
-    /// one light segment, so only ranges that actually cover 0 (or begin
-    /// negative and clamp to it) contribute their farthest end — a range
-    /// born after a mid-track seek says nothing about the bytes before
-    /// its start. Malformed rows (NaN, inverted) are dropped, the
-    /// surviving end clamps to the duration, and no duration or no
-    /// covering range reads 0. Pure so the core test layer pins it.
-    static func bufferedFraction(ranges: [(Double, Double)], duration: Double) -> Double {
-        guard duration > 0, duration.isFinite else { return 0 }
-        var farthest: Double = 0
-        for (start, end) in ranges {
-            guard start.isFinite, end.isFinite, start < end, start <= 0 else { continue }
-            farthest = max(farthest, min(end, duration))
-        }
-        return farthest / duration
     }
 
     /// Keep the first eligible occurrence in recommendation order.
