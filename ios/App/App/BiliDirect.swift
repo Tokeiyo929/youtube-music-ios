@@ -3234,12 +3234,16 @@ enum VideoFav {
     /// （11010 收藏夹满一类；bilibili-API-collect 已归档清空无码表，
     /// 人话由服务端给，不本地映射不脑补——PlaybackState:2063 同哲学）。
     /// message 空/纯空白退裸 code。真机 favVideo 只剩网络+证据打印。
+    /// 11201/11202 幂等码归 ok：终态已达成（已在夹/已移出），不回拒
+    /// 单——本地回声模型下重复 add 是常态（按钮无门 add-only），回声
+    /// 漂移落到服务端就是这两个码，当拒单报「B 站收藏被拒」是误报。
     static func outcome(from body: Data) -> BiliFavOutcome {
         struct Envelope: Decodable { let code: Int?; let message: String? }
         guard let env = (try? JSONDecoder().decode(Envelope.self, from: body)), let code = env.code else {
             return .rejected(reason: "风控挑战")
         }
         if code == 0 { return .ok }
+        if code == 11201 || code == 11202 { return .ok }
         if code == -101 { return .notLoggedIn }
         let msg = env.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if msg.isEmpty { return .rejected(reason: "服务端 code=\(code)") }

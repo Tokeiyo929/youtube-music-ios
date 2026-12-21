@@ -1302,6 +1302,17 @@ struct CorePlaybackTests {
         """.data(using: .utf8)!
         precondition(VideoFav.outcome(from: ok) == .ok, "code 0 is ok")
 
+        // 幂等码归 ok：11201 已在夹/11202 已移出都是终态已达成，回声
+        // 漂移与重复 add 落这两个码，当拒单是误报。
+        let already = """
+        {"code":11201,"message":"已经收藏过了","ttl":1}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: already) == .ok, "11201 already-faved is ok")
+        let alreadyRemoved = """
+        {"code":11202,"message":"已经取消收藏了","ttl":1}
+        """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: alreadyRemoved) == .ok, "11202 already-removed is ok")
+
         let notLoggedIn = """
         {"code":-101,"message":"账号未登录","ttl":1}
         """.data(using: .utf8)!
