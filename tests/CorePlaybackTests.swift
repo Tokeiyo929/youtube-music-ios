@@ -419,15 +419,15 @@ struct CorePlaybackTests {
         precondition(KaraokeSweep.lineEnd(in: disordered, at: 0) == 20, "乱序下一行不前进也落兜底窗")
         precondition(KaraokeSweep.lineEnd(in: ordered, at: 9) == 0, "越界行窗归零不参与")
         let text = "ABCDE"
-        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 5) == 0, "now<start 全暗")
-        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 10) == 0, "恰等 start 全暗")
-        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 20) == 5, "恰等 end 全亮")
-        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 25) == 5, "越过 end 全亮")
-        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 12.5) == 1, "1/4 处亮 1")
-        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 20, now: 17.5) == 3, "3/4 处亮 3")
-        precondition(KaraokeSweep.highlightedCount(text: "晴天的歌", start: 0, end: 4, now: 1) == 1, "CJK 码点前缀插值")
-        precondition(KaraokeSweep.highlightedCount(text: "", start: 10, end: 20, now: 15) == 0, "空行无字可亮")
-        precondition(KaraokeSweep.highlightedCount(text: text, start: 10, end: 10, now: 10) == 5, "零宽窗开局即全亮")
+        precondition(KaraokeSweep.highlightedCount(length: text.count, start: 10, end: 20, now: 5) == 0, "now<start 全暗")
+        precondition(KaraokeSweep.highlightedCount(length: text.count, start: 10, end: 20, now: 10) == 0, "恰等 start 全暗")
+        precondition(KaraokeSweep.highlightedCount(length: text.count, start: 10, end: 20, now: 20) == 5, "恰等 end 全亮")
+        precondition(KaraokeSweep.highlightedCount(length: text.count, start: 10, end: 20, now: 25) == 5, "越过 end 全亮")
+        precondition(KaraokeSweep.highlightedCount(length: text.count, start: 10, end: 20, now: 12.5) == 1, "1/4 处亮 1")
+        precondition(KaraokeSweep.highlightedCount(length: text.count, start: 10, end: 20, now: 17.5) == 3, "3/4 处亮 3")
+        precondition(KaraokeSweep.highlightedCount(length: "晴天的歌".count, start: 0, end: 4, now: 1) == 1, "CJK 码点前缀插值")
+        precondition(KaraokeSweep.highlightedCount(length: "".count, start: 10, end: 20, now: 15) == 0, "空行无字可亮")
+        precondition(KaraokeSweep.highlightedCount(length: text.count, start: 10, end: 10, now: 10) == 5, "零宽窗开局即全亮")
     }
 
     /// feat 181 快照查询面：三支文案按门语义钉（空白标题→没有；
@@ -5008,25 +5008,15 @@ struct CorePlaybackTests {
     /// step round-trips while off-grid entries read as unstored.
     static func lyricScaleChecks() {
         precondition(LyricScale.steps == [1.0, 1.25, 1.5], "three fixed steps")
-        precondition(LyricScale.next(after: 1.0) == 1.25, "standard grows to large")
-        precondition(LyricScale.next(after: 1.5) == 1.0, "the top wraps back to standard")
-        precondition(LyricScale.next(after: 2.0) == 1.0, "an off-grid value wraps to standard")
-        precondition(LyricScale.activeSize(for: 1.25) == 27.5, "the active line scales")
-        precondition(LyricScale.restSize(for: 1.25) == 25.0, "the rest scales with it")
-        precondition(LyricScale.activeSize(for: 1.5) == 33.0)
-        precondition(LyricScale.label(for: 1.0) == "标准")
-        precondition(LyricScale.label(for: 1.5) == "大")
-
-        // Immersive lyrics (LyricScale.immersive*): the lift keeps the
-        // three-step preference meaningful and the fade rests at its floor.
-        precondition(LyricScale.immersiveActiveSize(for: 1.0) == 31.9, "the immersive lift reads at standard")
-        precondition(LyricScale.immersiveActiveSize(for: 1.25) == 39.875, "the lift is multiplicative on the scaled size")
-        precondition(LyricScale.immersiveRestSize(for: 1.0) == 29.0)
-        precondition(LyricScale.immersiveOpacity(distance: 0) == 1.0, "the active line is full")
-        precondition(LyricScale.immersiveOpacity(distance: 1) == 0.7, "the first neighbor steps down")
-        precondition(LyricScale.immersiveOpacity(distance: 2) == 0.45, "the second neighbor steps further")
-        precondition(LyricScale.immersiveOpacity(distance: 9) == 0.25, "far lines rest at the floor")
-        precondition(LyricScale.immersiveOpacity(distance: -3) == 0.25, "negative distance clamps to the floor")
+        precondition(LyricScale.steps.map { LyricScale.label(for: $0) } == ["标准", "大", "特大"])
+        precondition(LyricScale.activeSize(for: 1.0) == 31.9, "the immersive lift reads at standard")
+        precondition(LyricScale.activeSize(for: 1.25) == 39.875, "the lift is multiplicative on the scaled size")
+        precondition(LyricScale.restSize(for: 1.0) == 29.0)
+        precondition(LyricScale.opacity(distance: 0) == 1.0, "the active line is full")
+        precondition(LyricScale.opacity(distance: 1) == 0.7, "the first neighbor steps down")
+        precondition(LyricScale.opacity(distance: 2) == 0.45, "the second neighbor steps further")
+        precondition(LyricScale.opacity(distance: 9) == 0.25, "far lines rest at the floor")
+        precondition(LyricScale.opacity(distance: -3) == 0.25, "negative distance clamps to the floor")
 
         let suite = "coretest.lyricscale.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {

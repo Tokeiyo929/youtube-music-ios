@@ -7,7 +7,6 @@ private struct LyricLineRow: View {
     let line: LyricLine
     let isActive: Bool
     let distance: Int
-    let immersive: Bool
     let scale: Double
     let translated: String?
     let seek: () -> Void
@@ -29,23 +28,12 @@ private struct LyricLineRow: View {
     }
 
     private var content: some View {
-        HStack(alignment: .firstTextBaseline, spacing: immersive ? 0 : 16) {
-            if !immersive {
-                Text(line.time)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(PlayerStyle.muted)
-                    .frame(width: 38, alignment: .leading)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                let size = immersive
-                    ? (isActive ? LyricScale.immersiveActiveSize(for: scale) : LyricScale.immersiveRestSize(for: scale))
-                    : (isActive ? LyricScale.activeSize(for: scale) : LyricScale.restSize(for: scale))
-                lineText(size: size)
-                if let translated {
-                    Text(translated)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.55))
-                }
+        VStack(alignment: .leading, spacing: 3) {
+            lineText(size: isActive ? LyricScale.activeSize(for: scale) : LyricScale.restSize(for: scale))
+            if let translated {
+                Text(translated)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.55))
             }
         }
     }
@@ -54,8 +42,9 @@ private struct LyricLineRow: View {
     private func lineText(size: Double) -> some View {
         let font = Font.system(size: CGFloat(size * fontScale), weight: isActive ? .bold : .medium)
         if let sweepEnd, !reduceMotion {
+            let length = line.text.count
             TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying || player.isBuffering)) { _ in
-                let count = KaraokeSweep.highlightedCount(text: line.text, start: line.seconds,
+                let count = KaraokeSweep.highlightedCount(length: length, start: line.seconds,
                                                          end: sweepEnd, now: player.liveLyricSeconds)
                 SweptLyric(text: line.text, count: count)
                     .equatable()
@@ -64,8 +53,8 @@ private struct LyricLineRow: View {
         } else {
             Text(line.text)
                 .font(font)
-                .foregroundStyle(immersive ? .white : (isActive ? .white : PlayerStyle.muted))
-                .opacity(immersive ? LyricScale.immersiveOpacity(distance: distance) : 1)
+                .foregroundStyle(.white)
+                .opacity(LyricScale.opacity(distance: distance))
         }
     }
 }
@@ -122,7 +111,7 @@ struct LyricsView: View {
             if lines.isEmpty {
                 lyricAvailability
             } else {
-                LyricsTimeline(lines: lines, translations: translations, immersive: true)
+                LyricsTimeline(lines: lines, translations: translations)
                     .id(player.trackSelection)
                     .subtitleTranslation(player, enabled: translationOn)
             }
@@ -184,18 +173,19 @@ struct LyricsView: View {
 }
 
 private struct LyricsTimeline: View {
-    private enum FollowState: Equatable {
-        case following, dragging, preview(UUID)
-    }
-
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isDragging = false
-    @State private var followState = FollowState.following
+    @State private var previewing = false
+    @State private var centeredLine: Int?
+
+    // Keep delaying follow while a flick carries the list past new lines.
+    private var previewAnchor: Int? {
+        previewing && !isDragging ? (centeredLine ?? -1) : nil
+    }
 
     let lines: [LyricLine]
     let translations: [Double: String]
-    let immersive: Bool
 
     var body: some View {
         let activeIndex = player.currentLyricIndex
@@ -207,8 +197,10 @@ private struct LyricsTimeline: View {
                             lyricRow(proxy, index: index, activeIndex: activeIndex)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.horizontal, 28)
                 }
+                .scrollPosition(id: $centeredLine, anchor: .center)
                 .contentMargins(.vertical, geometry.size.height * 0.42, for: .scrollContent)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 8)
@@ -217,28 +209,23 @@ private struct LyricsTimeline: View {
                         }
                 )
                 .onChange(of: isDragging) { _, dragging in
-                    if dragging {
-                        followState = .dragging
-                    } else if followState == .dragging {
-                        followState = .preview(UUID())
-                    }
+                    if dragging { previewing = true }
                 }
                 .task(id: lines.first?.id) {
                     await Task.yield()
-                    if !Task.isCancelled, followState == .following { scrollToCurrent(proxy, animated: false) }
+                    if !Task.isCancelled, !previewing { scrollToCurrent(proxy, animated: false) }
                 }
-                .task(id: followState) {
-                    guard case .preview = followState else { return }
+                .task(id: previewAnchor) {
+                    guard previewAnchor != nil else { return }
                     do { try await Task.sleep(for: .seconds(4)) } catch { return }
                     guard !Task.isCancelled, !isDragging else { return }
                     follow(proxy)
                 }
                 .onChange(of: activeIndex) { _, _ in recenterIfFollowing(proxy) }
-                .onChange(of: immersive) { _, _ in recenterIfFollowing(proxy) }
                 .onChange(of: translations.isEmpty) { _, _ in recenterIfFollowing(proxy) }
                 .onChange(of: player.lyricScale) { _, _ in recenterIfFollowing(proxy) }
                 .overlay(alignment: .bottom) {
-                    if case .preview = followState {
+                    if previewAnchor != nil {
                         Button {
                             follow(proxy)
                         } label: {
@@ -257,29 +244,28 @@ private struct LyricsTimeline: View {
     }
 
     private func recenterIfFollowing(_ proxy: ScrollViewProxy) {
-        if followState == .following && !isDragging { scrollToCurrent(proxy) }
+        if !previewing && !isDragging { scrollToCurrent(proxy) }
     }
 
     private func lyricRow(_ proxy: ScrollViewProxy, index: Int, activeIndex: Int) -> LyricLineRow {
         LyricLineRow(
             line: lines[index],
             isActive: index == activeIndex,
-            distance: immersive ? abs(index - activeIndex) : 0,
-            immersive: immersive,
+            distance: abs(index - activeIndex),
             scale: player.lyricScale,
             translated: translations[lines[index].seconds],
             seek: {
                 let previous = player.currentLyricIndex
-                player.seekToLyric(seconds: lines[index].seconds)
-                followState = .following
+                player.seek(to: lines[index].seconds)
+                previewing = false
                 if player.currentLyricIndex == previous { scrollToCurrent(proxy) }
             },
-            sweepEnd: immersive && index == activeIndex ? KaraokeSweep.lineEnd(in: lines, at: index) : nil
+            sweepEnd: index == activeIndex ? KaraokeSweep.lineEnd(in: lines, at: index) : nil
         )
     }
 
     private func follow(_ proxy: ScrollViewProxy) {
-        followState = .following
+        previewing = false
         scrollToCurrent(proxy)
     }
 

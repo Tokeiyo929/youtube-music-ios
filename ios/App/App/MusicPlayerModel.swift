@@ -3487,10 +3487,6 @@ final class MusicPlayerModel {
     }
 
 
-    func seekToLyric(seconds: Double) {
-        seek(to: seconds)
-    }
-
     private func recordAudiblePlay() {
         guard isPlaying, activePlayer.currentItem != nil else { return }
         if consecutiveResolveFailures != 0 { consecutiveResolveFailures = 0 }

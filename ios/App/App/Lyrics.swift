@@ -119,50 +119,22 @@ extension LyricLine: Codable {
     }
 }
 
-/// Lyrics font scale (three steps, like YouTube Music's larger-lyrics
-/// setting): the active line and the rest grow together from the view's
-/// base sizes. Pure helpers so the core test layer can pin the cycle and
-/// the point sizes.
 enum LyricScale {
     static let steps: [Double] = [1.0, 1.25, 1.5]
 
-    /// Next step in the cycle; an off-grid value snaps forward, the top
-    /// wraps back to standard.
-    static func next(after current: Double) -> Double {
-        if let index = steps.firstIndex(where: { $0 > current + 0.001 }) { return steps[index] }
-        return steps[0]
-    }
-
-    static func activeSize(for scale: Double) -> Double { 22 * scale }
-    static func restSize(for scale: Double) -> Double { 20 * scale }
+    static func activeSize(for scale: Double) -> Double { 31.9 * scale }
+    static func restSize(for scale: Double) -> Double { 29 * scale }
 
     static func label(for scale: Double) -> String {
         switch scale {
-        case ...0.9: return "小"
-        case ...1.1: return "标准"
-        default: return "大"
+        case 1.25: return "大"
+        case 1.5: return "特大"
+        default: return "标准"
         }
     }
-}
 
-/// The immersive lyrics mode (YouTube Music's immersive lyrics): the
-/// chrome hides and the active line grows past even the largest font
-/// step while lines away from the playhead fade. Pure helpers so the
-/// core test layer pins the lift and the fade curve.
-extension LyricScale {
-    /// The immersive sizes lift the scaled ones multiplicatively, so the
-    /// three-step font-scale preference keeps meaning in this mode too.
-    static func immersiveActiveSize(for scale: Double) -> Double { activeSize(for: scale) * 1.45 }
-    static func immersiveRestSize(for scale: Double) -> Double { restSize(for: scale) * 1.45 }
-
-    /// The fade by line distance from the playhead: the active line is
-    /// full, neighbors step down, and everything past the second neighbor
-    /// rests at the floor. Negative distances are caller bugs (the view
-    /// passes absolute index gaps) and fall to the floor — never rendered
-    /// as the active line's full brightness.
-    static func immersiveOpacity(distance: Int) -> Double {
+    static func opacity(distance: Int) -> Double {
         switch distance {
-        case ..<0: return 0.25
         case 0: return 1.0
         case 1: return 0.7
         case 2: return 0.45
@@ -199,8 +171,7 @@ enum KaraokeSweep {
     /// line the progress is linear, floored to whole characters and
     /// clamped. The exact-equality endpoints are deliberate semantics:
     /// at `start` nothing has swept yet, at `end` the line is complete.
-    static func highlightedCount(text: String, start: Double, end: Double, now: Double) -> Int {
-        let count = text.count
+    static func highlightedCount(length count: Int, start: Double, end: Double, now: Double) -> Int {
         guard count > 0 else { return 0 }
         guard now >= start else { return 0 }
         guard end > start, now < end else { return count }
