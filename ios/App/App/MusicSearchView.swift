@@ -1,37 +1,89 @@
 import SwiftUI
 import UIKit
 
-private struct SearchSuggestions: View {
+private struct SearchTermRow: View {
     let term: String
+    let recent: Bool
     let submit: (String) -> Void
-    @State private var suggestions: [String] = []
+    let fill: (String) -> Void
 
     var body: some View {
+        HStack(spacing: 8) {
+            Button { submit(term) } label: {
+                Label(term, systemImage: recent ? "clock.arrow.circlepath" : "magnifyingglass")
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            Button { fill(term) } label: {
+                Image(systemName: "arrow.up.left")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("将\(term)填入搜索框")
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct RecentSearchRows: View {
+    @Environment(SearchHistory.self) private var history
+    let terms: [String]
+    let submit: (String) -> Void
+    let fill: (String) -> Void
+
+    var body: some View {
+        ForEach(terms, id: \.self) { term in
+            SearchTermRow(term: term, recent: true, submit: submit, fill: fill)
+                .swipeActions(edge: .trailing) {
+                    Button("删除", role: .destructive) { history.removeTerm(term) }
+                }
+        }
+    }
+}
+
+private struct SearchSuggestions: View {
+    @Environment(SearchHistory.self) private var history
+    let term: String
+    let submit: (String) -> Void
+    let fill: (String) -> Void
+    @State private var suggestions: [String]?
+
+    var body: some View {
+        let recent = Array(history.terms.filter { $0.localizedCaseInsensitiveContains(term) }.prefix(3))
+        let online = suggestions?.filter { !recent.contains($0) } ?? []
         List {
-            if !suggestions.isEmpty {
+            if !recent.isEmpty {
+                Section("最近搜索") {
+                    RecentSearchRows(terms: recent, submit: submit, fill: fill)
+                }
+            }
+            if !online.isEmpty {
                 Section("搜索联想") {
-                    ForEach(suggestions, id: \.self) { suggestion in
-                        Button { submit(suggestion) } label: {
-                            Label(suggestion, systemImage: "magnifyingglass")
-                        }
+                    ForEach(online, id: \.self) { suggestion in
+                        SearchTermRow(term: suggestion, recent: false, submit: submit, fill: fill)
                     }
+                }
+            } else if recent.isEmpty, suggestions != nil {
+                Button { submit(term) } label: {
+                    Label(term, systemImage: "magnifyingglass")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
             }
         }
         .task {
-            guard SearchVideoLink(term) == nil, BiliShortCodeProbe.detect(term) == nil else { return }
+            guard SearchVideoLink(term) == nil, BiliShortCodeProbe.detect(term) == nil else {
+                suggestions = []
+                return
+            }
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 let items = try await BiliDirectClient.shared.suggestions(term: term)
                 try Task.checkCancellation()
                 suggestions = items
             } catch {
-                // Submitting the typed query remains available.
-            }
-        }
-        .overlay {
-            if suggestions.isEmpty {
-                ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
+                if !Task.isCancelled { suggestions = [] }
             }
         }
     }
@@ -68,6 +120,11 @@ struct MusicSearchView: View {
         results = MusicSearchSession(term: term, filters: filters)
     }
 
+    private func fillSearch(_ term: String) {
+        query = term
+        fieldFocused = true
+    }
+
     private func runSearch(_ term: String) {
         let keyword = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return }
@@ -77,6 +134,7 @@ struct MusicSearchView: View {
         fieldFocused = false
         videoLookup.cancel()
         if results.term == keyword, results.filters == filters, !results.isLink, results.phase != .failed {
+            history.record(keyword)
             return
         }
         resetSearchResults(keyword)
@@ -175,8 +233,8 @@ struct MusicSearchView: View {
             player.pendingSearchSeed = nil
             runSearch(seed)
         }
-        .onChange(of: player.isPlayerPresented) { _, presented in
-            if presented { endVideoLookup() }
+        .onChange(of: player.isPlayerPresented || player.presentedSheet != nil) { _, covered in
+            if covered { endVideoLookup() }
         }
         .onChange(of: fieldFocused) { _, focused in
             if focused {
@@ -369,7 +427,7 @@ struct MusicSearchView: View {
 
     private var searchContent: some View {
         let draft = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let showDraft = draft != results.term
+        let showDraft = draft != results.term || (fieldFocused && !draft.isEmpty)
         return ZStack {
             VStack(spacing: 0) {
                 if !results.term.isEmpty && !results.isLink {
@@ -384,7 +442,7 @@ struct MusicSearchView: View {
                 if draft.isEmpty {
                     historyList
                 } else {
-                    SearchSuggestions(term: draft, submit: runSearch)
+                    SearchSuggestions(term: draft, submit: runSearch, fill: fillSearch)
                         .id(draft)
                 }
             }
@@ -495,33 +553,7 @@ struct MusicSearchView: View {
         return List {
             if !history.terms.isEmpty {
                 Section("最近搜索") {
-                    ForEach(history.terms, id: \.self) { term in
-                        HStack(spacing: 8) {
-                            Button {
-                                runSearch(term)
-                            } label: {
-                                Label(term, systemImage: "clock.arrow.circlepath")
-                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            Button {
-                                query = term
-                                fieldFocused = true
-                            } label: {
-                                Image(systemName: "arrow.up.left")
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("将\(term)填入搜索框")
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button("删除", role: .destructive) {
-                                history.removeTerm(term)
-                            }
-                        }
-                    }
+                    RecentSearchRows(terms: history.terms, submit: runSearch, fill: fillSearch)
                     Button("清除搜索记录", role: .destructive) {
                         history.confirmingTerms = true
                     }
@@ -627,7 +659,6 @@ struct MusicSearchView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: filters.kind) { _, _ in runSearch(query) }
 
             if filters.kind == .videos {
                 Menu {
@@ -641,7 +672,6 @@ struct MusicSearchView: View {
                         .frame(minHeight: 44)
                 }
                 .accessibilityLabel("搜索结果排序，\(filters.sort.label)")
-                .onChange(of: filters.sort) { _, _ in runSearch(query) }
                 Menu {
                     Picker("时长", selection: $filters.duration) {
                         ForEach(MusicSearchDuration.allCases, id: \.self) { candidate in
@@ -653,9 +683,9 @@ struct MusicSearchView: View {
                         .frame(minHeight: 44)
                 }
                 .accessibilityLabel("搜索结果时长筛选，\(filters.duration.label)")
-                .onChange(of: filters.duration) { _, _ in runSearch(query) }
             }
         }
+        .onChange(of: filters) { _, _ in runSearch(results.term) }
         .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.top, 6)
     }
