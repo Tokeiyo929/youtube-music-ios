@@ -45,6 +45,8 @@ struct PlaylistsView: View {
                 UndoBanner(message: undo.message) { player.undoPlaylistDeletion() }
             } else if let undo = player.groupDeleteUndoOffer() {
                 UndoBanner(message: undo.message) { player.undoGroupDeletion() }
+            } else if let undo = player.groupUnassignUndoOffer() {
+                UndoBanner(message: undo.message) { player.undoPlaylistUnassign() }
             } else if let undo = player.playlistCoverUndoOffer() {
                 UndoBanner(message: undo.message) { player.undoPlaylistCoverChange() }
             }

@@ -608,6 +608,7 @@ final class MusicPlayerModel {
         case cover(PlaylistCoverUndo)
         case playlist(PlaylistDeleteUndo)
         case group(GroupDeleteUndo)
+        case groupUnassign(GroupUnassignUndo)
     }
 
     private let playlistPageUndo = UndoWindow<PlaylistPageUndo>()
@@ -1716,10 +1717,16 @@ final class MusicPlayerModel {
     }
 
     /// Playlist row menu's 移出分组 (feat 80): drops one list's binding
-    /// and refreshes the mirror. An ungrouped list is inert.
+    /// and refreshes the mirror. An ungrouped list is inert. feat 346:
+    /// 动行前捕原分组挂同槽撤销快照 (325 判例同槽互斥, 后一次销毁面覆盖
+    /// 前一次)——组还现役才亮条, 恢复走 assignPlaylist 原路。
     func unassignPlaylist(_ name: String) {
-        guard LocalPlaylistGroupStore.group(for: name) != nil else { return }
+        guard let group = LocalPlaylistGroupStore.group(for: name) else { return }
         LocalPlaylistGroupStore.unassign(name)
+        playlistPageUndo.snapshot = .groupUnassign(.init(
+            message: PlaybackState.groupUnassignUndoMessage(name: name, group: group),
+            name: name,
+            group: group))
         refreshPlaylists()
         note("playlist \(name) ungrouped")
     }
@@ -2929,6 +2936,37 @@ final class MusicPlayerModel {
         refreshPlaylists()
         note("playlist group deletion undone")
         return !members.isEmpty
+    }
+
+    // MARK: Group unassign undo (feat 346)
+
+    struct GroupUnassignUndo {
+        let message: String
+        fileprivate let name: String
+        fileprivate let group: String
+    }
+
+    /// Same eligible-gate family as 310 (PlaybackState 域函数): the pill
+    /// lives only while the row's original group is still live — a group
+    /// deleted or scattered in the window leaves the binding nowhere to
+    /// fold back, and the snapshot silently disarms.
+    func groupUnassignUndoOffer() -> GroupUnassignUndo? {
+        guard case .groupUnassign(let undo) = playlistPageUndo.snapshot,
+              PlaybackState.groupUnassignUndoOfferEligible(currentGroups: Set(LocalPlaylistGroupStore.names()), group: undo.group)
+        else { return nil }
+        return undo
+    }
+
+    /// Fold the row back through assignPlaylist's own path — the guard
+    /// there also swallows the already-regrouped case (the row keeps its
+    /// newer home, nothing is stolen) and the mirror refresh rides the
+    /// same call. 清槽无条件于恢复结果: 快照被消费即退役。
+    @discardableResult
+    func undoPlaylistUnassign() -> Bool {
+        guard let undo = groupUnassignUndoOffer() else { return false }
+        playlistPageUndo.snapshot = nil
+        assignPlaylist(undo.name, to: undo.group)
+        return true
     }
 
     // MARK: Like toggle (YouTube Music's thumb) + share

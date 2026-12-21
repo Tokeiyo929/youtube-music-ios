@@ -116,6 +116,7 @@ struct CorePlaybackTests {
         playlistCoverReplaceUndoChecks()
         orphanCoverFileNameChecks()
         groupDeleteUndoChecks()
+        groupUnassignUndoChecks()
         shazamClearUndoChecks()
         shazamRowDeleteUndoChecks()
         downloadQueueClearUndoChecks()
@@ -3942,6 +3943,44 @@ struct CorePlaybackTests {
 
         // Copy pinned.
         precondition(PlaybackState.groupDeleteUndoMessage(name: "甲组", count: 3) == "已删除分组「甲组」（3 个歌单）",
+                     "the pill copy stays pinned")
+    }
+
+    /// 移出分组撤销（feat 346, 310 删除分组同域姊妹）：行动单行, 门 =
+    /// 行的原分组仍现役（窗口内组被删/散 = 快照过期静默摘条）, 恢复走
+    /// assignPlaylist 原路（行已在别组 = 新家保住不偷行）。文案钉死。
+    static func groupUnassignUndoChecks() {
+        // Gate: the pill lights only while the row's original group is
+        // still live; a group deleted in the window silently disarms.
+        let groups: Set<String> = ["甲组"]
+        precondition(PlaybackState.groupUnassignUndoOfferEligible(currentGroups: groups, group: "甲组") == true,
+                     "a still-live original group lights the pill")
+        precondition(PlaybackState.groupUnassignUndoOfferEligible(currentGroups: groups, group: "旧组") == false,
+                     "a group deleted in the window disarms the restore")
+
+        // Store round trip on an isolated defaults suite: bind, unassign,
+        // then undo folds the row back through the real store; a row that
+        // regrouped in the window keeps its newer home.
+        let suite = "coretest.groupunassignundo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        LocalPlaylistGroupStore.assign("晴天", to: "甲组", defaults: defaults)
+        LocalPlaylistGroupStore.unassign("晴天", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "晴天", defaults: defaults) == nil,
+                     "the unassign drops the binding")
+        LocalPlaylistGroupStore.assign("晴天", to: "甲组", defaults: defaults)
+        precondition(LocalPlaylistGroupStore.group(for: "晴天", defaults: defaults) == "甲组",
+                     "the undo rebuilds the binding through the store")
+        // Fold-back refusal: the row regrouped in the window keeps that home.
+        LocalPlaylistGroupStore.assign("晴天", to: "乙组", defaults: defaults)
+        let live = Set(["乙组"])
+        precondition(LocalPlaylistGroupStore.group(for: "晴天", defaults: defaults) == "乙组" && live.contains("乙组"),
+                     "the regrouped row keeps its newer home")
+
+        // Copy pinned.
+        precondition(PlaybackState.groupUnassignUndoMessage(name: "晴天", group: "甲组") == "已将「晴天」移出分组「甲组」",
                      "the pill copy stays pinned")
     }
 

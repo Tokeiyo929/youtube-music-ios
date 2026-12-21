@@ -600,6 +600,20 @@ struct PlaybackState {
         "已删除分组「\(name)」（\(count) 个歌单）"
     }
 
+    /// feat 346 移出分组撤销的门 (310 删除分组同域姊妹): 行的原分组还
+    /// 现役才亮条——窗口内组被删或整组散掉, 绑定无处可还, 快照即过期
+    /// 静默摘条。与 310 的缺席门方向相反: 那里删的是名, 亮在名缺席;
+    /// 这里动的是行, 亮在行该回的家还在。纯函数, 调用侧
+    /// (groupUnassignUndoOffer) 传现役组名集。
+    static func groupUnassignUndoOfferEligible(currentGroups: Set<String>, group: String) -> Bool {
+        currentGroups.contains(group)
+    }
+
+    /// feat 346 撤销条文案: 撤销回执同族, 单行动作说单行。
+    static func groupUnassignUndoMessage(name: String, group: String) -> String {
+        "已将「\(name)」移出分组「\(group)」"
+    }
+
     /// feat 250's batch move-to-end wording (the queue multiselect 移到底
     /// 部 pill): a batch names the size like the 206 play-next pill. Pure
     /// so the core test layer pins it.
