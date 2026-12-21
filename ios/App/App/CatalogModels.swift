@@ -3282,10 +3282,15 @@ struct LocalLyricsPayload: Codable, Equatable {
     var cues: [Cue] = []
     var lines: [Line] = []
     var translations: [Translation] = []
-    /// 主轨语言 (B 站 lan 码, 如 zh-Hans/en/ai-zh): 缓存可信门判据。
-    /// 可选+默认 nil=旧代际快照缺键照常解码 (宽容解码判例), nil 时由
-    /// 标题拉丁性仲裁。LRC 回退面 (无 CC) 同样 nil。
-    var lan: String? = nil
+    var lan: String?
+    var languages: [BiliDirectClient.BiliSubtitleLanguage] = []
+    var selectedLanguage = ""
+
+    func matches(language: String, title: String) -> Bool {
+        let choice = languages.contains { $0.lan == language } ? language : ""
+        if !choice.isEmpty { return lan == choice }
+        return selectedLanguage.isEmpty && BiliDirectClient.cacheLanTrustworthy(lan, title: title)
+    }
 
     var isEmpty: Bool { cues.isEmpty && lines.isEmpty }
 
@@ -3363,16 +3368,12 @@ enum LocalLyricsStore {
     /// 排序保证编码字节稳定。
     static func mergeTranslations(bvid: String, cid: UInt64, translations: [Double: String], lyrics: [LyricLine], defaults: UserDefaults = .standard) {
         guard !translations.isEmpty else { return }
-        let base = payload(bvid: bvid, cid: cid, defaults: defaults) ?? .make(cues: [], lyrics: lyrics, translations: [:])
+        var base = payload(bvid: bvid, cid: cid, defaults: defaults) ?? .make(cues: [], lyrics: lyrics, translations: [:])
         let unioned = Dictionary(base.translations.map { ($0.seconds, $0.text) }, uniquingKeysWith: { first, _ in first })
             .merging(translations) { _, new in new }
-        let merged = LocalLyricsPayload(
-            cues: base.cues,
-            lines: base.lines,
-            translations: unioned.map { LocalLyricsPayload.Translation(seconds: $0.key, text: $0.value) }.sorted { $0.seconds < $1.seconds },
-            lan: base.lan
-        )
-        save(bvid: bvid, cid: cid, payload: merged, defaults: defaults)
+        base.translations = unioned.map { LocalLyricsPayload.Translation(seconds: $0.key, text: $0.value) }
+            .sorted { $0.seconds < $1.seconds }
+        save(bvid: bvid, cid: cid, payload: base, defaults: defaults)
     }
 
     /// 缓存条目删除联动挂点 (与 LocalLoudnessStore.remove 同门), 双键齐清。

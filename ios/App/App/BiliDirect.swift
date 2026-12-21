@@ -2162,7 +2162,7 @@ final class BiliDirectClient {
     /// feat 209: 语言菜单数据源——清单条目折叠成 (lan, lanDoc) 行,
     /// 纯函数, core 测试 fixture 走同一入口。struct 而非 tuple: ForEach
     /// keyPath id 不支持 tuple 成员。
-    struct BiliSubtitleLanguage: Equatable, Identifiable {
+    struct BiliSubtitleLanguage: Codable, Equatable, Identifiable {
         let lan: String
         let lanDoc: String
         var id: String { lan }
