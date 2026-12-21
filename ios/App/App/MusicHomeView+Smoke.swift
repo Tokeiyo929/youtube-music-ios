@@ -13235,6 +13235,12 @@ extension MusicHomeView {
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 TestHarness.waitForAck("336-liked-row-menu") { cont.resume() }
             }
+            // parking 契约与主路径同构欠 -2 拍 (run 50824353190 审计:
+            // 欠拍分支只还 base+restored 时 -2 png 永缺恒红)。
+            TestHarness.writeMarker(mode: "smoke", name: "336-liked-row-menu-2")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("336-liked-row-menu-2") { cont.resume() }
+            }
             probePicker.request = nil
             player.harnessClearLikes()
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
