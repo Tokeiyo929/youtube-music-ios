@@ -1243,7 +1243,7 @@ enum BiliHistory {
         var searchItem: BiliSearchItem {
             BiliSearchItem(bvid: bvid, title: title, author: author,
                            durationSeconds: durationSeconds,
-                           pic: pic.flatMap(BiliSearch.httpsPic), play: 0)
+                           pic: BiliSearch.httpsPic(pic), play: 0)
         }
     }
 
