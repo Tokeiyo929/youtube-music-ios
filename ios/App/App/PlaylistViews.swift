@@ -23,77 +23,6 @@ struct PlaylistsView: View {
             order: player.playlistPageOrder)
     }
 
-    /// feat 308 删除歌单撤销条 (251/303/307 pill 同族样式): 门在 model
-    /// (被删名缺席才亮), 这里只渲染。
-    @ViewBuilder
-    private var playlistDeleteUndoPill: some View {
-        if let undo = player.playlistDeleteUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") { player.undoPlaylistDeletion() }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
-    }
-
-    /// feat 310 删除分组撤销条: 308 pill 逐字同构, 门在 model (被删组名
-    /// 缺席才亮——窗口内重建同名分组即静默失效), 撤销只折回仍存活且仍
-    /// 未分组的成员, 块序位从快照插回。
-    @ViewBuilder
-    private var groupDeleteUndoPill: some View {
-        if let undo = player.groupDeleteUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") { player.undoGroupDeletion() }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
-    }
-
-    /// feat 325 歌单自定义封面移除撤销条: 310 pill 逐字同构, 门在 model
-    /// (镜像里同名又有封面就不亮——窗口内重设新封面, 恢复不覆盖新写
-    /// 法), 撤销走 setPlaylistCover 把快照串原样写回。
-    @ViewBuilder
-    private var playlistCoverUndoPill: some View {
-        if let undo = player.playlistCoverUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") { player.undoPlaylistCoverChange() }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
-    }
-
     var body: some View {
         // feat 219 网格列数要真实容器宽:GeometryReader 喂
         // playlistGridColumns(width:) 纯函数,首帧零宽回落两列 (钉测
@@ -111,18 +40,15 @@ struct PlaylistsView: View {
                 }
             }
         }
-        // feat 308 删除歌单撤销条: 287 确认删除后页底 5 秒窗口, 同 251
-        // pill 族样式, 撤销走 undoPlaylistDeletion (五面快照回填+页序位
-        // 插回)。挂列表页 (删除动作的宿主页), 不是详情页。
-        .safeAreaInset(edge: .bottom, spacing: 0) { playlistDeleteUndoPill }
-        // feat 310 删除分组撤销条: 同页同族第二入口——分组菜单删除分组
-        // 的 288 确认闸后 5 秒窗口, 撤销走 undoGroupDeletion (成员折回
-        // +块序位插回)。
-        .safeAreaInset(edge: .bottom, spacing: 0) { groupDeleteUndoPill }
-        // feat 325 封面移除撤销条: 同页同族第三入口——行菜单「恢复默认
-        // 封面」的 5 秒窗口, 撤销走 undoPlaylistCoverChange (快照串原样
-        // 写回 store)。feat 331 起同一根条兼挂更换撤销, 按快照种类分门。
-        .safeAreaInset(edge: .bottom, spacing: 0) { playlistCoverUndoPill }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let undo = player.playlistDeleteUndoOffer() {
+                UndoBanner(message: undo.message) { player.undoPlaylistDeletion() }
+            } else if let undo = player.groupDeleteUndoOffer() {
+                UndoBanner(message: undo.message) { player.undoGroupDeletion() }
+            } else if let undo = player.playlistCoverUndoOffer() {
+                UndoBanner(message: undo.message) { player.undoPlaylistCoverChange() }
+            }
+        }
         .navigationTitle("歌单")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -1203,7 +1129,9 @@ struct PlaylistDetailView: View {
                         }
                     }
                 }
-                playlistUndoPill
+                if let undo = player.playlistUndoOffer(for: name) {
+                    UndoBanner(message: undo.message) { player.undoPlaylistChange(in: name) }
+                }
             }
         }
         .task(id: name) {
@@ -1474,30 +1402,6 @@ struct PlaylistDetailView: View {
     private func moveTracks(from source: IndexSet, to destination: Int) {
         guard isReordering else { return }
         player.reorderPlaylist(name: name, from: source, to: destination)
-    }
-
-    /// feat 251's removal undo pill: the queue sheet's removalUndoPill
-    /// face, hung on the playlist detail so the offer is armed wherever
-    /// the removal fired (multi-select menu or the row context menu).
-    @ViewBuilder
-    private var playlistUndoPill: some View {
-        if let undo = player.playlistUndoOffer(for: name) {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") { player.undoPlaylistChange(in: name) }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
     }
 
     private func exitSelection() {

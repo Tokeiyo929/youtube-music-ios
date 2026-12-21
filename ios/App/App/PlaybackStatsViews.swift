@@ -296,34 +296,13 @@ struct LibraryStatsPage: View {
             } message: {
                 Text(PlaybackState.StatsResetPrompt.confirmMessage(count: player.playCounts.count))
             }
-            // feat 334 重置收听统计撤销条: 302/311 同族 pill, 页底 5 秒
-            // 窗口。撤销走 undoStatsReset (逐键取大合并), 榜单/卡片由 model
-            // 可观察变化触发 listeningReport 重算带回。
-            .safeAreaInset(edge: .bottom, spacing: 0) { statsResetUndoPill }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let undo = player.statsResetUndoOffer() {
+                    UndoBanner(message: undo.message) { player.undoStatsReset() }
+                }
+            }
         }
         .appColorScheme()
-    }
-
-    /// feat 334 重置收听统计撤销条 (302/311 pill 同族样式): 门在 model
-    /// (快照非空才亮), 这里只渲染。
-    @ViewBuilder
-    private var statsResetUndoPill: some View {
-        if let undo = player.statsResetUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") { player.undoStatsReset() }
-                    .font(.footnote.weight(.bold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
     }
 
     /// Same stat-card family as RecapSheet's recapCard; kept local because

@@ -207,7 +207,9 @@ struct QueueView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if isSelecting { selectionBar(indices: selectable) }
-                removalUndoPill
+                if let undo = player.queueUndoOffer {
+                    UndoBanner(message: undo.message) { player.undoQueueChange() }
+                }
             }
         }
     }
@@ -587,27 +589,6 @@ struct QueueView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.vertical, 8)
         .background(.bar)
-    }
-
-    @ViewBuilder
-    private var removalUndoPill: some View {
-        if let undo = player.queueUndoOffer {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") { player.undoQueueChange() }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
     }
 }
 

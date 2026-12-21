@@ -10,7 +10,10 @@ final class UndoWindow<Snapshot> {
             expiry = nil
             guard snapshot != nil else { return }
             expiry = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                do {
+                    try await Task.sleep(for: .seconds(5))
+                    try Task.checkCancellation()
+                } catch { return }
                 self?.snapshot = nil
             }
         }

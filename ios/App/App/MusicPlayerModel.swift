@@ -603,24 +603,16 @@ final class MusicPlayerModel {
         let replaced: Bool
     }
 
-    // Same 5-second window as the 324 pill; closing and reopening the
-    // playlists page must not restart it.
-    @ObservationIgnored private var playlistCoverUndoDismissal: Task<Void, Never>?
-    private var playlistCoverUndoSnapshot: PlaylistCoverUndo? {
-        didSet {
-            playlistCoverUndoDismissal?.cancel()
-            playlistCoverUndoDismissal = nil
-            guard playlistCoverUndoSnapshot != nil else { return }
-            playlistCoverUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.playlistCoverUndoSnapshot = nil
-            }
-        }
+    private enum PlaylistPageUndo {
+        case cover(PlaylistCoverUndo)
+        case playlist(PlaylistDeleteUndo)
+        case group(GroupDeleteUndo)
     }
 
+    private let playlistPageUndo = UndoWindow<PlaylistPageUndo>()
+
     func playlistCoverUndoOffer() -> PlaylistCoverUndo? {
-        guard let undo = playlistCoverUndoSnapshot else { return nil }
+        guard case .cover(let undo) = playlistPageUndo.snapshot else { return nil }
         if undo.replaced {
             // 更换撤销: 行仍非空且不等于快照旧值才算换着——行清空 (被
             // 再摘) 或被手动改回旧值都不亮条。
@@ -637,7 +629,7 @@ final class MusicPlayerModel {
     func undoPlaylistCoverChange() {
         guard let undo = playlistCoverUndoOffer() else { return }
         setPlaylistCover(undo.url, for: undo.name)
-        playlistCoverUndoSnapshot = nil
+        playlistPageUndo.snapshot = nil
         note(undo.replaced
              ? "playlist \(undo.name) cover replace undone"
              : "playlist \(undo.name) cover removal undone")
@@ -669,11 +661,11 @@ final class MusicPlayerModel {
         playlistCovers = LocalPlaylistCoverStore.all()
         if let existing,
            PlaybackState.playlistCoverUndoEligible(existing: existing, updated: playlistCovers[name]) {
-            playlistCoverUndoSnapshot = PlaylistCoverUndo(
+            playlistPageUndo.snapshot = .cover(.init(
                 name: name,
                 url: existing,
                 message: PlaybackState.playlistCoverUndoMessage(name: name),
-                replaced: false)
+                replaced: false))
         }
         note("playlist \(name) cover reset")
     }
@@ -687,11 +679,11 @@ final class MusicPlayerModel {
         let updated = setPlaylistCover(urlString, for: name)
         if let existing, let updated,
            PlaybackState.playlistCoverReplaceEligible(existing: existing, updated: updated) {
-            playlistCoverUndoSnapshot = PlaylistCoverUndo(
+            playlistPageUndo.snapshot = .cover(.init(
                 name: name,
                 url: existing,
                 message: PlaybackState.playlistCoverReplaceMessage(name: name),
-                replaced: true)
+                replaced: true))
         }
     }
 
@@ -1193,7 +1185,7 @@ final class MusicPlayerModel {
     private func queueChanged(undo: QueueUndo? = nil, orderOnly: Bool = false) {
         queueEnded = false
         queueRevision += 1
-        queueUndoSnapshot = undo
+        queueUndo.snapshot = undo
         if orderOnly {
             persistShuffleOrder()
         } else {
@@ -1391,7 +1383,7 @@ final class MusicPlayerModel {
         lastPlayedTable.removeAll()
         recentParts.removeAll()
         if !snaps.isEmpty {
-            historyUndoSnapshot = HistoryUndo(message: PlaybackState.historyUndoMessage(count: snaps.count), rows: snaps)
+            historyUndo.snapshot = HistoryUndo(message: PlaybackState.historyUndoMessage(count: snaps.count), rows: snaps)
         }
         note("history cleared")
     }
@@ -1413,7 +1405,7 @@ final class MusicPlayerModel {
         lastPlayedTable = LocalPlayHistory.removing(ids, from: lastPlayedTable)
         recentParts = recentParts.filter { !ids.contains($0.key) }
         if !snaps.isEmpty {
-            historyUndoSnapshot = HistoryUndo(message: PlaybackState.historyUndoMessage(count: snaps.count), rows: snaps)
+            historyUndo.snapshot = HistoryUndo(message: PlaybackState.historyUndoMessage(count: snaps.count), rows: snaps)
         }
         note("history removed \(ids.count)")
     }
@@ -1651,7 +1643,7 @@ final class MusicPlayerModel {
             // the pre-removal rows; the offer gate re-checks the live
             // store, so any later edit silently disarms the write-back.
             let message = PlaybackState.playlistRemoveToast(removed: removed)
-            playlistUndoSnapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys)
+            playlistUndo.snapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys)
             refreshPlaylists()
             note(message)
         }
@@ -1692,7 +1684,7 @@ final class MusicPlayerModel {
             // surviving shape and the write-back replays `before`.
             let keys = PlaybackState.playlistDedupeRemovedKeys(before: before, identity: playlistIdentity)
             let message = PlaybackState.playlistDedupeToast(removed: removed)
-            playlistUndoSnapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys, deduped: true)
+            playlistUndo.snapshot = PlaylistUndo(message: message, name: name, rows: before, removed: keys, deduped: true)
         }
         return removed
     }
@@ -2771,23 +2763,10 @@ final class MusicPlayerModel {
         fileprivate let selection: UUID
     }
 
-    // Closing and reopening the sheet must not restart the undo window.
-    @ObservationIgnored private var undoDismissal: Task<Void, Never>?
-    private var queueUndoSnapshot: QueueUndo? {
-        didSet {
-            undoDismissal?.cancel()
-            undoDismissal = nil
-            guard queueUndoSnapshot != nil else { return }
-            undoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.queueUndoSnapshot = nil
-            }
-        }
-    }
+    private let queueUndo = UndoWindow<QueueUndo>()
 
     var queueUndoOffer: QueueUndo? {
-        guard let undo = queueUndoSnapshot, undo.selection == trackSelection else { return nil }
+        guard let undo = queueUndo.snapshot, undo.selection == trackSelection else { return nil }
         return undo
     }
 
@@ -2834,28 +2813,14 @@ final class MusicPlayerModel {
         fileprivate var deduped: Bool = false
     }
 
-    // Same 5-second window as the queue undo; closing and reopening the
-    // sheet must not restart it.
-    @ObservationIgnored private var playlistUndoDismissal: Task<Void, Never>?
-    private var playlistUndoSnapshot: PlaylistUndo? {
-        didSet {
-            playlistUndoDismissal?.cancel()
-            playlistUndoDismissal = nil
-            guard playlistUndoSnapshot != nil else { return }
-            playlistUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.playlistUndoSnapshot = nil
-            }
-        }
-    }
+    private let playlistUndo = UndoWindow<PlaylistUndo>()
 
     /// The offer survives the snapshot only while the live store still
     /// matches "snapshot minus removed" (the subsequence gate) — any other
     /// edit to the playlist in the window silently disarms the pill so the
     /// restore never swallows it.
     func playlistUndoOffer(for name: String) -> PlaylistUndo? {
-        guard let undo = playlistUndoSnapshot, undo.name == name,
+        guard let undo = playlistUndo.snapshot, undo.name == name,
               let current = playlists.first(where: { $0.name == undo.name })?.bvids,
               PlaybackState.playlistUndoOfferEligible(current: current, before: undo.rows, removed: undo.removed, deduped: undo.deduped)
         else { return nil }
@@ -2867,7 +2832,7 @@ final class MusicPlayerModel {
         guard let undo = playlistUndoOffer(for: name) else { return false }
         LocalPlaylistStore.restoreRows(undo.rows, name: undo.name)
         refreshPlaylists()
-        playlistUndoSnapshot = nil
+        playlistUndo.snapshot = nil
         note("playlist change undone")
         return true
     }
@@ -2880,28 +2845,14 @@ final class MusicPlayerModel {
         fileprivate var removedBvids: Set<String> { Set(rows.map(\.bvid)) }
     }
 
-    // Same 5-second window as the 251/303 pills; closing and reopening
-    // the History page must not restart it.
-    @ObservationIgnored private var historyUndoDismissal: Task<Void, Never>?
-    private var historyUndoSnapshot: HistoryUndo? {
-        didSet {
-            historyUndoDismissal?.cancel()
-            historyUndoDismissal = nil
-            guard historyUndoSnapshot != nil else { return }
-            historyUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.historyUndoSnapshot = nil
-            }
-        }
-    }
+    private let historyUndo = UndoWindow<HistoryUndo>()
 
     /// Same absent-key gate family as 251/303 (PlaybackState 域函数):
     /// the pill lives only while every removed key is still absent from
     /// the live table — a row replayed during the window keeps its newer
     /// record and silently disarms the restore.
     func historyUndoOffer() -> HistoryUndo? {
-        guard let undo = historyUndoSnapshot,
+        guard let undo = historyUndo.snapshot,
               PlaybackState.historyUndoOfferEligible(current: lastPlayedTable, removed: undo.removedBvids)
         else { return nil }
         return undo
@@ -2916,7 +2867,7 @@ final class MusicPlayerModel {
         for row in undo.rows where recentParts[row.bvid] == nil {
             if let cid = row.cid, cid > 0 { recentParts[row.bvid] = cid }
         }
-        historyUndoSnapshot = nil
+        historyUndo.snapshot = nil
         note("history removal undone")
         return true
     }
@@ -2928,28 +2879,12 @@ final class MusicPlayerModel {
         fileprivate let snapshot: LocalPlaylistStore.PlaylistDeleteSnapshot
     }
 
-    // Same 5-second window as the 251/303/307 pills; closing and reopening
-    // the Playlists page must not restart it.
-    @ObservationIgnored private var playlistDeleteUndoDismissal: Task<Void, Never>?
-    private var playlistDeleteUndoSnapshot: PlaylistDeleteUndo? {
-        didSet {
-            playlistDeleteUndoDismissal?.cancel()
-            playlistDeleteUndoDismissal = nil
-            guard playlistDeleteUndoSnapshot != nil else { return }
-            playlistDeleteUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.playlistDeleteUndoSnapshot = nil
-            }
-        }
-    }
-
     /// Same absent-name gate family as 307 (PlaybackState 域函数): the pill
     /// lives only while the deleted name is still absent from the live
     /// playlist list — a playlist rebuilt under the same name in the window
     /// silently disarms the restore.
     func playlistDeleteUndoOffer() -> PlaylistDeleteUndo? {
-        guard let undo = playlistDeleteUndoSnapshot,
+        guard case .playlist(let undo) = playlistPageUndo.snapshot,
               PlaybackState.playlistDeleteUndoOfferEligible(currentNames: Set(playlists.map(\.name)), deleted: undo.snapshot.name)
         else { return nil }
         return undo
@@ -2960,7 +2895,7 @@ final class MusicPlayerModel {
         guard let undo = playlistDeleteUndoOffer() else { return false }
         let snapshot = undo.snapshot
         guard LocalPlaylistStore.restore(snapshot: snapshot) else {
-            playlistDeleteUndoSnapshot = nil
+            playlistPageUndo.snapshot = nil
             return false
         }
         if let index = snapshot.pageOrderIndex, !playlistPageOrder.contains(snapshot.name) {
@@ -2968,7 +2903,7 @@ final class MusicPlayerModel {
             persistPlaylistPageOrder()
         }
         refreshPlaylists()
-        playlistDeleteUndoSnapshot = nil
+        playlistPageUndo.snapshot = nil
         note("playlist deletion undone")
         return true
     }
@@ -2982,27 +2917,11 @@ final class MusicPlayerModel {
         fileprivate let orderIndex: Int?
     }
 
-    // Same 5-second window as the 251/303/307/308/309 pills; leaving the
-    // Playlists page must not restart it.
-    @ObservationIgnored private var groupDeleteUndoDismissal: Task<Void, Never>?
-    private var groupDeleteUndoSnapshot: GroupDeleteUndo? {
-        didSet {
-            groupDeleteUndoDismissal?.cancel()
-            groupDeleteUndoDismissal = nil
-            guard groupDeleteUndoSnapshot != nil else { return }
-            groupDeleteUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.groupDeleteUndoSnapshot = nil
-            }
-        }
-    }
-
     /// Same absent-name gate family as 308 (PlaybackState 域函数): a group
     /// rebuilt under the same name in the window silently disarms the
     /// restore — the pill lives only while the deleted name is still absent.
     func groupDeleteUndoOffer() -> GroupDeleteUndo? {
-        guard let undo = groupDeleteUndoSnapshot,
+        guard case .group(let undo) = playlistPageUndo.snapshot,
               PlaybackState.groupDeleteUndoOfferEligible(currentGroups: Set(LocalPlaylistGroupStore.names()), deleted: undo.group)
         else { return nil }
         return undo
@@ -3029,7 +2948,7 @@ final class MusicPlayerModel {
             }
             persistPlaylistGroupOrder()
         }
-        groupDeleteUndoSnapshot = nil
+        playlistPageUndo.snapshot = nil
         refreshPlaylists()
         note("playlist group deletion undone")
         return !members.isEmpty
@@ -3176,7 +3095,7 @@ final class MusicPlayerModel {
         showAppendToast(unlikeToast)
         syncFeedbackActive()
         likeSync.enqueue(plan, liked: false)
-        likedBatchUnlikeUndoSnapshot = LikedBatchUnlikeUndo(
+        likedBatchUnlikeUndo.snapshot = LikedBatchUnlikeUndo(
             message: unlikeToast,
             bvids: plan,
             titles: restoreTitles,
@@ -3731,7 +3650,7 @@ final class MusicPlayerModel {
             return
         }
         guard let track else { return }
-        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+        downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.cacheRowDeleteUndoMessage(title: track.title),
             snapshot: [track])
     }
@@ -3770,7 +3689,7 @@ final class MusicPlayerModel {
         }
         removeCachedTracks(ids)
         guard !snapshot.isEmpty else { return }
-        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+        downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.cacheBatchDeleteUndoMessage(count: ids.count),
             snapshot: snapshot)
     }
@@ -3836,7 +3755,7 @@ final class MusicPlayerModel {
                 showAppendToast("已清除全部缓存")
                 return
             }
-            downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
                 message: PlaybackState.cacheWipeUndoMessage(),
                 snapshot: snapshot)
         case .orphans:
@@ -3899,9 +3818,9 @@ final class MusicPlayerModel {
         let snapshot = LocalPlaylistStore.deleteSnapshot(name, pageOrder: playlistPageOrder)
         deletePlaylist(name)
         if let snapshot {
-            playlistDeleteUndoSnapshot = PlaylistDeleteUndo(
+            playlistPageUndo.snapshot = .playlist(.init(
                 message: PlaybackState.playlistDeleteUndoMessage(name: name, count: snapshot.rows.count),
-                snapshot: snapshot)
+                snapshot: snapshot))
         }
     }
 
@@ -3937,9 +3856,9 @@ final class MusicPlayerModel {
         let snapshot = LocalPlaylistStore.deleteSnapshot(gate.from, pageOrder: playlistPageOrder)
         let merged = mergePlaylist(from: gate.from, into: gate.into, deleteSource: true)
         if let snapshot {
-            playlistDeleteUndoSnapshot = PlaylistDeleteUndo(
+            playlistPageUndo.snapshot = .playlist(.init(
                 message: PlaybackState.mergeDeleteUndoMessage(source: gate.from, target: gate.into, count: merged),
-                snapshot: snapshot)
+                snapshot: snapshot))
         }
         return merged
     }
@@ -3976,11 +3895,11 @@ final class MusicPlayerModel {
         guard !members.isEmpty,
               PlaybackState.groupDeleteUndoOfferEligible(currentGroups: Set(LocalPlaylistGroupStore.names()), deleted: group)
         else { return }
-        groupDeleteUndoSnapshot = GroupDeleteUndo(
+        playlistPageUndo.snapshot = .group(.init(
             message: PlaybackState.groupDeleteUndoMessage(name: group, count: members.count),
             group: group,
             members: members,
-            orderIndex: orderIndex)
+            orderIndex: orderIndex))
     }
 
     /// feat 290 清空下载队列二次确认：挂起待执行的整段排队清空 (284 pending
@@ -4007,7 +3926,7 @@ final class MusicPlayerModel {
         let snapshot = smartQueue
         clearDownloadQueue()
         guard !snapshot.isEmpty else { return }
-        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+        downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.downloadQueueClearUndoMessage(count: snapshot.count),
             snapshot: snapshot)
     }
@@ -4031,26 +3950,12 @@ final class MusicPlayerModel {
         }
     }
 
-    // Same 5-second window as the 251/303/307/308/309/310/311 pills;
-    // leaving the cache page must not restart it.
-    @ObservationIgnored private var downloadQueueClearUndoDismissal: Task<Void, Never>?
-    private var downloadQueueClearUndoSnapshot: DownloadQueueClearUndo? {
-        didSet {
-            downloadQueueClearUndoDismissal?.cancel()
-            downloadQueueClearUndoDismissal = nil
-            guard downloadQueueClearUndoSnapshot != nil else { return }
-            downloadQueueClearUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.downloadQueueClearUndoSnapshot = nil
-            }
-        }
-    }
+    private let downloadQueueClearUndo = UndoWindow<DownloadQueueClearUndo>()
 
     /// An empty cleared queue has nothing to undo — the pill only lights
     /// for a real wipe (family gate degenerates to snapshot non-empty).
     func downloadQueueClearUndoOffer() -> DownloadQueueClearUndo? {
-        downloadQueueClearUndoSnapshot
+        downloadQueueClearUndo.snapshot
     }
 
     /// 合并语义 (downloadQueueRestorePlan): 窗口内重新排进的条目站前排,
@@ -4059,14 +3964,14 @@ final class MusicPlayerModel {
     /// 活着排水任务时该调用是守卫拦下的 no-op, 已退出的才重生。
     @discardableResult
     func undoDownloadQueueClear() -> Bool {
-        guard let undo = downloadQueueClearUndoSnapshot else { return false }
+        guard let undo = downloadQueueClearUndo.snapshot else { return false }
         if undo.restoresFailures {
             // feat 328 失败记录撤销: 快照条目只补当前缺席的 (合并语义同
             // 312), 守 20 上限; 只动账面不回队, 排水腿保持安静。
             downloadFailures = PlaybackState.downloadQueueRestorePlan(
                 snapshot: undo.snapshot, current: downloadFailures,
                 limit: MusicPlayerModel.downloadFailureLimit)
-            downloadQueueClearUndoSnapshot = nil
+            downloadQueueClearUndo.snapshot = nil
             note("download failure removal undone")
             return true
         }
@@ -4075,7 +3980,7 @@ final class MusicPlayerModel {
         }
         smartQueue = PlaybackState.downloadQueueRestorePlan(
             snapshot: restorable, current: smartQueue)
-        downloadQueueClearUndoSnapshot = nil
+        downloadQueueClearUndo.snapshot = nil
         startSmartDownloadsIfAllowed()
         note("download queue clear undone")
         return true
@@ -4143,24 +4048,10 @@ final class MusicPlayerModel {
         let queueSnapshot: [DemoTrack]
     }
 
-    // Same 5-second window as the 251/303/309/311/312 pills; leaving the
-    // liked page must not restart it.
-    @ObservationIgnored private var likedBatchUnlikeUndoDismissal: Task<Void, Never>?
-    private var likedBatchUnlikeUndoSnapshot: LikedBatchUnlikeUndo? {
-        didSet {
-            likedBatchUnlikeUndoDismissal?.cancel()
-            likedBatchUnlikeUndoDismissal = nil
-            guard likedBatchUnlikeUndoSnapshot != nil else { return }
-            likedBatchUnlikeUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.likedBatchUnlikeUndoSnapshot = nil
-            }
-        }
-    }
+    private let likedBatchUnlikeUndo = UndoWindow<LikedBatchUnlikeUndo>()
 
     func likedBatchUnlikeUndoOffer() -> LikedBatchUnlikeUndo? {
-        likedBatchUnlikeUndoSnapshot
+        likedBatchUnlikeUndo.snapshot
     }
 
     /// 恢复三面: LocalLikeStore.add 一次写回键置顶+标题升级 (294 批量
@@ -4170,7 +4061,7 @@ final class MusicPlayerModel {
     /// 被 dropSynced 摘掉, 推腿成功后同步引擎重记, 不手工补戳。
     @discardableResult
     func undoLikedBatchUnlike() -> Bool {
-        guard let undo = likedBatchUnlikeUndoSnapshot else { return false }
+        guard let undo = likedBatchUnlikeUndo.snapshot else { return false }
         LocalLikeStore.add(undo.titles)
         likedBvids = LocalLikeStore.liked()
         let restorable = undo.queueSnapshot.filter {
@@ -4178,7 +4069,7 @@ final class MusicPlayerModel {
         }
         smartQueue = PlaybackState.downloadQueueRestorePlan(
             snapshot: restorable, current: smartQueue)
-        likedBatchUnlikeUndoSnapshot = nil
+        likedBatchUnlikeUndo.snapshot = nil
         likeSync.enqueue(undo.bvids, liked: true)
         syncFeedbackActive()
         startSmartDownloadsIfAllowed()
@@ -4214,7 +4105,7 @@ final class MusicPlayerModel {
         let binding = LocalFavSubStore.all().first(where: { $0.fid == gate.fid })
         removeFavSubscription(fid: gate.fid)
         guard let binding else { return }
-        favUnsubscribeUndoSnapshot = FavUnsubscribeUndo(
+        favUnsubscribeUndo.snapshot = FavUnsubscribeUndo(
             message: PlaybackState.favUnsubscribeUndoMessage(name: binding.playlistName),
             binding: binding)
     }
@@ -4226,24 +4117,10 @@ final class MusicPlayerModel {
         fileprivate let binding: LocalFavSubStore.Binding
     }
 
-    // Same 5-second window as the 251/303/307/308/309/310/311/312 pills;
-    // leaving the subscription page must not restart it.
-    @ObservationIgnored private var favUnsubscribeUndoDismissal: Task<Void, Never>?
-    private var favUnsubscribeUndoSnapshot: FavUnsubscribeUndo? {
-        didSet {
-            favUnsubscribeUndoDismissal?.cancel()
-            favUnsubscribeUndoDismissal = nil
-            guard favUnsubscribeUndoSnapshot != nil else { return }
-            favUnsubscribeUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.favUnsubscribeUndoSnapshot = nil
-            }
-        }
-    }
+    private let favUnsubscribeUndo = UndoWindow<FavUnsubscribeUndo>()
 
     func favUnsubscribeUndoOffer() -> FavUnsubscribeUndo? {
-        favUnsubscribeUndoSnapshot
+        favUnsubscribeUndo.snapshot
     }
 
     /// 恢复 = 重绑 (record 原语义): fid+歌单名原样写回并盖 now 戳——同步
@@ -4251,9 +4128,9 @@ final class MusicPlayerModel {
     /// 语义在下次同步折叠掉, 这里只管恢复绑定本身。
     @discardableResult
     func undoFavUnsubscribe() -> Bool {
-        guard let undo = favUnsubscribeUndoSnapshot else { return false }
+        guard let undo = favUnsubscribeUndo.snapshot else { return false }
         recordFavSubscription(fid: undo.binding.fid, title: undo.binding.playlistName)
-        favUnsubscribeUndoSnapshot = nil
+        favUnsubscribeUndo.snapshot = nil
         note("fav unsubscribe undone")
         return true
     }
@@ -4288,7 +4165,7 @@ final class MusicPlayerModel {
         let snapshot = LocalPlayCounter.clearAll()
         playCounts = LocalPlayCounter.counts()
         guard !snapshot.isEmpty else { return }
-        statsResetUndoSnapshot = StatsResetUndo(
+        statsResetUndo.snapshot = StatsResetUndo(
             message: PlaybackState.statsResetUndoMessage(count: snapshot.count),
             snapshot: snapshot)
     }
@@ -4298,38 +4175,24 @@ final class MusicPlayerModel {
         fileprivate let snapshot: [String: Int]
     }
 
-    // Same 5-second window as the 302/311 pill; reopening the stats page
-    // must not restart it.
-    @ObservationIgnored private var statsResetUndoDismissal: Task<Void, Never>?
-    private var statsResetUndoSnapshot: StatsResetUndo? {
-        didSet {
-            statsResetUndoDismissal?.cancel()
-            statsResetUndoDismissal = nil
-            guard statsResetUndoSnapshot != nil else { return }
-            statsResetUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.statsResetUndoSnapshot = nil
-            }
-        }
-    }
+    private let statsResetUndo = UndoWindow<StatsResetUndo>()
 
     /// An empty tally has nothing to undo — the pill only lights for a
     /// real wipe (family gate degenerates to snapshot non-empty).
     func statsResetUndoOffer() -> StatsResetUndo? {
-        statsResetUndoSnapshot
+        statsResetUndo.snapshot
     }
 
     /// 撤销按 undoStatsMerge 逐键取大合并 (见 ListenStats.undoStatsMerge)——
     /// 窗口内新播的增量保留, 快照行补回清零空缺; 镜像 refresh 走 store 真源。
     @discardableResult
     func undoStatsReset() -> Bool {
-        guard let undo = statsResetUndoSnapshot else { return false }
+        guard let undo = statsResetUndo.snapshot else { return false }
         let current = LocalPlayCounter.counts()
         let merged = ListenStats.undoStatsMerge(snapshot: undo.snapshot, current: current)
         LocalPlayCounter.restore(merged)
         playCounts = LocalPlayCounter.counts()
-        statsResetUndoSnapshot = nil
+        statsResetUndo.snapshot = nil
         note("stats reset undone")
         return true
     }
@@ -4436,7 +4299,7 @@ final class MusicPlayerModel {
         }
         setCacheQuota(choice)
         guard !snapshot.isEmpty else { return }
-        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+        downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.cacheQuotaChangeUndoMessage(count: snapshot.count),
             snapshot: snapshot)
     }
@@ -4679,7 +4542,7 @@ final class MusicPlayerModel {
             // 破坏动作持有撤销权。恢复走 undoDownloadQueueClear 的合并
             // 语义 (窗口内重新排进的条目站前排), 撤销后同样补踢排水腿。
             guard !removed.isEmpty else { return }
-            downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+            downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
                 message: PlaybackState.downloadQueueCancelUndoMessage(
                     count: removed.count, title: removed.first?.title),
                 snapshot: removed)
@@ -4747,7 +4610,7 @@ final class MusicPlayerModel {
         downloadFailures.removeAll { $0.mediaID == track.mediaID }
         note("download failure dismissed \(track.title)")
         guard !removed.isEmpty else { return }
-        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+        downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.downloadFailureUndoMessage(
                 count: removed.count, title: track.title),
             snapshot: removed,
@@ -4764,7 +4627,7 @@ final class MusicPlayerModel {
         downloadFailures.removeAll()
         note("download failures cleared (\(count))")
         guard !snapshot.isEmpty else { return }
-        downloadQueueClearUndoSnapshot = DownloadQueueClearUndo(
+        downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.downloadFailureUndoMessage(
                 count: count, title: nil),
             snapshot: snapshot,

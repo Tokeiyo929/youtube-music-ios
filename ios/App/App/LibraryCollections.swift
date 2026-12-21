@@ -118,10 +118,7 @@ private struct LocalHistoryList: View {
                 .padding(.vertical, 8)
                 .background(.bar)
             } else if let undo = player.historyUndoOffer() {
-                // feat 307 删除撤销条: 与 251/303 同族 pill, 无论删除
-                // 从哪面触发 (行菜单 / 批量条确认 / 清除最近播放) 都
-                // 挂在页底; 窗口内重播过的行不参与撤销。
-                historyUndoPill(undo)
+                UndoBanner(message: undo.message) { player.undoHistoryRemoval() }
             }
         }
         // feat 300 批量删除弹窗: isPresented 绑 pendingHistoryBatchDelete
@@ -298,28 +295,6 @@ private struct LocalHistoryList: View {
         isSelecting = false
         selection = []
     }
-
-    // feat 307: same pill shape as PlaylistViews.playlistUndoPill —
-    // absolute colors because the page chrome is dark in both schemes
-    // (见 [[hierarch-foreground-resolves-relative-to-tint]])。
-    private func historyUndoPill(_ undo: MusicPlayerModel.HistoryUndo) -> some View {
-        HStack(spacing: 10) {
-            Text(undo.message)
-                .font(.subheadline)
-                .foregroundColor(.white)
-            Spacer(minLength: 8)
-            Button("撤销") {
-                player.undoHistoryRemoval()
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundColor(.yellow)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 18))
-        .padding(.horizontal)
-        .padding(.bottom, 4)
-    }
 }
 
 struct SavedTracksPage: View {
@@ -395,26 +370,7 @@ struct SavedTracksPage: View {
                     .padding(.vertical, 8)
                     .background(.bar)
                 } else if let undo = player.likedBatchUnlikeUndoOffer() {
-                    // feat 327 批量移出撤销 pill: 确认移出退出选择后亮五秒,
-                    // 同 CacheView 312 pill 样式 (message + 撤销键), 快照住
-                    // model——离页重进不重置窗口。
-                    HStack(spacing: 12) {
-                        Text(undo.message)
-                            .font(.footnote.weight(.semibold))
-                            .lineLimit(2)
-                        Spacer(minLength: 8)
-                        Button("撤销") {
-                            player.undoLikedBatchUnlike()
-                        }
-                            .font(.footnote.weight(.bold))
-                            .padding(.vertical, 8)
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 6)
-                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-                    .padding(.horizontal, PlayerStyle.sidePadding)
-                    .padding(.bottom, 12)
+                    UndoBanner(message: undo.message) { player.undoLikedBatchUnlike() }
                 }
             }
             // feat 318 批量移出弹窗: isPresented 绑 pendingLikedBatchUnlike
