@@ -81,21 +81,26 @@ private struct VideoOverlayClock<Content: View>: View {
     }
 }
 
+extension View {
+    @MainActor
+    func subtitleTranslation(_ player: MusicPlayerModel, enabled: Bool) -> some View {
+        let revision = enabled && player.subtitleDualAvailable ? player.subtitles.revision : nil
+        return task(id: revision) {
+            if revision != nil { await player.loadSubtitleTranslationIfNeeded() }
+        }
+    }
+}
+
 private struct SubtitleOverlayView: View {
     let model: MusicPlayerModel
+    let translationOn: Bool
 
     var body: some View {
         let timeline = model.subtitles.timeline
         if !timeline.isEmpty {
             VideoOverlayClock(model: model, fps: 15) { seconds in
-                // 双语行: 译文开关 (feat 210 同颗偏好) 在帧闭包内直读——
-                // chip 拨动后下一帧 (≤1/15s) 即生效, 无需 @Observable 追踪。
-                // 译文表键 = 主轨 cue.from (加载时已吸附对齐), 同表直查;
-                // 某行缺译只渲染原文。
                 if let cue = timeline.cue(at: seconds) {
-                    let translation = LyricsTranslationPreference.isOn()
-                        ? model.subtitles.translations[cue.from]
-                        : nil
+                    let translation = translationOn ? model.subtitles.translations[cue.lyricSeconds] : nil
                     VStack(spacing: 2) {
                         Text(cue.text)
                             .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -156,7 +161,7 @@ struct VideoFullscreenView: View {
     @State private var lastControlTap = UUID()
     /// CC 叠加层译文开关 (feat 210 歌词面同颗偏好): 全屏控制条 chip,
     /// 仅 CC 承载词面且双面可用时露面。
-    @State private var translationOn = LyricsTranslationPreference.isOn()
+    @AppStorage(LyricsTranslationPreference.storageKey) private var translationOn = true
 
     private var hideControlsRequest: UUID? {
         guard showsControls, model.isPlaying, !model.isBuffering,
@@ -175,7 +180,8 @@ struct VideoFullscreenView: View {
                 .ignoresSafeArea()
             videoGestureSurface
             if model.isSubtitlesOn {
-                SubtitleOverlayView(model: model)
+                SubtitleOverlayView(model: model, translationOn: translationOn)
+                    .subtitleTranslation(model, enabled: translationOn)
             }
             if let scrub = surfaceScrub {
                 Text(PlaybackState.scrubBubble(elapsed: scrub.origin, offset: scrub.offset, duration: scrub.duration))
@@ -333,17 +339,9 @@ struct VideoFullscreenView: View {
                     .accessibilityLabel("A-B 循环")
                     .accessibilityValue(PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd))
                     .accessibilityHint(model.abLoopEnd != nil ? "取消循环" : model.abLoopStart != nil ? "设置终点" : "设置起点")
-                    // CC 译文 chip: 与歌词面同一颗偏好, 开态白底黑字同
-                    // A-B 激活样式。开时若对照行还没拉走一次补拉 (歌词面
-                    // 同款时序); 已有缓存段只翻转可见性, 零腿。
                     if model.isSubtitlesOn && model.subtitleDualAvailable {
                         Button {
-                            let next = !translationOn
-                            LyricsTranslationPreference.set(next)
-                            translationOn = next
-                            if next {
-                                Task { await model.loadSubtitleTranslationIfNeeded() }
-                            }
+                            translationOn.toggle()
                         } label: {
                             Text("翻译")
                                 .font(.caption.weight(.semibold))

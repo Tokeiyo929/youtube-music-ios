@@ -11037,8 +11037,8 @@ extension MusicHomeView {
         await player.loadSubtitlesIfNeeded()
         let s1 = player.subtitles
         let beat1OK = s1.state == .loaded && s1.lyrics.count == 3 && s1.translations.count == 2
-            && s1.timeline.text(at: 1.0) == "CC0"
-        print("HARNESS lyricsCacheProbe: beat1 state=\(s1.state) lyrics=\(s1.lyrics.count) translations=\(s1.translations.count) cueText=\(s1.timeline.text(at: 1.0) ?? "nil") ok=\(beat1OK)"); fflush(stdout)
+            && s1.timeline.cue(at: 1.0)?.text == "CC0"
+        print("HARNESS lyricsCacheProbe: beat1 state=\(s1.state) lyrics=\(s1.lyrics.count) translations=\(s1.translations.count) cueText=\(s1.timeline.cue(at: 1.0)?.text ?? "nil") ok=\(beat1OK)"); fflush(stdout)
         player.note("lyrics cache probe full face lyrics=3 translations=2 cc=CC0 ok=" + String(beat1OK))
         // 词面报告先装好再呈现 (280 挂载报告先行的同款时序), sheet onAppear
         // 的幂等 load (state==.loaded 直接 return) 不二次触腿。
@@ -11066,8 +11066,8 @@ extension MusicHomeView {
         await player.loadSubtitlesIfNeeded()
         let s2 = player.subtitles
         let beat2OK = s2.state == .loaded && s2.lyrics.isEmpty && s2.translations.isEmpty
-            && s2.timeline.text(at: 1.5) == "CCB1"
-        print("HARNESS lyricsCacheProbe: beat2 state=\(s2.state) lyrics=\(s2.lyrics.count) translations=\(s2.translations.count) cueText=\(s2.timeline.text(at: 1.5) ?? "nil") ok=\(beat2OK)"); fflush(stdout)
+            && s2.timeline.cue(at: 1.5)?.text == "CCB1"
+        print("HARNESS lyricsCacheProbe: beat2 state=\(s2.state) lyrics=\(s2.lyrics.count) translations=\(s2.translations.count) cueText=\(s2.timeline.cue(at: 1.5)?.text ?? "nil") ok=\(beat2OK)"); fflush(stdout)
         player.note("lyrics cache probe cues-only face lyrics=0 translations=0 cc=CCB1 ok=" + String(beat2OK))
         player.harnessPresentLyrics()
         try? await Task.sleep(nanoseconds: 2_500_000_000)

@@ -2313,12 +2313,6 @@ struct PlaybackState {
         return cleaned
     }
 
-    /// 覆盖 `now` 的 cue 文本 —— 档案序里最后一个包含它的窗口, 间隙与
-    /// 窗口外读 nil, 非有限播放头读 nil。
-    static func subtitleCueAt(_ cues: [SubtitleCue], now: Double) -> String? {
-        guard now.isFinite else { return nil }
-        return cues.last { $0.from <= now && now < $0.to }?.text
-    }
 }
 
 /// feat 57 CC 字幕: 玩家端点报回的一条字幕 —— 半开 [from, to) 窗口与其
@@ -2327,6 +2321,13 @@ struct SubtitleCue: Equatable {
     let from: Double
     let to: Double
     let text: String
+
+    // The lyric cache stores timestamps as mm:ss.xx. Video cue boundaries
+    // keep their original precision, only the translation key uses hundredths.
+    var lyricSeconds: Double {
+        let ticks = (from * 100).rounded()
+        return (ticks / 100).rounded(.down) + ticks.truncatingRemainder(dividingBy: 100) / 100
+    }
 }
 
 /// Check the ordering once per archive, not on each playback frame.
@@ -2340,21 +2341,6 @@ struct SubtitleTimeline {
         sequential = zip(cues, cues.dropFirst()).allSatisfy { previous, next in previous.to <= next.from }
     }
 
-    func text(at seconds: Double) -> String? {
-        guard seconds.isFinite else { return nil }
-        guard sequential else { return PlaybackState.subtitleCueAt(cues, now: seconds) }
-        var low = 0
-        var high = cues.count
-        while low < high {
-            let mid = low + (high - low) / 2
-            if cues[mid].to <= seconds { low = mid + 1 } else { high = mid }
-        }
-        guard low < cues.count, cues[low].from <= seconds else { return nil }
-        return cues[low].text
-    }
-
-    /// 整条 cue 版 text(at:): 叠加层双语行需要 cue.from 作译文表键
-    /// (译文行秒数在 Model 加载时已吸附到主轨行秒=cue.from, 同表直查)。
     func cue(at seconds: Double) -> SubtitleCue? {
         guard seconds.isFinite else { return nil }
         guard sequential else { return cues.last { $0.from <= seconds && seconds < $0.to } }

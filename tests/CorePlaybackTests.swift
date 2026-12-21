@@ -2659,16 +2659,16 @@ struct CorePlaybackTests {
         precondition(PlaybackState.sanitizedSubtitles([SubtitleCue(from: 0, to: 4, text: "   ")]) == [], "a blank text drops")
         let many = (0..<(PlaybackState.subtitleCueCap + 10)).map { SubtitleCue(from: Double($0), to: Double($0) + 1, text: "\($0)") }
         precondition(PlaybackState.sanitizedSubtitles(many).count == PlaybackState.subtitleCueCap, "sanitation caps the archive")
-        precondition(PlaybackState.subtitleCueAt([], now: 1) == nil, "an empty archive reads nil")
-        precondition(PlaybackState.subtitleCueAt([cue], now: -1) == nil, "before the first window reads nil")
-        precondition(PlaybackState.subtitleCueAt(PlaybackState.sanitizedSubtitles([cue]), now: 2) == "字幕种子行", "inside the window reads the sanitized text")
-        precondition(PlaybackState.subtitleCueAt([cue], now: 4) == nil, "the half-open end reads nil")
+        precondition(SubtitleTimeline([]).cue(at: 1)?.text == nil, "an empty archive reads nil")
+        precondition(SubtitleTimeline([cue]).cue(at: -1)?.text == nil, "before the first window reads nil")
+        precondition(SubtitleTimeline(PlaybackState.sanitizedSubtitles([cue])).cue(at: 2)?.text == "字幕种子行", "inside the window reads the sanitized text")
+        precondition(SubtitleTimeline([cue]).cue(at: 4)?.text == nil, "the half-open end reads nil")
         let gapped = [SubtitleCue(from: 0, to: 2, text: "a"), SubtitleCue(from: 3, to: 5, text: "b")]
-        precondition(PlaybackState.subtitleCueAt(gapped, now: 2.5) == nil, "a gap between windows reads nil")
+        precondition(SubtitleTimeline(gapped).cue(at: 2.5)?.text == nil, "a gap between windows reads nil")
         let disordered = [SubtitleCue(from: 0, to: 6, text: "late"), SubtitleCue(from: 1, to: 3, text: "early")]
-        precondition(PlaybackState.subtitleCueAt(disordered, now: 2) == "early", "the later covering cue wins in archive order")
-        precondition(PlaybackState.subtitleCueAt(disordered, now: 5) == "late", "the trailing window still covers past the nested one")
-        precondition(PlaybackState.subtitleCueAt([cue], now: .nan) == nil, "a non-finite playhead reads nil")
+        precondition(SubtitleTimeline(disordered).cue(at: 2)?.text == "early", "the later covering cue wins in archive order")
+        precondition(SubtitleTimeline(disordered).cue(at: 5)?.text == "late", "the trailing window still covers past the nested one")
+        precondition(SubtitleTimeline([cue]).cue(at: .nan)?.text == nil, "a non-finite playhead reads nil")
     }
 
     /// feat 209 (CC 字幕语言): lan_doc 随清单解码、挑选纯函数偏好序

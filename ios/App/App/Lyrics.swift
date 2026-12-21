@@ -55,7 +55,7 @@ struct LyricLine: Identifiable {
         cues.compactMap { cue -> LyricLine? in
             guard let total = Int(exactly: (cue.from * 100).rounded()), total >= 0 else { return nil }
             let time = String(format: "%02d:%02d.%02d", total / 6000, (total % 6000) / 100, total % 100)
-            return LyricLine(time: time, text: cue.text)
+            return LyricLine(time: time, text: cue.text, seconds: cue.lyricSeconds)
         }.sorted { $0.seconds < $1.seconds }
     }
 
@@ -82,7 +82,7 @@ struct LyricLine: Identifiable {
             }
             let nearest = primary[index]
             guard abs(nearest.seconds - line.seconds) < 0.5 else { return nil }
-            return LyricLine(time: nearest.time, text: line.text)
+            return LyricLine(time: nearest.time, text: line.text, seconds: nearest.seconds)
         }
     }
 

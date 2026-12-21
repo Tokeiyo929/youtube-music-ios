@@ -91,18 +91,11 @@ private struct SweptLyric: View, Equatable {
 struct LyricsView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
-    @State private var translationOn = LyricsTranslationPreference.isOn()
+    @AppStorage(LyricsTranslationPreference.storageKey) private var translationOn = true
 
-    /// 翻译开关 (YTM 的 lyrics translation toggle): 本曲无翻译数据时整颗
-    /// 不渲染。样式沿用 bordered 胶囊,active 态同 controlButton
-    /// (实白 vs 42% 白)。feat 210: CC 双语同颗开关——worker 歌词无翻译
-    /// 而字幕轨承载歌词面且清单 ≥2 行时同样露面;打开时若对照行还没拉
-    /// (加载时开关是关的)走一次补拉。
     private var translationToggle: some View {
         Button {
-            let next = !translationOn
-            LyricsTranslationPreference.set(next)
-            translationOn = next
+            translationOn.toggle()
         } label: {
             Label("翻译", systemImage: translationOn ? "character.book.closed.fill" : "character.book.closed")
                 .font(.caption.weight(.semibold))
@@ -113,10 +106,6 @@ struct LyricsView: View {
         .accessibilityLabel(translationOn ? "关闭歌词翻译" : "开启歌词翻译")
     }
 
-    /// 译文按原文行的时间戳索引:渲染时逐行查表,某行没有对应译文
-    /// (远端曲目/部分行缺译)就只渲染原文。feat 210: 歌词面由 CC 字幕
-    /// 承载(track 无 worker 歌词)时改查对照轨行——两轨时间戳已在
-    /// Model 加载时吸附到主轨,同一张表直接命中。
     private var translationBySeconds: [Double: String] {
         if player.subtitleDualAvailable {
             return player.subtitles.translations
@@ -126,7 +115,6 @@ struct LyricsView: View {
     }
 
     var body: some View {
-        @Bindable var player = player
         let lines = player.lyricsFace
         let translations = translationOn ? translationBySeconds : [:]
         VStack(spacing: 0) {
@@ -136,10 +124,7 @@ struct LyricsView: View {
             } else {
                 LyricsTimeline(lines: lines, translations: translations, immersive: true)
                     .id(player.trackSelection)
-                    .task(id: translationOn && player.subtitleDualAvailable ? player.subtitles.revision : nil) {
-                        guard translationOn, player.subtitleDualAvailable else { return }
-                        await player.loadSubtitleTranslationIfNeeded()
-                    }
+                    .subtitleTranslation(player, enabled: translationOn)
             }
         }
         .foregroundStyle(.white)
