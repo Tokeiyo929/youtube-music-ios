@@ -238,7 +238,6 @@ struct QuickPlayWidgetBundle: WidgetBundle {
     var body: some Widget {
         QuickPlayWidget()
         PlaybackControlWidget()
-        PlaybackLiveActivity()
         if #available(iOS 18.0, *) {
             PlayPauseControlWidget()
             NextTrackControlWidget()

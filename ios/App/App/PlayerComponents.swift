@@ -467,11 +467,6 @@ struct PlayerPreferencesView: View {
                     }
                 }
             }
-            // feat 180: 锁屏卡片显示当前歌词行(仅在换行时推送更新)。
-            Toggle("锁屏歌词", isOn: Binding(
-                get: { player.lockScreenLyricsOn },
-                set: { player.setLockScreenLyrics($0) }
-            ))
             // feat 182: 订阅的收藏夹进后台自动同步(≥6h 陈账才真跑,
             // 系统预算粗粒度不承诺时刻); 手动腿在歌单详情页。
             Toggle("收藏夹自动同步", isOn: Binding(

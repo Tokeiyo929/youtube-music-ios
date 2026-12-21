@@ -99,7 +99,7 @@ final class MusicPlayerModel {
     private(set) var currentLyricIndex = 0
     var presentedSheet: PlayerSheet? {
         didSet {
-            if !lockScreenLyricsOn, (oldValue?.id == PlayerSheet.lyrics.id) != (presentedSheet?.id == PlayerSheet.lyrics.id) {
+            if (oldValue?.id == PlayerSheet.lyrics.id) != (presentedSheet?.id == PlayerSheet.lyrics.id) {
                 observePlaybackClock()
             }
         }
@@ -490,7 +490,6 @@ final class MusicPlayerModel {
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
         isDataSaverOn = LocalDataSaverStore.isOn()
         isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
-        lockScreenLyricsOn = LocalLockScreenLyricsStore.isOn()
         // feat 182: 缺读=on 的后台自动同步开关, init 直读不触发 didSet。
         favSyncAutoOn = (UserDefaults.standard.object(forKey: "favsync_auto_on") as? Bool) ?? true
         crossfadeSeconds = LocalCrossfadeStore.seconds()
@@ -878,7 +877,6 @@ final class MusicPlayerModel {
         capturePlaybackPosition()
         playbackState.setLyricTimes(subtitles.lyrics.map(\.seconds))
         observePlaybackClock()
-        if lockScreenLyricsOn { syncLiveActivity() }
     }
 
     func setSubtitleLanguage(_ language: String) async {
@@ -1091,7 +1089,7 @@ final class MusicPlayerModel {
     private func observePlaybackClock() {
         guard isPlaying, !needsStream else { return }
         let boundary = abLoopStart == nil ? nil : abLoopEnd.map { $0 * duration }
-        let followsLyrics = lockScreenLyricsOn || presentedSheet?.id == PlayerSheet.lyrics.id
+        let followsLyrics = presentedSheet?.id == PlayerSheet.lyrics.id
         playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : []) { [weak self] in
             self?.syncFromPlayer()
         }
@@ -2691,15 +2689,7 @@ final class MusicPlayerModel {
         note("subtitles \(value ? "on" : "off")")
     }
 
-    /// feat 180 锁屏歌词开关: the drawer's chip writes through here so
-    /// probes and UI share one path; the `lockScreenLyricsOn` didSet owns
-    /// persistence and the note, exactly like the other settings flags.
-    func setLockScreenLyrics(_ value: Bool) {
-        guard value != lockScreenLyricsOn else { return }
-        lockScreenLyricsOn = value
-    }
-
-    /// feat 182: 抽屉开关的唯一写路径(同 setLockScreenLyrics 形状,
+    /// feat 182: 抽屉开关的唯一写路径(同 setVideoPlayback 形状,
     /// 持久化+note 走属性 didSet)。
     func setFavSyncAuto(_ value: Bool) {
         guard value != favSyncAutoOn else { return }
@@ -4402,17 +4392,8 @@ final class MusicPlayerModel {
             note("video playback → \(isVideoPlaybackOn ? "on" : "off")")
         }
     }
-    var lockScreenLyricsOn = true {
-        didSet {
-            guard lockScreenLyricsOn != oldValue else { return }
-            LocalLockScreenLyricsStore.save(on: lockScreenLyricsOn)
-            observePlaybackClock()
-            syncLiveActivity()
-            note("lock screen lyrics → \(lockScreenLyricsOn ? "on" : "off")")
-        }
-    }
-    /// feat 182 收藏夹订阅后台自动同步开关: 默认开, 缺读=on(同 180
-    /// 的缺读语义)。didSet 只持久化+note, 后台处理器读这一位过
+    /// feat 182 收藏夹订阅后台自动同步开关: 默认开, 缺读=on。
+    /// didSet 只持久化+note, 后台处理器读这一位过
     /// FavSyncSchedule 的开关门。
     var favSyncAutoOn = true {
         didSet {
@@ -4789,7 +4770,6 @@ final class MusicPlayerModel {
     }
 
     private let playbackClock = PlaybackClock()
-    private let activityPublisher = PlaybackActivityPublisher()
     private enum TrackFade { case steady, rising, falling }
     @ObservationIgnored private var trackFade = TrackFade.steady
     // Lock-screen integration state; behavior lives in the extension below.
@@ -4806,11 +4786,9 @@ final class MusicPlayerModel {
         recordAudiblePlay()
         let seconds = activePlayer.currentTime().seconds
         guard seconds.isFinite else { return }
-        let previousLine = currentLyricIndex
         playbackState.sync(seconds: seconds)
         if rewindLoopIfNeeded(at: progress) { return }
         if skipSilenceGateTick(at: seconds) { return }
-        if lockScreenLyricsOn, previousLine != currentLyricIndex { syncLiveActivity(elapsed: seconds) }
         if abLoopEnd == nil { applyCrossfadeRamp(elapsed: seconds) }
     }
 
@@ -6924,7 +6902,6 @@ extension MusicPlayerModel {
         // feat 181 快照落盘：快捷指令查询意图的读数源。updateNowPlaying
         // 的全事件覆盖（播/停/seek/切歌/模式翻转）让快照永远跟走播放态。
         LocalNowPlayingInfo.save(title: track.title, artist: track.artist, isPlaying: isPlaying)
-        syncLiveActivity(allowStart: true, elapsed: elapsed)
         syncFeedbackActive()
         // Screen stays awake while video is sounding (every player app's
         // contract): a playing video with a locked screen is a black window.
@@ -6936,19 +6913,6 @@ extension MusicPlayerModel {
         // everything else snaps back to portrait the moment the mode flips
         // (toggleMode calls updateNowPlaying, so the flag never goes stale).
         AppDelegate.isLandscapeAllowed = mode == .video
-    }
-
-    private func syncLiveActivity(allowStart: Bool = false, elapsed: Double? = nil) {
-        activityPublisher.publish(allowStart: allowStart) {
-            PlaybackActivityAttributes.ContentState(
-                title: track.title, artist: track.artist, artworkURL: track.artworkURL,
-                isVideo: mode == .video, rateStart: Date(),
-                elapsed: elapsed ?? (isPlaying ? livePlaybackSeconds : elapsedSeconds),
-                rate: nowPlayingRate, duration: duration, isPlaying: isPlaying,
-                canSkipForward: canSkipForward,
-                lyricLine: lockScreenLyricsOn ? LyricLine.lockScreenText(in: lyricsFace, at: currentLyricIndex) : nil
-            )
-        }
     }
 
     private func installLockScreenControls() {
@@ -6989,7 +6953,6 @@ extension MusicPlayerModel {
         let enabled = canSkipForward
         guard command.isEnabled != enabled else { return }
         command.isEnabled = enabled
-        syncLiveActivity()
     }
 
     /// Mirrors the thumb into the remote command's active flag so the

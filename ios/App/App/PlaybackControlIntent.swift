@@ -12,9 +12,8 @@ import ControlWidget
 /// perform 时 dispatch。AudioPlaybackIntent 保证 perform 在 App 自己的
 /// 进程里执行（App 没跑时系统后台拉起，@main 结构体的 @State 初始化
 /// 一定先于 intent 执行），主线程串行下 pending 队列只是理论保险。
-/// 本文件编进 App 与 Widget 两个 target（同 PlaybackActivityAttributes
-/// 的双份编译），bus 只搬原始线串，"activity:" 前缀的解析留在 App 侧
-/// 的 core（ActivityCommand.route）。
+/// 本文件编进 App 与 Widget 两个 target，bus 只搬原始线串，
+/// "activity:" 前缀的解析留在 App 侧的 core（ActivityCommand.route）。
 final class ActivityCommandBus {
     static let shared = ActivityCommandBus()
 
