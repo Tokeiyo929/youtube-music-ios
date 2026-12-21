@@ -10,6 +10,7 @@
 | 曲目 | `(bvid, cid)` | 分 P 歌单、缓存、字幕和音频分析 |
 | 队列行 | 独立的 UUID | 同一分 P 重复入队时，移动、移除和多选分别生效 |
 | 本次播放 | `trackSelection` | 换曲后旧请求不能替换新播放源。切换音视频和暂停续播沿用同一次播放 |
+| 播放指令 | `playbackCommand` | 同一首歌上暂停或手动定位也会取消之前的待播请求 |
 
 - App 入口在 [YouTubeMusicApp.swift](../ios/App/App/YouTubeMusicApp.swift)，负责注入播放器、启动曲库加载、接收快捷动作和系统搜索。
 - [MusicPlayerModel.swift](../ios/App/App/MusicPlayerModel.swift) 负责播放队列、音频和视频切换、系统媒体控制。当前 AVPlayerItem 的结束通知交给同一个队列入口处理，排队顺序、循环和播完本曲都在这里裁决。[PlaybackState.swift](../ios/App/App/PlaybackState.swift) 提供纯 Swift 的进度、歌词索引及队列规则。
@@ -47,15 +48,29 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 当前曲目按缓冲、播放、暂停和失败显示不同状态。曲库、歌单和队列直接按曲目标题搜索和排序。[InnerTune PlayingIndicator.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/PlayingIndicator.kt)
 
+## 搜索与点播
+
+[MusicSearchView.swift](../ios/App/App/MusicSearchView.swift) 保存输入草稿和焦点。[MusicSearchSession.swift](../ios/App/App/MusicSearchSession.swift) 保存已提交的关键词、筛选条件、分页结果和已解析的分 P。编辑时保留原列表及其滚动位置，点“取消”恢复原词。点清空按钮会同时清除结果。用相同条件再次提交普通搜索会复用当前列表，失败后可重试。
+
+编辑时先显示最多三条匹配的最近搜索。输入停顿 250 毫秒后请求联想，排除已显示的历史词。点文字提交，点箭头只填词。BV 号和短链接直接解析。[InnerTune MainActivity.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/MainActivity.kt) · [OnlineSearchScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchScreen.kt)
+
+[SearchHistory.swift](../ios/App/App/SearchHistory.swift) 由 App 注入。主搜索和队列搜索共用最近搜索，识曲历史按记录更新。单条删除和清空操作分别按原位置和最新记录合并撤销，保留撤销期间新增的记录。[Metrolist RecognitionHistoryScreen.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/ui/screens/RecognitionHistoryScreen.kt)
+
+[SearchCapture.swift](../ios/App/App/SearchCapture.swift) 管理语音搜索与听歌识曲，同一时间只能启动一种。离开搜索页、打开播放器或进入后台时停止采集。语音搜索结束后恢复录音前的音频类别、模式和选项，保持播放器使用的音频会话活动。[Metrolist IosRecognitionManager.swift](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/iosApp/Recognition/IosRecognitionManager.swift)
+
 搜索结果、最佳匹配、榜单和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放、加入队列、保存和缓存都按 P 序处理整个列表。分 P 页内的单行操作只作用于选中的 cid。队列搜索和相关歌曲复用同一套分 P 处理。换搜索词后取消上次查询，相关歌曲请求失败时可重试。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
 
-[VideoLookup](../ios/App/App/VideoActions.swift) 由各页面持有。点播和打开歌单选择器只响应当前页面最后一次选择，离开页面时取消等待中的分 P 查询。已确认的入队、插播和下载独立执行。识曲历史和快捷指令的点播搜索与分 P 查询由播放器持有，切歌、暂停、音频中断或拔出耳机时取消。直接播放多 P 搜索结果时，从第一 P 开始播放整张列表。指定 cid 时只点播该曲。
+各页面通过 [VideoLookup](../ios/App/App/VideoActions.swift) 管理点播和选歌单的分 P 查询。离开页面时取消查询，已经发起的入队、插播和下载继续执行。识曲历史和快捷指令直接播放多 P 结果时从第一 P 开始播放整张列表。指定 cid 时只点播该曲。
+
+播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。A-B 循环、单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
 
 首页、曲库、歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、投稿和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏、下载和链接操作。队列当前行另可复制进度链接。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
 
 展开播放器时按当前视频加载资料，收起再展开会复用已有分 P 清单。视频详情缺失时分开取统计与分 P，统计失败时仍可打开分 P 歌单。[InnerTune PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt)
 
 歌单内搜索只筛选显示的行，点歌后从该曲开始按当前排序播放整张歌单。播放全部关闭随机，随机按钮重新生成播放顺序。[InnerTune MusicService.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/MusicService.kt#L432)
+
+[UndoWindow.swift](../ios/App/App/UndoWindow.swift) 统一管理五秒撤销时限和操作条。快照属于对应的业务对象，关闭再打开页面不会延长时限。歌单列表的删除歌单、删除分组和封面变更共用一个位置，只有最近一次操作可撤销。歌单详情、队列和历史各自独立。[Metrolist QueueSideSheet.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/desktopApp/src/jvmMain/kotlin/com/metrolist/desktop/ui/components/QueueSideSheet.kt#L91-L105)
 
 ## 下载、点赞与历史
 
