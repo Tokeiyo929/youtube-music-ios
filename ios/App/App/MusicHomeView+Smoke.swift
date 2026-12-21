@@ -14303,7 +14303,9 @@ extension MusicHomeView {
 
         // 拍1: restore——种面 (晴天/10-30分/视频) 后零种子呈现, 门镜像
         // 即回灌执行证据; 时长/类型档还原面由截图目检 + core 钉测盖。
-        LocalSearchFaceStore.save(term: "晴天", duration: .mid10to30, kind: .videos)
+        LocalSearchFaceStore.save(term: "晴天")
+        LocalSearchFaceStore.save(duration: .mid10to30)
+        LocalSearchFaceStore.save(kind: .videos)
         player.isSearchPresented = true
         try? await Task.sleep(nanoseconds: 4_000_000_000)
         let restoreOK = player.harnessSearchFaceRestored == "晴天" && preOK
