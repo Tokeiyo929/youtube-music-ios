@@ -14,6 +14,119 @@ private extension Binding where Value == Set<String> {
 struct HistoryPage: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("historySource") private var source: String = "local"
+    @State private var biliRows: [BiliHistory.Row] = []
+    @State private var biliCursor: Int?
+    @State private var biliDone = false
+    @State private var biliError: String?
+    @State private var accountQuery = ""
+
+    private var hasAccount: Bool {
+        #if DEBUG
+        if TestHarness.harnessBiliHistory != nil { return true }
+        #endif
+        return BiliSessdataKey.value() != nil
+    }
+
+    var body: some View {
+        let signedIn = hasAccount
+        NavigationStack {
+            Group {
+                if signedIn && source == "bili" {
+                    accountHistory
+                } else {
+                    LocalHistoryList(dismiss: dismiss)
+                }
+            }
+            .safeAreaInset(edge: .top) {
+                if signedIn {
+                    Picker("来源", selection: $source) {
+                        Text("本机").tag("local")
+                        Text("B 站账号").tag("bili")
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+                }
+            }
+            .onChange(of: source) { accountQuery = "" }
+            .navigationTitle("播放历史")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var accountHistory: some View {
+        let term = accountQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = biliRows.indices.filter { index in
+            let row = biliRows[index]
+            return term.isEmpty || row.title.localizedCaseInsensitiveContains(term)
+                || row.author.localizedCaseInsensitiveContains(term)
+                || row.bvid.localizedCaseInsensitiveContains(term)
+        }
+        return List {
+            ForEach(visible, id: \.self) { index in
+                biliRow(biliRows[index])
+            }
+            if let biliError {
+                Text(biliError).font(.footnote).foregroundStyle(.secondary)
+            } else if !biliDone && (term.isEmpty || biliRows.isEmpty) {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .task(id: biliRows.count) { await loadBiliHistory() }
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if biliError == nil && biliRows.isEmpty && biliDone {
+                ContentUnavailableView("B 站没有观看记录", systemImage: "clock")
+            } else if !term.isEmpty && visible.isEmpty && !biliRows.isEmpty {
+                ContentUnavailableView.search(text: term)
+            }
+        }
+        .searchable(text: $accountQuery, prompt: "搜索已加载的观看历史")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("完成") { dismiss() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func biliRow(_ row: BiliHistory.Row) -> some View {
+        let item = row.searchItem
+        let track = player.searchTrack(item, cid: UInt64(row.cid), page: nil)
+        CollectionTrackRow(item: item, track: track, isCurrent: player.track.mediaID == track.mediaID,
+                           removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
+            await player.playSearchResult(item, knownCID: track.cid)
+        })
+    }
+
+    private func loadBiliHistory() async {
+        #if DEBUG
+        if let seeded = TestHarness.harnessBiliHistory {
+            biliRows = seeded
+            biliDone = true
+            return
+        }
+        #endif
+        do {
+            let page = try await BiliDirectClient.shared.historyPage(cursor: biliCursor)
+            guard !Task.isCancelled else { return }
+            biliRows += page.rows
+            biliDone = page.rows.count < 20 || page.cursor == nil || page.cursor == biliCursor
+            biliCursor = page.cursor
+        } catch BiliDirectError.needLogin {
+            biliError = PlaybackState.biliLoginHint
+        } catch {
+            if !Task.isCancelled { biliError = PlaybackState.failureText(for: error) }
+        }
+    }
+}
+
+private struct LocalHistoryList: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let dismiss: DismissAction
     @State private var query = ""
     @State private var pageDetail: PagesSheetData?
     // Feature 110's bucketing granularity, persisted like YTM remembers
@@ -25,15 +138,6 @@ struct HistoryPage: View {
     // rows out of the history in one batch.
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
-    // feat 343: B 站账号观看历史分段。String 原生 AppStorage——烟测
-    // probe 直接写 UserDefaults 后重呈现即切换（historyBucket 同款）。
-    // 未登录不渲染 picker,恒走本机段。
-    @AppStorage("historySource") private var source: String = "local"
-    @State private var biliRows: [BiliHistory.Row] = []
-    @State private var biliCursor: Int?
-    @State private var biliDone = false
-    @State private var biliLoading = false
-    @State private var biliError: String?
 
     var body: some View {
         let entries = player.recentBvids
@@ -43,200 +147,152 @@ struct HistoryPage: View {
         let groups = term.isEmpty ? LocalPlayHistory.groups(from: player.lastPlayedTable, granularity: bucket, orderedBvids: entries) : []
         let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
             let track = player.historyTrack(bvid: bvid)
-            let title = track.map { player.displayName(for: $0) } ?? titles[bvid] ?? bvid
+            let title = track?.title ?? titles[bvid] ?? bvid
             return (title: title, artist: track?.artist ?? "")
         }
         let checked = isSelecting ? matches.filter { selection.contains($0) } : []
         let playable = matches.lazy.compactMap { player.historyTrack(bvid: $0) }.filter(\.hasPlaybackSource)
 
-        NavigationStack {
-            List {
-                // feat 343 来源分段:登录态才给 picker;B 站段行没有本机
-                // 搜索/选择/溢出菜单语义（服务端记录,搜索词不适用）。
-                if BiliSessdataKey.value() != nil {
-                    Section {
-                        Picker("来源", selection: $source) {
-                            Text("本机").tag("local")
-                            Text("B 站账号").tag("bili")
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                }
-                if source == "bili" {
-                    ForEach(biliRows.indices, id: \.self) { i in
-                        biliRow(biliRows[i])
-                            // 游标续翻:末行 onAppear 触发下一页（x/v2/history
-                            // 无 is_end,不足一页即到底,biliDone 收口）。
-                            .onAppear {
-                                if i == biliRows.count - 1, !biliDone, !biliLoading {
-                                    Task { await loadBiliHistory(reset: false) }
-                                }
-                            }
-                    }
-                    if biliLoading {
-                        Section { HStack { Spacer(); ProgressView(); Spacer() } }
-                    }
-                    if let err = biliError, biliRows.isEmpty {
-                        Section {
-                            Text(err)
-                                .font(.footnote)
-                                .foregroundStyle(Color.secondary)
+        List {
+            if term.isEmpty {
+                ForEach(groups) { group in
+                    Section(group.label) {
+                        ForEach(group.bvids, id: \.self) { bvid in
+                            historyRow(bvid, title: titles[bvid], cover: covers[bvid])
                         }
                     }
-                } else if term.isEmpty {
-                    ForEach(groups) { group in
-                        Section(group.label) {
-                            ForEach(group.bvids, id: \.self) { bvid in
-                                historyRow(bvid, title: titles[bvid], cover: covers[bvid])
-                            }
-                        }
-                    }
-                } else {
-                    ForEach(matches, id: \.self) { bvid in
-                        historyRow(bvid, title: titles[bvid], cover: covers[bvid])
-                    }
+                }
+            } else {
+                ForEach(matches, id: \.self) { bvid in
+                    historyRow(bvid, title: titles[bvid], cover: covers[bvid])
                 }
             }
-            .task(id: source) {
-                if source == "bili" && biliRows.isEmpty && !biliLoading {
-                    await loadBiliHistory(reset: true)
-                }
-            }
-            .onChange(of: matches) { _, visible in
-                if isSelecting { selection.formIntersection(visible) }
-            }
-            .listStyle(.plain)
-            .overlay {
-                if source == "bili" {
-                    // 首页拉取成功但零行=服务端真空态;错误行内联在
-                    // List 里,这里只接住干净空。
-                    if biliRows.isEmpty && !biliLoading && biliError == nil {
-                        ContentUnavailableView("B 站没有观看记录", systemImage: "clock")
-                    }
-                } else if entries.isEmpty {
-                    ContentUnavailableView("还没有播放记录", systemImage: "clock")
-                } else if !term.isEmpty && matches.isEmpty {
-                    ContentUnavailableView.search(text: term)
-                }
-            }
-            .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
-            .searchable(text: $query, prompt: "搜索播放历史")
-            .navigationTitle("播放历史")
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                if isSelecting {
-                    HStack {
-                        Text("已选 \(checked.count)")
-                            .font(.subheadline.weight(.medium))
-                            .monospacedDigit()
-                        Spacer()
-                        // 205: batch like rides the same only-add plan as
-                        // the queue multiselect (72) — rows stay put and
-                        // selection leaves, mirroring the delete path.
-                        Button {
-                            player.likeHistoryBvids(checked)
-                            exitSelection()
-                        } label: {
-                            Label("点赞", systemImage: "hand.thumbsup")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(checked.isEmpty)
-                        Button(role: .destructive) {
-                            // feat 300 批量删除挂闸: 按钮只挂起闸, 真删除
-                            // 在确认键触发 (284 范式——同域清除最近播放早已
-                            // 挂闸, 批量行删除摩擦必须≥它)。确认前不退选择。
-                            player.beginHistoryBatchDelete(checked)
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(checked.isEmpty)
-                    }
-                    .padding(.horizontal)
-                    .padding(.vertical, 8)
-                    .background(.bar)
-                } else if let undo = player.historyUndoOffer() {
-                    // feat 307 删除撤销条: 与 251/303 同族 pill, 无论删除
-                    // 从哪面触发 (行菜单 / 批量条确认 / 清除最近播放) 都
-                    // 挂在页底; 窗口内重播过的行不参与撤销。
-                    historyUndoPill(undo)
-                }
-            }
-            // feat 300 批量删除弹窗: isPresented 绑 pendingHistoryBatchDelete
-            // (286 弹窗同构), 取消经 cancelHistoryBatchDelete 回 nil, 选择
-            // 原样保留; 确认键真删除后退出选择。
-            .confirmationDialog(
-                Text(PlaybackState.HistoryBatchDeletePrompt.confirmTitle(count: checked.count)),
-                isPresented: Binding(
-                    get: { player.pendingHistoryBatchDelete != nil },
-                    set: { if !$0 { player.cancelHistoryBatchDelete() } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button(role: .destructive) {
-                    player.confirmHistoryBatchDelete()
-                    exitSelection()
-                } label: {
-                    Text(PlaybackState.HistoryBatchDeletePrompt.actionLabel())
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text(PlaybackState.HistoryBatchDeletePrompt.confirmMessage())
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    // 203: entering selection replaces the rows' play-tap
-                    // with checkmark toggles; the menu (with 清除最近播放)
-                    // steps aside so the two destructive paths never mix.
-                    if isSelecting {
-                        Button("取消") { exitSelection() }
-                    } else {
-                        Button("选择") { isSelecting = true }
-                            .disabled(matches.isEmpty || source == "bili")
-                    }
-                }
-                // 溢出菜单（播放全部/CSV/清除）全是本机语义,B 站段隐藏。
-                if !isSelecting && source != "bili" {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        historyOverflowMenu(playable: Array(playable), entriesEmpty: entries.isEmpty)
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if !isSelecting { Button("完成") { dismiss() } }
-                }
-            }
-            #if DEBUG
-            .onAppear {
-                if let seeded = player.harnessHistorySearchQuery { query = seeded }
-                if !isSelecting { selection = [] } // stale picks from an earlier presentation
-                // 203 drill: preselect the two newest rows so the probe
-                // never touches this page-local selection state, same
-                // drill-pair pattern as the 201/202 playlist sheets.
-                if player.harnessHistoryBatchDrill, selection.isEmpty {
-                    isSelecting = true
-                    selection = Set(matches.prefix(2))
-                    player.harnessHistoryBatchDrill = false
-                }
-            }
-            .onChange(of: player.harnessHistoryBatchFire) { _, fire in
-                if fire, isSelecting {
-                    // feat 300: 直驱腿走真闸 (begin+confirm 同刻)——批量
-                    // 删除本体只经闸门执行, 烟测与生产同门。
-                    player.beginHistoryBatchDelete(checked)
-                    player.confirmHistoryBatchDelete()
-                    player.harnessHistoryBatchFire = false
-                }
-            }
-            // 205 fire: rides the drill pair's preselection and runs the
-            // batch like through the same likeHistoryBvids as the bar.
-            .onChange(of: player.harnessHistoryLikeFire) { _, fire in
-                if fire, isSelecting {
-                    player.likeHistoryBvids(checked)
-                    player.harnessHistoryLikeFire = false
-                }
-            }
-            #endif
         }
+        .onChange(of: matches) { _, visible in
+            if isSelecting { selection.formIntersection(visible) }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if entries.isEmpty {
+                ContentUnavailableView("还没有播放记录", systemImage: "clock")
+            } else if !term.isEmpty && matches.isEmpty {
+                ContentUnavailableView.search(text: term)
+            }
+        }
+        .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
+        .searchable(text: $query, prompt: "搜索播放历史")
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                HStack {
+                    Text("已选 \(checked.count)")
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                    Spacer()
+                    // 205: batch like rides the same only-add plan as
+                    // the queue multiselect (72) — rows stay put and
+                    // selection leaves, mirroring the delete path.
+                    Button {
+                        player.likeHistoryBvids(checked)
+                        exitSelection()
+                    } label: {
+                        Label("点赞", systemImage: "hand.thumbsup")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(checked.isEmpty)
+                    Button(role: .destructive) {
+                        // feat 300 批量删除挂闸: 按钮只挂起闸, 真删除
+                        // 在确认键触发 (284 范式——同域清除最近播放早已
+                        // 挂闸, 批量行删除摩擦必须≥它)。确认前不退选择。
+                        player.beginHistoryBatchDelete(checked)
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(checked.isEmpty)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .background(.bar)
+            } else if let undo = player.historyUndoOffer() {
+                // feat 307 删除撤销条: 与 251/303 同族 pill, 无论删除
+                // 从哪面触发 (行菜单 / 批量条确认 / 清除最近播放) 都
+                // 挂在页底; 窗口内重播过的行不参与撤销。
+                historyUndoPill(undo)
+            }
+        }
+        // feat 300 批量删除弹窗: isPresented 绑 pendingHistoryBatchDelete
+        // (286 弹窗同构), 取消经 cancelHistoryBatchDelete 回 nil, 选择
+        // 原样保留; 确认键真删除后退出选择。
+        .confirmationDialog(
+            Text(PlaybackState.HistoryBatchDeletePrompt.confirmTitle(count: checked.count)),
+            isPresented: Binding(
+                get: { player.pendingHistoryBatchDelete != nil },
+                set: { if !$0 { player.cancelHistoryBatchDelete() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                player.confirmHistoryBatchDelete()
+                exitSelection()
+            } label: {
+                Text(PlaybackState.HistoryBatchDeletePrompt.actionLabel())
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(PlaybackState.HistoryBatchDeletePrompt.confirmMessage())
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                // 203: entering selection replaces the rows' play-tap
+                // with checkmark toggles; the menu (with 清除最近播放)
+                // steps aside so the two destructive paths never mix.
+                if isSelecting {
+                    Button("取消") { exitSelection() }
+                } else {
+                    Button("选择") { isSelecting = true }
+                        .disabled(matches.isEmpty)
+                }
+            }
+            if !isSelecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    historyOverflowMenu(playable: Array(playable), entriesEmpty: entries.isEmpty)
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if !isSelecting { Button("完成") { dismiss() } }
+            }
+        }
+        #if DEBUG
+        .onAppear {
+            if let seeded = player.harnessHistorySearchQuery { query = seeded }
+            if !isSelecting { selection = [] } // stale picks from an earlier presentation
+            // 203 drill: preselect the two newest rows so the probe
+            // never touches this page-local selection state, same
+            // drill-pair pattern as the 201/202 playlist sheets.
+            if player.harnessHistoryBatchDrill, selection.isEmpty {
+                isSelecting = true
+                selection = Set(matches.prefix(2))
+                player.harnessHistoryBatchDrill = false
+            }
+        }
+        .onChange(of: player.harnessHistoryBatchFire) { _, fire in
+            if fire, isSelecting {
+                // feat 300: 直驱腿走真闸 (begin+confirm 同刻)——批量
+                // 删除本体只经闸门执行, 烟测与生产同门。
+                player.beginHistoryBatchDelete(checked)
+                player.confirmHistoryBatchDelete()
+                player.harnessHistoryBatchFire = false
+            }
+        }
+        // 205 fire: rides the drill pair's preselection and runs the
+        // batch like through the same likeHistoryBvids as the bar.
+        .onChange(of: player.harnessHistoryLikeFire) { _, fire in
+            if fire, isSelecting {
+                player.likeHistoryBvids(checked)
+                player.harnessHistoryLikeFire = false
+            }
+        }
+        #endif
     }
 
     // 276 cliff ladder: 菜单块从 body 单表达式摘出——ShareLink 行加入后
@@ -337,57 +393,6 @@ struct HistoryPage: View {
     private func exitSelection() {
         isSelecting = false
         selection = []
-    }
-
-    // feat 343 B 站账号段行:服务端记录没有本地移除语义,行尾按钮
-    // 缺省 nil（CollectionTrackRow 343 起 remove 可选）;菜单八项与
-    // 播放链整条复用搜索契约,knownCID 免 pagelist 跳网。
-    @ViewBuilder
-    private func biliRow(_ row: BiliHistory.Row) -> some View {
-        let item = row.searchItem
-        let track = player.searchTrack(item, cid: UInt64(row.cid), page: nil)
-        CollectionTrackRow(item: item, track: track, isCurrent: player.track.mediaID == track.mediaID,
-                           removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
-            await player.playSearchResult(item, knownCID: track.cid)
-        })
-    }
-
-    // 分段加载:x/v2/history 无 is_end,不足一页（ps=20）即到底;
-    // 游标=本页最小 view_at。失败/登录墙即停不无限重试,错误行
-    // 内联在 List 里。
-    private func loadBiliHistory(reset: Bool) async {
-        guard !biliLoading else { return }
-        if reset {
-            biliCursor = nil
-            biliDone = false
-            biliError = nil
-        }
-        guard !biliDone else { return }
-        biliLoading = true
-        defer { biliLoading = false }
-        #if DEBUG
-        if reset, let seeded = TestHarness.harnessBiliHistory {
-            biliRows = seeded
-            biliDone = true
-            return
-        }
-        #endif
-        do {
-            let page = try await BiliDirectClient.shared.historyPage(cursor: reset ? nil : biliCursor)
-            if reset { biliRows = page.rows } else { biliRows += page.rows }
-            if let next = page.cursor, page.rows.count >= 20 {
-                biliCursor = next
-            } else {
-                biliDone = true
-            }
-            biliError = nil
-        } catch BiliDirectError.needLogin {
-            biliError = PlaybackState.biliLoginHint
-            biliDone = true
-        } catch {
-            biliError = PlaybackState.failureText(for: error)
-            biliDone = true
-        }
     }
 
     // feat 307: same pill shape as PlaylistViews.playlistUndoPill —
