@@ -2203,6 +2203,35 @@ struct PlaybackState {
         return cellular
     }
 
+    /// 348 每曲形态记忆 (YTM's per-video "remember my quality choice"):
+    /// the store is ordered [key, mode] pairs whose key is "bvid#cid" and
+    /// whose mode is a PlaybackMode rawValue. The last pair for a key
+    /// wins, an unparsable mode reads as never-recorded, and re-recording
+    /// a key moves it to the tail before the cap trims from the front.
+    /// Pure so the core layer pins ordering, validation and the cap.
+    static let trackVideoModeCap = 300
+
+    static func trackVideoKey(cid: UInt64, bvid: String) -> String {
+        "\(bvid)#\(cid)"
+    }
+
+    static func rememberedTrackVideoMode(pairs: [[String]], key: String) -> String? {
+        for pair in pairs.reversed() where pair.count == 2 && pair[0] == key {
+            return pair[1] == "Song" || pair[1] == "Video" ? pair[1] : nil
+        }
+        return nil
+    }
+
+    static func applyTrackVideoMode(pairs: [[String]], key: String, mode: String, cap: Int) -> [[String]] {
+        guard mode == "Song" || mode == "Video" else { return pairs }
+        var updated = pairs.filter { $0.count != 2 || $0[0] != key }
+        updated.append([key, mode])
+        // A cap under 1 clamps to keeping only the newest entry.
+        let limit = cap < 1 ? 1 : cap
+        if updated.count > limit { updated.removeFirst(updated.count - limit) }
+        return updated
+    }
+
     /// 56-nerdstats buffer health (YTM's "Stats for nerds" Buffer Health
     /// row): the seconds of already-buffered stream remaining past the
     /// playhead. Buffers that end behind the playhead count as zero; a

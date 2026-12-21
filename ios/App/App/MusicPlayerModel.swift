@@ -921,6 +921,23 @@ final class MusicPlayerModel {
             replaceItem(AVPlayerItem(url: cached), for: .audio)
             note("audio from cache")
         }
+        // 348 每曲形态记忆应用: 与响度均衡同咽喉 (before needsStream), so a
+        // remembered Video restores before resolve mounts and a remembered
+        // Audio flips off a video-started queue without re-resolving. The
+        // apply is a restore, not a record — switchMode directly bypasses
+        // setPlaybackMode's write. 压不抬: suppression wins over a Video
+        // memory exactly like it wins over a user video tap; an Audio memory
+        // is the user's own shape and re-selects video when allowed again.
+        if let remembered = PlaybackState.rememberedTrackVideoMode(
+            pairs: LocalTrackVideoStore.pairs(),
+            key: PlaybackState.trackVideoKey(cid: target.cid, bvid: target.bvid)),
+           let targetMode = PlaybackMode(rawValue: remembered),
+           targetMode != mode,
+           targetMode == .audio || canSelectVideo {
+            switchMode(to: targetMode)
+            print("HARNESS trackVideoApply: mode=\(mode.rawValue) cid=\(target.cid)"); fflush(stdout)
+            note("video-memory applied \(targetMode.rawValue)")
+        }
         loadArtworkIfNeeded()
         updateNowPlaying()
         SpotlightIndexer.donate(target)
@@ -3426,6 +3443,18 @@ final class MusicPlayerModel {
 
     func setPlaybackMode(_ target: PlaybackMode) {
         guard target != mode, target == .audio || canSelectVideo else { return }
+        // 348 每曲形态记忆: a user shape change records the choice for this
+        // track only. Suppression/restore paths call switchMode directly and
+        // never reach here, so system-level mode moves stay unrecorded; a
+        // synthetic track (cid 0) has nothing stable to key on.
+        if track.cid != 0 {
+            let key = PlaybackState.trackVideoKey(cid: track.cid, bvid: track.bvid)
+            LocalTrackVideoStore.save(PlaybackState.applyTrackVideoMode(
+                pairs: LocalTrackVideoStore.pairs(),
+                key: key,
+                mode: target.rawValue,
+                cap: PlaybackState.trackVideoModeCap))
+        }
         cancelStreamLoad()
         switchMode(to: target, allowFallback: true)
         requestStreams()
@@ -5285,6 +5314,70 @@ final class MusicPlayerModel {
         track = t
         resetTimeline(for: t)
         print("HARNESS showTrack: track=\(t.title) bvid=\(t.mediaID.bvid) cid=\(t.mediaID.cid) lyrics=\(t.lyrics.count)"); fflush(stdout)
+    }
+
+    /// feat 348 烟窗侧门: 直接播种每曲形态记忆对 (JSON pairs 同构, 绕过
+    /// 生产记录钩 — 记录钩只认用户切换, 侧门必须免网络免挂载)。调用方
+    /// 负责在 play(at:) 前播种, prepareTrack 的应用钩读同一 store。
+    func harnessTrackVideoSeed(_ pairs: [[String]]) {
+        LocalTrackVideoStore.save(pairs)
+        let readback = LocalTrackVideoStore.pairs()
+        let ok = readback == pairs
+        print("HARNESS trackVideoSeed: seeded=\(pairs.count) ok=\(ok)"); fflush(stdout)
+        note("video-seed \(ok ? "ok" : "mismatch") \(pairs.count)")
+    }
+
+    /// feat 348 烟窗侧门: 清空每曲形态记忆, 隔离后续窗的跨窗残留。
+    func harnessTrackVideoClear() {
+        LocalTrackVideoStore.clear()
+        print("HARNESS trackVideoClear: pairs=\(LocalTrackVideoStore.pairs().count)"); fflush(stdout)
+        note("video-seed cleared")
+    }
+
+    /// feat 348 烟窗侧门: 免记录钩直改形态态 (switchMode 同款契约) —
+    /// 记录钩挂在 setPlaybackMode, 侧门从这里绕开, 所以烟窗拍记录钩
+    /// 时先用此门摆出 .video 初态, 再走真 setPlaybackMode(.audio)。
+    func harnessForceVideoMode() {
+        guard mode != .video else {
+            note("force-video already video")
+            return
+        }
+        switchMode(to: .video)
+        print("HARNESS forceVideoMode: mode=\(mode.rawValue)"); fflush(stdout)
+        note("force-video ok")
+    }
+
+    /// feat 348 烟窗侧门: 播种可挂载 AAC 真字节缓存 fixture (48 kHz 单声
+    /// 96k 帧, M4A 容器与生产缓存同族, autotest 判例的字节族) 到
+    /// StreamCache 音频位 — prepareTrack 缓存命中挂载真实条目, needsStream
+    /// 恒 false, 应用钩翻形后 requestStreams 在咽喉前归零, 窗内全程免解析。
+    /// Caches/streams 全仓唯一创建点是 AudioCache.download, 播种前必须
+    /// 自建目录 (55ac695 判例)。
+    @discardableResult
+    func harnessSeedTrackAudioFixture(bvid: String, cid: UInt64) -> Bool {
+        let url = StreamCache.fileURL(for: bvid, cid: cid, kind: "audio")
+        do {
+            try FileManager.default.createDirectory(at: StreamCache.directory, withIntermediateDirectories: true)
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1),
+                  let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96_000),
+                  let channel = samples.floatChannelData?[0] else {
+                print("HARNESS trackVideoFixture: format alloc failed"); fflush(stdout)
+                return false
+            }
+            samples.frameLength = samples.frameCapacity
+            channel.initialize(repeating: 0, count: Int(samples.frameLength))
+            let file = try AVAudioFile(forWriting: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 48_000,
+                AVNumberOfChannelsKey: 1
+            ])
+            try file.write(from: samples)
+        } catch {
+            print("HARNESS trackVideoFixture: write failed \(error)"); fflush(stdout)
+            return false
+        }
+        print("HARNESS trackVideoFixture: seeded ok"); fflush(stdout)
+        return StreamCache.has(url)
     }
 
     /// feat 38 evidence lane (-autoIpadShot): the pane's List only renders

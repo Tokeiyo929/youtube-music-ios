@@ -14,6 +14,7 @@ struct CorePlaybackTests {
         qualityStoreChecks()
         downloadQualityChecks()
         cellularQualityChecks()
+        trackVideoModeChecks()
         playlistSortChecks()
         playlistSearchChecks()
         playlistPickerSearchChecks()
@@ -807,6 +808,50 @@ struct CorePlaybackTests {
         let saved = PlaybackState.resolvedStreamAudioID(requested: 30280, cellular: 30216, isExpensive: true)
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: true, isExpensive: true, requested: saved, lowID: 30216) == 30216, "the data saver still forces the low tier after the cellular pick resolves")
         precondition(PlaybackState.dataSaverAudioID(dataSaverOn: false, isExpensive: true, requested: saved, lowID: 30216) == 30216, "an idle saver lets the cellular pick stand on an expensive link")
+    }
+
+    /// feat 348 每曲形态记忆: the pair store keys by "bvid#cid", the last
+    /// entry for a key wins, an unparsable mode reads as never-recorded,
+    /// re-recording moves the key to the tail, and the cap trims the front
+    /// so the store stays bounded. Store checks run in an isolated suite.
+    static func trackVideoModeChecks() {
+        let suite = "coretest.trackvideo.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("isolated defaults suite missing")
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Key shape: one rule per group.
+        precondition(PlaybackState.trackVideoKey(cid: 3, bvid: "BV1x") == "BV1x#3", "the key is bvid#cid")
+        precondition(PlaybackState.trackVideoKey(cid: 0, bvid: "BVx") == "BVx#0", "a zero cid still forms a well-defined key")
+
+        // Remembered lookup, one rule per group.
+        precondition(PlaybackState.rememberedTrackVideoMode(pairs: [], key: "k") == nil, "an empty store remembers nothing")
+        precondition(PlaybackState.rememberedTrackVideoMode(pairs: [["other", "Song"]], key: "k") == nil, "an unrecorded key remembers nothing")
+        precondition(PlaybackState.rememberedTrackVideoMode(pairs: [["k", "Video"]], key: "k") == "Video", "a single pair is the memory")
+        precondition(PlaybackState.rememberedTrackVideoMode(pairs: [["k", "Audio"], ["k", "Video"]], key: "k") == "Video", "the last entry for a key wins")
+        precondition(PlaybackState.rememberedTrackVideoMode(pairs: [["k", "Song"], ["k", "Video"], ["j", "Audio"]], key: "k") == "Video", "later unrelated keys do not overwrite")
+        precondition(PlaybackState.rememberedTrackVideoMode(pairs: [["k", "1080p"]], key: "k") == nil, "an unparsable mode reads as never-recorded")
+        precondition(PlaybackState.rememberedTrackVideoMode(pairs: [["k"]], key: "k") == nil, "a malformed pair is skipped")
+
+        // Apply rules, one rule per group.
+        let first = PlaybackState.applyTrackVideoMode(pairs: [], key: "k", mode: "Audio", cap: 300)
+        precondition(first == [["k", "Audio"]], "a first record appends")
+        let re = PlaybackState.applyTrackVideoMode(pairs: [["k", "Audio"], ["j", "Video"]], key: "k", mode: "Video", cap: 300)
+        precondition(re == [["j", "Video"], ["k", "Video"]], "re-recording moves the key to the tail without duplicating")
+        let unknown = PlaybackState.applyTrackVideoMode(pairs: [["k", "Audio"]], key: "k", mode: "1080p", cap: 300)
+        precondition(unknown == [["k", "Audio"]], "an unparsable mode leaves the store untouched")
+        let trimmed = PlaybackState.applyTrackVideoMode(pairs: [["a", "Song"], ["b", "Video"], ["c", "Audio"]], key: "d", mode: "Video", cap: 3)
+        precondition(trimmed == [["b", "Video"], ["c", "Audio"], ["d", "Video"]], "the cap trims the oldest entries from the front")
+        let clamped = PlaybackState.applyTrackVideoMode(pairs: [["a", "Song"], ["b", "Video"]], key: "c", mode: "Audio", cap: 0)
+        precondition(clamped == [["c", "Audio"]], "a cap under 1 clamps to keeping only the newest entry")
+
+        // Store roundtrip in an isolated suite.
+        precondition(LocalTrackVideoStore.pairs(defaults: defaults) == [], "a fresh install has no track memories")
+        LocalTrackVideoStore.save([["BVx#3", "Audio"]], defaults: defaults)
+        precondition(LocalTrackVideoStore.pairs(defaults: defaults) == [["BVx#3", "Audio"]], "the pair array persists")
+        LocalTrackVideoStore.clear(defaults: defaults)
+        precondition(LocalTrackVideoStore.pairs(defaults: defaults) == [], "clearing returns to no memories")
     }
 
     /// Playlist "Sort by" (PlaybackState.playlistSorted): custom passes the

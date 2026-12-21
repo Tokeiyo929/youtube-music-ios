@@ -2330,6 +2330,30 @@ enum LocalLyricScaleStore {
     }
 }
 
+/// 348 每曲形态记忆 (YTM's per-video quality memory): a JSON array of
+/// [key, mode] pairs — key "bvid#cid", mode a PlaybackMode rawValue —
+/// ordered oldest first with the newest entry winning. Absent reads as
+/// "no memory" so tracks keep the current default shape; the ordering
+/// and cap rules live in PlaybackState.applyTrackVideoMode. Foundation
+/// only, isolated-suite testable like the other local stores.
+enum LocalTrackVideoStore {
+    static let storageKey = "local_track_video_modes"
+
+    static func pairs(defaults: UserDefaults = .standard) -> [[String]] {
+        guard let data = defaults.data(forKey: storageKey) else { return [] }
+        return (try? JSONDecoder().decode([[String]].self, from: data)) ?? []
+    }
+
+    static func save(_ pairs: [[String]], defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(pairs) else { return }
+        defaults.set(data, forKey: storageKey)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey)
+    }
+}
+
 /// Persisted Up Next queue: the whole queue and the playing slot survive
 /// relaunches, so an offline start (catalog fetch fails) still opens with
 /// the previous session's queue instead of the lone sample. Online starts

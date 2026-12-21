@@ -1583,9 +1583,14 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runHomeFeedCardMenuProbe() }
         }, playerMenuAddProbe: {
             // 344-player-menu (feat 344 播放页菜单当前曲目域) 尾窗: 342 过继
-            // 链尾, finishSmoke 单点兜底随本窗 (341/342 混合样板镜像窗)。
+            // 链尾, finishSmoke 单点兜底移交 348 (341/342 混合样板镜像窗)。
             print("HARNESS playerMenuAddProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlayerMenuAddProbe() }
+        }, trackVideoMemoryProbe: {
+            // 348-track-video-memory (feat 348 每曲音视频偏好记忆) 尾窗:
+            // 344 过继链尾, finishSmoke 单点兜底移交本窗 (免挂流缓存窗)。
+            print("HARNESS trackVideoMemoryProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runTrackVideoMemoryProbe() }
         })
     }
 
@@ -14045,11 +14050,111 @@ extension MusicHomeView {
         print("HARNESS playerMenuAddProbe probe: restored lists=" + String(player.playlists.count) + "/" + String(preCount) + " ok=" + String(restoredOK)); fflush(stdout)
         player.note("player menu probe restored ok=" + String(restoredOK))
         TestHarness.writeMarker(mode: "smoke", name: "344-player-menu-restored")
-        // finishSmoke 单点兜底随本窗 (摘调用不是写注释——fa90ceb 判例)。
-        TestHarness.finishSmoke()
+        // 链尾移交 348-track-video: finishSmoke 单点兜底由
+        // 348-track-video-restored 承接 (摘调用不是写注释——fa90ceb 判例)。
     }
 
-
+    /// 348-track-video (feat 348 每曲音视频偏好记忆) 尾窗: 344 承接链尾,
+    /// finishSmoke 单点兜底移交本窗。全窗免解析——AAC M4A 真字节 fixture
+    /// 预播到 StreamCache, prepareTrack 缓存命中挂载, needsStream 恒
+    /// false, apply 钩翻形后 requestStreams 在咽喉前归零 (零网络窗)。
+    /// 四拍: 拍1 记录钩 (forceVideo 摆初态→真切换落 [[key,"Song"]]),
+    /// 拍2 apply 去重 (同键双写 apply 归一为恰一行), 拍3 同形 no-op 负例
+    /// (guard target != mode 挡住), 拍4 无记忆负例 (空 store 挂缓存不写)。
+    /// 还原净零: 清 store + 清缓存 fixture + harnessRestoreQueue。
+    /// 遥控腿缺一拍 (suppression 门): isExpensive CI 非确定性, 门本体已
+    /// 由 core 钉测覆盖 (tests/CorePlaybackTests.swift)。
+    func runTrackVideoMemoryProbe() async {
+        print("HARNESS trackVideoMemoryProbe probe: waiting for 344 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("344-player-menu-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 呈现栈/sheet/随机态先归零 (263 同款)。
+        player.isPlayerPresented = false
+        player.isQueuePresented = false
+        if player.isShuffle { player.toggleShuffle() }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessTrackVideoClear()
+        player.clearStreamCache()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let preState = player.harnessSnapshotQueue()
+        let track = DemoTrack.bilibiliSample
+        let key = PlaybackState.trackVideoKey(cid: track.cid, bvid: track.bvid)
+        let seeded = player.harnessSeedTrackAudioFixture(bvid: track.bvid, cid: track.cid)
+        player.note("trackVideoMemory seeded ok=" + String(seeded))
+        // 拍1 记录钩: forceVideo 摆 .video 初态 (该门不写 store), 再真
+        // setPlaybackMode(.audio) 走记录钩落 [[key,"Song"]]。
+        player.harnessForceVideoMode()
+        player.isPlayerPresented = true
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        await player.playTracks([track])
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.togglePlayback()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let pairs1 = LocalTrackVideoStore.pairs()
+        let ok1 = player.mode == .audio && pairs1 == [[key, "Song"]]
+        player.note("trackVideoMemory beat1 record ok=" + String(ok1) + " pairs=" + String(pairs1.count))
+        TestHarness.writeMarker(mode: "smoke", name: "348-track-video")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("348-track-video") { cont.resume() }
+        }
+        // 拍2 apply 去重: forceVideo 再摆 .video (该门仍不写), 真
+        // setPlaybackMode(.audio) 记录钩再写同键——apply 滤旧后追加归一,
+        // 期望恰一行 "Song"。audio 条目仍挂载, requestStreams 零网络。
+        player.harnessForceVideoMode()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        player.setPlaybackMode(.audio)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let pairs2 = LocalTrackVideoStore.pairs()
+        let remembered = PlaybackState.rememberedTrackVideoMode(pairs: pairs2, key: key)
+        let ok2 = pairs2.count == 1 && remembered == "Song" && player.mode == .audio
+        player.note("trackVideoMemory beat2 dedupe ok=" + String(ok2) + " pairs=" + String(pairs2.count))
+        TestHarness.writeMarker(mode: "smoke", name: "348-track-video-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("348-track-video-2") { cont.resume() }
+        }
+        // 拍3 同形 no-op 负例: 清空后已在 .audio 再请求 .audio, 记录钩
+        // guard target != mode 直接挡, store 恒空。
+        player.harnessTrackVideoClear()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.setPlaybackMode(.audio)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let pairs3 = LocalTrackVideoStore.pairs()
+        let ok3 = pairs3.isEmpty && player.mode == .audio
+        player.note("trackVideoMemory beat3 noop ok=" + String(ok3) + " pairs=" + String(pairs3.count))
+        TestHarness.writeMarker(mode: "smoke", name: "348-track-video-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("348-track-video-3") { cont.resume() }
+        }
+        // 拍4 无记忆负例: 空 store 重挂同曲, 缓存命中不写 store, 形态
+        // 保持 .audio 不翻。
+        player.clearStreamCache()
+        _ = player.harnessSeedTrackAudioFixture(bvid: track.bvid, cid: track.cid)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        await player.playTracks([track])
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.togglePlayback()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let pairs4 = LocalTrackVideoStore.pairs()
+        let ok4 = pairs4.isEmpty && player.mode == .audio
+        player.note("trackVideoMemory beat4 nomemory ok=" + String(ok4) + " pairs=" + String(pairs4.count))
+        TestHarness.writeMarker(mode: "smoke", name: "348-track-video-4")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("348-track-video-4") { cont.resume() }
+        }
+        // 还原净零: 关面 → 排水 → 清 store → 清 fixture → 快照回灌。
+        player.isPlayerPresented = false
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        player.harnessTrackVideoClear()
+        player.clearStreamCache()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restoredClean = LocalTrackVideoStore.pairs().isEmpty
+        player.note("trackVideoMemory restored clean=" + String(restoredClean))
+        TestHarness.writeMarker(mode: "smoke", name: "348-track-video-restored")
+        TestHarness.finishSmoke()
+    }
 
     /// 263-queue-top (feat 263) 尾窗: 262 承接链尾。队列批量移到顶部
     /// 净零双拍——250 移到底部同构走播放序空间: 快照 (harnessSnapshotQueue)
