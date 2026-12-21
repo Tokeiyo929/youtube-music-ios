@@ -5133,18 +5133,19 @@ final class MusicPlayerModel {
     /// 201-playlist-move's test-only drill trio: the re-presented detail
     /// consumes the drill into 多选 and raises the move sheet after a
     /// settle delay (the probe can't reach the view's local state);
-    /// MoveToPlaylistSheet reads the target to preselect it and consumes
-    /// the fire to perform the real move (same performMove path as the
-    /// toolbar button).
+    /// PlaylistPicker reads the target to preselect it and consumes
+    /// the fire to perform the real move (the same confirm(transfer)
+    /// path as tapping a folder row).
     var harnessPlaylistMoveDrill = false
     var harnessPlaylistMoveTarget = ""
     var harnessPlaylistMoveFire = false
     /// 202-playlist-add's test-only drill trio: identical shape to the move
     /// trio — the re-presented detail arms 多选 and raises the copy sheet;
-    /// CopyToPlaylistSheet reads the target to preselect it and consumes
-    /// the fire to perform the real add (same performAdd path as the
-    /// toolbar button). Separate dumb flags because the probe can't reach
-    /// the sheet's local state and the move/copy sheets must not share one.
+    /// PlaylistPicker reads the target to preselect it and consumes
+    /// the fire to perform the real add (the same confirm(transfer)
+    /// path as tapping a folder row). Separate dumb flags because the
+    /// probe can't reach the picker's local state and the move and copy
+    /// legs must not share one.
     var harnessPlaylistCopyDrill = false
     var harnessPlaylistCopyTarget = ""
     var harnessPlaylistCopyFire = false

@@ -213,8 +213,8 @@ for ((second=0; second<11100; second++)); do
 # contract), then mounts the real-cid queue via harnessSeedShuffleQueue +
 # playLibraryShuffled (62's mount contract — the bubble's 'current →
 # target' text needs real elapsed/duration, the no-mount clock is
-# non-finite) and arms the fullscreen_scrub_armed drill key (the
-# onAppear-consumes-the-key contract, a Double second-offset payload)
+# non-finite) and arms the TestHarness.fullscreenScrubOffset drill
+# value (the onAppear-consumes contract, a Double second-offset payload)
 # before presenting the fullscreen cover; the bubble leg freezes
 # 92-scrub over the mid-drag surface (the view-local scrubOffset is set
 # on onAppear — no UI automation can hold a finger down for a capture),

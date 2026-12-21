@@ -921,8 +921,8 @@ extension MusicHomeView {
         }, playlistMoveProbe: {
             // 201-playlist-move (feat 201) 尾窗: 200 移交链尾后种 A=[b0,b1,
             // b2] B=[b3] 两个演练歌单, 详情 sheet 多选前 2 行走 move drill
-            // 升 MoveToPlaylistSheet (target 预选 B), fire 消费与移动按钮
-            // 同一 performMove (add 目标+remove 源=移动不复制); 拍1 批次
+            // 升 PlaylistPicker (target 预选 B), fire 消费与点行确认
+            // 同一 confirm(transfer) (add 目标+remove 源=移动不复制); 拍1 批次
             // pills+sheet 表面, 拍2 A=1/B=3 回执; 还原净零+链尾 finishSmoke
             // (201 承接 200)。
             print("HARNESS playlistMoveProbe fired"); fflush(stdout)
@@ -930,8 +930,8 @@ extension MusicHomeView {
         }, playlistAddProbe: {
             // 202-playlist-add (feat 202) 尾窗: 201 移交链尾后种 A=[b0,b1,
             // b2] B=[] 两演练歌单, 详情 sheet 多选前 2 行走 copy drill 升
-            // CopyToPlaylistSheet (target 预选 B), fire 消费与添加按钮同一
-            // performAdd (只加不删); 拍1 批次 pills+sheet 表面, 拍2 A=3/
+            // PlaylistPicker (target 预选 B), fire 消费与点行确认同一
+            // confirm(transfer) (只加不删); 拍1 批次 pills+sheet 表面, 拍2 A=3/
             // B=2 回执 (对照 move 终态 A=1/B=3, 复制不删源是本次差异判
             // 据); 还原净零+链尾 finishSmoke (202 承接 201)。
             print("HARNESS playlistAddProbe fired"); fflush(stdout)
@@ -6557,7 +6557,7 @@ extension MusicHomeView {
     // B=1 曲两歌单 (98 契约: real bvid 免挂流), 呈现 A 详情, move drill
     // 旗进多选 (前 2 行勾选) + 900ms 后升起移动 sheet, sheet onAppear 读
     // target 预选 B 行; 拍1=多选批次 pills+sheet 表面。fire 触发与移动按
-    // 钮同一 performMove path (add 目标+remove 源=移动不复制), note 断言
+    // 钮同一 confirm(transfer) path (add 目标+remove 源=移动不复制), note 断言
     // A 余 1 曲 B 增至 3 曲, 拍2=settled。还原=收详情+清三旗+删两歌单+
     // 队列快照回放。无网络腿。
     func runPlaylistMoveProbe() async {
@@ -6594,7 +6594,7 @@ extension MusicHomeView {
             return
         }
         // A=[b0,b1,b2] B=[b3]: 前 2 行 (b0,b1) 搬走, 终态 A=1 B=3——与
-        // performMove 的 add+remove 契约逐曲对齐。
+        // confirm(transfer) 的 add+remove 契约逐曲对齐。
         LocalPlaylistStore.create(sourceName)
         LocalPlaylistStore.append(bvids: [seedBvids[0], seedBvids[1], seedBvids[2]], name: sourceName)
         LocalPlaylistStore.create(targetName)
@@ -6616,7 +6616,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("201-playlist-move") { cont.resume() }
         }
-        // 拍2: fire 消费走与移动按钮同一 performMove——add 目标歌单 +
+        // 拍2: fire 消费走 PlaylistPicker confirm(transfer)——add 目标歌单 +
         // remove 源歌单 (移动不复制), sheet dismiss 后 A 详情就地少 2 行
         // 即回执 (不再弹 toast, 有镜像写操作两级原则)。
         player.harnessPlaylistMoveFire = true
@@ -6650,7 +6650,7 @@ extension MusicHomeView {
     }
 
     /// 202-playlist-add (feat 202) 尾窗: 201 承接链尾。同构 move probe,
-    /// 但 seed B 为空歌单且 fire 走 performAdd (只加不删)——终态 A=3/
+    /// 但 seed B 为空歌单且 fire 走 confirm(transfer) 只加不删——终态 A=3/
     /// B=2 对照 move 的 A=1/B=3, 复制语义由计数判据独证。park 路径照
     /// 201 契约自终结 (restored marker 照写, done.txt 仍由本函数收尾)。
     func runPlaylistAddProbe() async {
@@ -6685,7 +6685,7 @@ extension MusicHomeView {
             return
         }
         // A=[b0,b1,b2] B=[]: 前 2 行 (b0,b1) 复制进 B, 终态 A=3 B=2——
-        // 与 performAdd 的只加不删契约逐曲对齐。
+        // 与只加不删的 confirm(transfer) 契约逐曲对齐。
         LocalPlaylistStore.create(sourceName)
         LocalPlaylistStore.append(bvids: seedBvids, name: sourceName)
         LocalPlaylistStore.create(targetName)
@@ -6706,7 +6706,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("202-playlist-add") { cont.resume() }
         }
-        // 拍2: fire 消费走与添加按钮同一 performAdd——只加目标歌单不删
+        // 拍2: fire 消费走 PlaylistPicker confirm(transfer)——只加目标歌单不删
         // 源, sheet dismiss 后 A 详情保持 3 行且 B=2 即回执 (appendToast
         // 有镜像写操作两级原则, 以状态计数为反馈不依赖 toast)。
         player.harnessPlaylistCopyFire = true
@@ -13662,7 +13662,7 @@ extension MusicHomeView {
     /// finishSmoke 单点兜底移交 340 (337/338 混合样板镜像窗)。双门等 338
     /// restored marker; 种子走 337/338 同款曲库字母种子锚行 BV1FT30HLetterA0
     /// (libraryTrack(bvid:cid:) 免网络命中, 点赞镜像/队列/字母快照三还原)。
-    /// 拍1 直呼菜单 label 同款动作证接线形状 (LibraryRowButton contextMenu
+    /// 拍1 直呼菜单 label 同款动作证接线形状 (曲目行 contextMenu
     /// 339 新增面): presentPlaylistPicker (.toggle 同款新挂宿主——337 已挂
     /// LibraryView 死接线门族第二成员, 本窗复用)、appendToQueue (行菜单
     /// 「加入队列」同款)、点赞 toggleLike 逐字同款 on/off; Menu 无程序化
