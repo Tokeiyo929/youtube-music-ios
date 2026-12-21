@@ -1479,7 +1479,12 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { queueShuffleProbe() }
     /// own marker→ack→restore window from inside the probe body, so they
     /// need these two primitives without threading a second closure through
     /// the whole injection chain.
-    static func waitForAck(_ name: String, mode: String = "smoke", retries: Int = 240, then run: @escaping () -> Void) {
+    /// Default budget 960×0.25s = 240s (CI 50718208636): a parallel tail
+    /// family can leave ~10 markers pending at once, growing one runner
+    /// pass past 60s; the old 60s default expired mid-pass and fail-opened
+    /// chains before done.txt, stranding markers unphotographed. Deep
+    /// anchors keep passing their own larger retries (7200).
+    static func waitForAck(_ name: String, mode: String = "smoke", retries: Int = 960, then run: @escaping () -> Void) {
         let path = directory(mode: mode).appendingPathComponent("ack-\(name)").path
         if FileManager.default.fileExists(atPath: path) || retries <= 0 {
             if retries <= 0 {
@@ -1501,7 +1506,7 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { queueShuffleProbe() }
     /// through this helper: the ack orders the screenshot, the restored
     /// marker orders the state. The runner only scans whitelisted marker
     /// names, so "-restored" files are never photographed or acked.
-    static func waitForMarker(_ name: String, mode: String = "smoke", retries: Int = 240, then run: @escaping () -> Void) {
+    static func waitForMarker(_ name: String, mode: String = "smoke", retries: Int = 960, then run: @escaping () -> Void) {
         let path = directory(mode: mode).appendingPathComponent("now-\(name)").path
         if FileManager.default.fileExists(atPath: path) || retries <= 0 {
             if retries <= 0 {
