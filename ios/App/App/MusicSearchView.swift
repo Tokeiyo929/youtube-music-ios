@@ -11,164 +11,6 @@ private enum MusicSearchKind: Hashable, CaseIterable {
     var label: String { self == .videos ? "视频" : "UP主" }
 }
 
-/// Keep the selected part when following a shared video or a b23 redirect.
-struct SearchVideoLink {
-    let bvid: String
-    let page: Int?
-    let startAt: Double?
-
-    init?(_ text: String) {
-        guard let id = BiliVideoLinkProbe.detect(text),
-              let match = text.range(of: id) else { return nil }
-        bvid = id
-        let suffix = text[match.lowerBound...].prefix { $0.isASCII && !$0.isWhitespace }
-        guard let url = URL(string: String(suffix)) else { return nil }
-        (page, startAt) = TrackLink.position(in: url)
-    }
-
-    static func resolve(_ code: String, session: URLSession = .shared) async throws -> SearchVideoLink {
-        #if DEBUG
-        if let injected = TestHarness.harnessShortCodeRedirect?[code], let link = SearchVideoLink(injected) {
-            return link
-        }
-        #endif
-        guard let url = URL(string: "https://b23.tv/\(code)") else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.setValue(BiliDirectClient.browserUA, forHTTPHeaderField: "User-Agent")
-        let (_, response) = try await session.data(for: request)
-        guard let final = response.url, let link = SearchVideoLink(final.absoluteString) else {
-            throw URLError(.badURL)
-        }
-        return link
-    }
-}
-
-enum SearchVideoAction {
-    case open, next, append, download
-    case save(@MainActor ([DemoTrack]) -> Void)
-}
-
-/// Each page owns one pending navigation. Explicit queue and download
-/// commands run independently of subsequent taps.
-@MainActor
-final class VideoLookup {
-    private var request: Task<[BiliPage], Never>?
-
-    func cancel() {
-        request?.cancel()
-        request = nil
-    }
-
-    func pages(for bvid: String, using player: MusicPlayerModel, action: SearchVideoAction,
-               cached: [BiliPage]? = nil) async -> [BiliPage]? {
-        switch action {
-        case .next, .append, .download:
-            if let cached { return cached }
-            return (try? await player.videoPages(bvid)) ?? []
-        case .open, .save:
-            cancel()
-            if let cached { return cached }
-            let selection = player.trackSelection
-            let task = Task { (try? await player.videoPages(bvid)) ?? [] }
-            request = task
-            let pages = await task.value
-            guard !task.isCancelled else { return nil }
-            request = nil
-            if case .open = action, selection != player.trackSelection { return nil }
-            return pages
-        }
-    }
-
-    func resolve(_ item: BiliSearchItem, using player: MusicPlayerModel, action: SearchVideoAction,
-                 fallbackCID: UInt64? = nil, showPages: ((PagesSheetData) -> Void)? = nil) async {
-        guard let pages = await pages(for: item.bvid, using: player, action: action) else { return }
-        await player.handleVideo(item, pages: pages, fallbackCID: fallbackCID, action: action, showPages: showPages)
-    }
-}
-
-extension MusicPlayerModel {
-    func videoPages(_ bvid: String) async throws -> [BiliPage] {
-        #if DEBUG
-        if let injected = TestHarness.harnessOffsitePageList?[bvid] {
-            return MusicService.PlayingArchive(detail: nil, pages: injected).pages
-        }
-        #endif
-        let pages: [BiliPage]
-        if bvid == track.bvid, let existing = playingArchive?.pages, !existing.isEmpty {
-            pages = existing
-        } else {
-            pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
-        }
-        return MusicService.PlayingArchive(detail: nil, pages: pages).pages
-    }
-
-    func handleVideo(_ item: BiliSearchItem, pages: [BiliPage], fallbackCID: UInt64?,
-                     action: SearchVideoAction, link: SearchVideoLink? = nil,
-                     showPages: ((PagesSheetData) -> Void)? = nil) async {
-        guard !Task.isCancelled else { return }
-        if pages.count > 1 {
-            let sheet = PagesSheetData(bvid: item.bvid, title: item.title, author: item.author,
-                                       pic: item.pic, pages: pages)
-            switch action {
-            case .open:
-                if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
-                    await playTracks(sheet.tracks(using: self), startingAt: index,
-                                    keepCurrentItem: true, origin: sheet.title, startAt: link?.startAt)
-                } else if let showPages {
-                    showPages(sheet)
-                } else {
-                    presentedSheet = .pages(sheet)
-                }
-            case .next:
-                appendToQueue(sheet.tracks(using: self), next: true)
-            case .append:
-                appendToQueue(sheet.tracks(using: self))
-            case .save(let save):
-                save(sheet.tracks(using: self))
-            case .download:
-                downloadTracks(sheet.tracks(using: self))
-            }
-            return
-        }
-
-        var resolved = pages.first?.cid ?? fallbackCID
-        if resolved == nil, case .open = action {
-            resolved = libraryTrack(bvid: item.bvid)?.cid ?? queue.first { $0.bvid == item.bvid }?.cid
-        }
-        guard let cid = resolved, cid != 0 else {
-            showAppendToast("无法加载这首歌")
-            return
-        }
-        await handleSong(item, cid: cid, action: action, link: link)
-    }
-
-    func handleSong(_ item: BiliSearchItem, cid: UInt64, page: Int? = nil,
-                    action: SearchVideoAction, link: SearchVideoLink? = nil) async {
-        switch action {
-        case .open:
-            if track.bvid == item.bvid, track.cid == cid {
-                if let link {
-                    if let seconds = link.startAt { seek(to: seconds) }
-                    remotePlay()
-                } else {
-                    togglePlayback()
-                }
-            } else {
-                await playSearchResult(item, knownCID: cid, startAt: link?.startAt)
-            }
-        case .next:
-            queueSearchResult(item, cid: cid, page: page, next: true)
-        case .append:
-            queueSearchResult(item, cid: cid, page: page, next: false)
-        case .save(let save):
-            save([searchTrack(item, cid: cid, page: page)])
-        case .download:
-            downloadTracks([searchTrack(item, cid: cid, page: page)])
-        }
-    }
-}
-
 private struct MusicSearchResults {
     var videos: [BiliSearchItem] = []
     var users: [BiliSearchUser] = []
@@ -377,7 +219,7 @@ struct MusicSearchView: View {
         }
     }
 
-    private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (SearchVideoAction) async -> Void {
+    private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (VideoAction) async -> Void {
         { action in
             fieldFocused = false
             let generation = searchGeneration
@@ -387,7 +229,7 @@ struct MusicSearchView: View {
             case .open, .save:
                 guard generation == searchGeneration, player.selectedTab == .search,
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
-            case .next, .append, .download:
+            case .enqueue, .download:
                 break
             }
             if generation == searchGeneration, !pages.isEmpty { pageLists[item.bvid] = pages }
@@ -1198,26 +1040,6 @@ struct SeasonDetailView: View {
 
 }
 
-struct PagesSheetData: Hashable {
-    let bvid: String
-    let title: String
-    let author: String
-    let pic: URL?
-    let pages: [BiliPage]
-
-    var entries: [BiliPlaylistEntry] {
-        pages.map { page in
-            let item = BiliSearchItem(bvid: bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
-                                      author: author, durationSeconds: page.seconds, pic: pic, play: 0)
-            return BiliPlaylistEntry(item: item, cid: page.cid, page: page.page)
-        }
-    }
-
-    @MainActor func tracks(using player: MusicPlayerModel) -> [DemoTrack] {
-        player.playlistTracks(entries)
-    }
-}
-
 struct PagesDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     let sheet: PagesSheetData
@@ -1800,41 +1622,6 @@ struct SpaceVideosView: View {
     }
 }
 
-struct VideoMenuActions: View {
-    @Environment(PlaylistPicker.self) private var picker
-    let item: BiliSearchItem
-    let track: DemoTrack?
-    let offersNext: Bool
-    var isQueued = false
-    let perform: (SearchVideoAction) -> Void
-
-    var body: some View {
-        if offersNext {
-            Button { perform(.next) } label: {
-                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-            }
-        }
-        Button {
-            perform(.save { tracks in
-                if tracks.count == 1, let song = tracks.first {
-                    picker.present(.toggle(item: song))
-                } else {
-                    picker.present(.add(tracks, onFinish: {}))
-                }
-            })
-        } label: {
-            Label("加入歌单", systemImage: "music.note.list")
-        }
-        Button { perform(.append) } label: {
-            Label(isQueued ? "已在队列" : "加入队列", systemImage: isQueued ? "checkmark" : "text.badge.plus")
-        }
-        .disabled(isQueued)
-        TrackFeedbackActions(bvid: item.bvid, track: track, title: item.title)
-        TrackDownloadButton(track: track) { perform(.download) }
-        TrackLinkActions(url: track?.bilibiliURL ?? TrackLink.url(for: item.bvid))
-    }
-}
-
 private struct RemoteTrackRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let item: BiliSearchItem
@@ -1846,7 +1633,7 @@ private struct RemoteTrackRow: View {
     var showsMenu = false
     var partCount: Int? = nil
     var onCurrentTap: (() -> Void)? = nil
-    var videoAction: ((SearchVideoAction) async -> Void)? = nil
+    var videoAction: ((VideoAction) async -> Void)? = nil
     var playlistRow: (isCurrent: Bool, isQueued: Bool, play: () -> Void)? = nil
 
     @State private var pending = false
@@ -1927,7 +1714,7 @@ private struct RemoteTrackRow: View {
                 .disabled(pending)
                 .accessibilityLabel("\(title)的更多操作")
             } else {
-                Button(action: { perform(.append) }) {
+                Button(action: { perform(.enqueue(next: false)) }) {
                     controlIcon(isQueued ? "checkmark" : "plus")
                 }
                 .buttonStyle(.borderless)
@@ -1951,7 +1738,7 @@ private struct RemoteTrackRow: View {
             .disabled(pending)
     }
 
-    private func perform(_ action: SearchVideoAction) {
+    private func perform(_ action: VideoAction) {
         guard !pending else { return }
         pending = true
         Task {

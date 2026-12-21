@@ -2499,31 +2499,6 @@ final class MusicPlayerModel {
         queue.firstIndex { $0.bvid == item.bvid && $0.cid != 0 && (cid == nil || cid == 0 || $0.cid == cid) }
     }
 
-    /// The track shape shared by both search-page actions (row tap plays,
-    /// plus-button queues). Search hits come from bilibili, not the
-    /// classified catalog — no badge until a real one exists.
-    static func searchTrack(_ item: BiliSearchItem, cid: UInt64) -> DemoTrack {
-        let sample = DemoTrack.bilibiliSample
-        return DemoTrack(
-            title: item.title,
-            artist: item.author,
-            artworkURL: item.pic ?? sample.artworkURL,
-            lyrics: [],
-            bilibiliURL: TrackLink.url(for: item.bvid),
-            bvid: item.bvid,
-            cid: cid,
-            duration: Double(item.durationSeconds),
-            version: "",
-            lyricsTranslation: []
-        )
-    }
-
-    func searchTrack(_ item: BiliSearchItem, cid: UInt64, page: Int?) -> DemoTrack {
-        var track = libraryTrack(bvid: item.bvid, cid: cid) ?? Self.searchTrack(item, cid: cid)
-        if let page, page > 0 { track.bilibiliURL = TrackLink.url(for: item.bvid, page: page) }
-        return track
-    }
-
     #if DEBUG
     var harnessQueueSearchHits: [BiliSearchItem]?
     #endif
@@ -5795,8 +5770,7 @@ final class MusicPlayerModel {
         }
         Task { [weak self] in
             guard let self else { return }
-            let pages = (try? await videoPages(hit.bvid)) ?? []
-            await handleVideo(hit, pages: pages, fallbackCID: nil, action: .append)
+            await appendVideo(hit)
             let queued = queue.contains(where: { $0.bvid == hit.bvid })
             print("HARNESS enqueue verdict: queued=\(queued) bvid=\(hit.bvid) queueCount=\(queue.count)"); fflush(stdout)
             note("search-hit \(queued ? "queued" : "missed") \(hit.bvid)")

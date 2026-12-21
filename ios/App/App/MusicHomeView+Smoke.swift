@@ -10248,7 +10248,7 @@ extension MusicHomeView {
         }
         // 拍2: handleVideo 同真路径接行——knownCID 走种子 cid 豁免
         // (免挂流契约), appendToQueue 落点使准入面清空 (mediaID 去重面)。
-        await player.handleVideo(hitFresh, pages: [], fallbackCID: 38935396652, action: .append)
+        await player.handleVideo(hitFresh, pages: [], fallbackCID: 38935396652, action: .enqueue(next: false))
         try? await Task.sleep(nanoseconds: 800_000_000)
         let admitted2 = PlaybackState.queueCatalogAddAdmissions(hits: hits, queue: player.queue)
         let ok2 = player.queue.count == 6 && admitted2.isEmpty

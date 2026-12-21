@@ -18,7 +18,7 @@ struct RelatedSongsView: View {
         .onDisappear { videoLookup.cancel() }
     }
 
-    private func perform(_ action: SearchVideoAction, on row: BiliRelatedRow) {
+    private func perform(_ action: VideoAction, on row: BiliRelatedRow) {
         let bvid = row.item.bvid
         pending.insert(bvid)
         Task {

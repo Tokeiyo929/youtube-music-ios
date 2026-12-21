@@ -121,8 +121,7 @@ struct QueueView: View {
             adding.insert(hit.bvid)
             Task {
                 defer { adding.remove(hit.bvid) }
-                let pages = (try? await player.videoPages(hit.bvid)) ?? []
-                await player.handleVideo(hit, pages: pages, fallbackCID: nil, action: .append)
+                await player.appendVideo(hit)
             }
         } label: {
             TrackActionLabel(title: hit.title, artist: hit.author, artwork: hit.pic,
