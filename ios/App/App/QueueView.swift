@@ -904,26 +904,7 @@ struct QueueRow: View {
                 Label("复制进度链接", systemImage: "link.circle.fill")
             }
         }
-        // 睡眠定时器 (YTM's Sleep Timer, the track menu's last row):
-        // the overflow menu's same duration choices, restarted per
-        // pick, with 播完本曲停止 riding along as the armed marker.
-        Menu {
-            ForEach(SleepTimer.choices, id: \.self) { minutes in
-                Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
-            }
-            if player.isStopAfterTrackArmed {
-                Button("播完本曲停止 ✓") { player.setStopAfterTrack(false) }
-            } else {
-                Button("播完本曲停止") { player.setStopAfterTrack(true) }
-            }
-            if player.isStopAfterQueueArmed {
-                Button("播完队列停止 ✓") { player.setStopAfterQueue(false) }
-            } else {
-                Button("播完队列停止") { player.setStopAfterQueue(true) }
-            }
-        } label: {
-            Label("睡眠定时器", systemImage: "moon.zzz")
-        }
+        SleepTimerMenu()
         // 删除 (YouTube Music's History-page row removal): only the
         // 最近播放 host passes this in — the row drops out of the
         // history record while the queue and its own play tally stay.

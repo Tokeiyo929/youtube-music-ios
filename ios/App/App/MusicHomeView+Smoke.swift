@@ -1227,7 +1227,7 @@ extension MusicHomeView {
         }, sleepTimerProbe: {
             // 244-sleeptimer (feat 244 睡眠定时器剩余时间) 尾窗: 243 移交链
             // 尾后的免挂流指示行窗——两拍武装面 (30 分钟 deadline / 播完本
-            // 曲旗) 各照一张指示行, 判据走 sleepArmedCaption 文案, 还原双
+            // 曲旗) 各照一张指示行, 判据走 SleepTimer.caption 文案, 还原双
             // 臂全摘。门走 243 restored marker。
             print("HARNESS sleepTimerProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSleepTimerProbe() }
@@ -8733,7 +8733,7 @@ extension MusicHomeView {
     }
 
     // 244-sleeptimer: 睡眠定时器剩余时间指示的净零探测——纯函数
-    // sleepArmedCaption 的两个武装面 (分钟制 deadline / 播完本曲旗)
+    // SleepTimer.caption 的两个武装面 (分钟制 deadline / 播完本曲旗)
     // 各拍一张指示行照, ceil 舍入让分钟数在窗口内稳定 (1799.5s→
     // "剩余 30 分钟"), 播完本曲旗内部清 deadline 的互斥语义由
     // caption2 一并钉; 指示行住播放页 upNextStrip 上方 (主视图常
@@ -8750,28 +8750,27 @@ extension MusicHomeView {
             try? await Task.sleep(nanoseconds: 800_000_000)
         }
         // 拍1: 武装 30 分钟定时器——deadline 分支文案 "剩余 30 分钟"。
-        player.setSleepTimer(minutes: 30)
+        player.setSleepTimer(.minutes(30))
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let caption1 = PlaybackState.sleepArmedCaption(deadline: player.sleepDeadline, stopAfterTrack: player.isStopAfterTrackArmed, now: Date())
+        let caption1 = player.sleepTimer.caption(at: Date())
         player.note("sleeptimer armed caption=" + (caption1 ?? "nil") + " expected=剩余 30 分钟")
         TestHarness.writeMarker(mode: "smoke", name: "244-sleeptimer")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("244-sleeptimer") { cont.resume() }
         }
         // 拍2: 播完本曲旗接管 (内部清 deadline)——旗分支文案钉。
-        player.setStopAfterTrack(true)
+        player.setSleepTimer(.afterTrack)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let caption2 = PlaybackState.sleepArmedCaption(deadline: player.sleepDeadline, stopAfterTrack: player.isStopAfterTrackArmed, now: Date())
+        let caption2 = player.sleepTimer.caption(at: Date())
         player.note("sleeptimer flag caption=" + (caption2 ?? "nil") + " expected=播完本曲停止")
         TestHarness.writeMarker(mode: "smoke", name: "244-sleeptimer-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("244-sleeptimer-2") { cont.resume() }
         }
         // 还原净零: 双臂全摘, deadline 归 nil, 指示行消失。
-        player.setStopAfterTrack(false)
-        player.setSleepTimer(minutes: nil)
+        player.setSleepTimer(.off)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let allRestored = player.sleepDeadline == nil && player.isStopAfterTrackArmed == false && !player.isSleepTimerArmed && player.presentedSheet == nil
+        let allRestored = player.sleepTimer == .off && player.presentedSheet == nil
         player.note("sleeptimer probe restored allRestored=" + String(allRestored) + " expected allRestored=true")
         TestHarness.writeMarker(mode: "smoke", name: "244-sleeptimer-restored")
         // 链尾 finishSmoke 已移交 245-playlist-batch (摘调用不是写注释
@@ -11097,7 +11096,7 @@ extension MusicHomeView {
     // 282-sleep-queue (feat 282 睡眠定时第三档播完队列停止) 尾窗:
     // 281 承接链尾。睡眠定时双拍净零 (同族 244-sleeptimer 样板):
     // 拍1 武装播完队列旗——第三臂文案 "播完队列停止" + deadline 归
-    // nil 互斥面 (_core setSleepTimer/setStopAfterTrack 已钉, 此窗钉
+    // nil 互斥面 (setSleepTimer 已钉, 此窗钉
     // 第三臂的武装方向); 拍2 分钟制定时器接管 (内部清旗)——caption
     // 回 "剩余 30 分钟" + 旗已摘的反向互斥面; 指示行住播放页
     // upNextStrip 上方 (主视图常驻, 免 sheet 呈现), 判据走 note 链。
@@ -11114,28 +11113,27 @@ extension MusicHomeView {
             try? await Task.sleep(nanoseconds: 800_000_000)
         }
         // 拍1: 武装播完队列旗——第三臂文案 + deadline 已被互斥清空。
-        player.setStopAfterQueue(true)
+        player.setSleepTimer(.afterQueue)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let caption1 = PlaybackState.sleepArmedCaption(deadline: player.sleepDeadline, stopAfterTrack: player.isStopAfterTrackArmed, stopAfterQueue: player.isStopAfterQueueArmed, now: Date())
-        player.note("sleepqueue armed caption=" + (caption1 ?? "nil") + " deadlineNil=" + String(player.sleepDeadline == nil) + " expected=播完队列停止 deadlineNil=true")
+        let caption1 = player.sleepTimer.caption(at: Date())
+        player.note("sleepqueue armed caption=" + (caption1 ?? "nil") + " deadlineNil=" + String(player.sleepTimer.deadline == nil) + " expected=播完队列停止 deadlineNil=true")
         TestHarness.writeMarker(mode: "smoke", name: "282-sleep-queue")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("282-sleep-queue") { cont.resume() }
         }
         // 拍2: 分钟制定时器接管 (内部清旗)——caption 回分钟面 + 旗已摘。
-        player.setSleepTimer(minutes: 30)
+        player.setSleepTimer(.minutes(30))
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let caption2 = PlaybackState.sleepArmedCaption(deadline: player.sleepDeadline, stopAfterTrack: player.isStopAfterTrackArmed, stopAfterQueue: player.isStopAfterQueueArmed, now: Date())
-        player.note("sleepqueue minutes caption=" + (caption2 ?? "nil") + " queueFlag=" + String(player.isStopAfterQueueArmed) + " expected=剩余 30 分钟 queueFlag=false")
+        let caption2 = player.sleepTimer.caption(at: Date())
+        player.note("sleepqueue minutes caption=" + (caption2 ?? "nil") + " queueFlag=" + String(player.sleepTimer == .afterQueue) + " expected=剩余 30 分钟 queueFlag=false")
         TestHarness.writeMarker(mode: "smoke", name: "282-sleep-queue-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("282-sleep-queue-2") { cont.resume() }
         }
         // 还原净零: 三臂全摘, deadline 归 nil, 指示行消失。
-        player.setSleepTimer(minutes: nil)
-        player.setStopAfterQueue(false)
+        player.setSleepTimer(.off)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let allRestored = player.sleepDeadline == nil && player.isStopAfterQueueArmed == false && !player.isSleepTimerArmed && player.presentedSheet == nil
+        let allRestored = player.sleepTimer == .off && player.presentedSheet == nil
         player.note("sleepqueue probe restored allRestored=" + String(allRestored) + " expected allRestored=true")
         TestHarness.writeMarker(mode: "smoke", name: "282-sleep-queue-restored")
         // 链尾移交 283-cache-meter (摘调用不是写注释, fa90ceb 判例)。

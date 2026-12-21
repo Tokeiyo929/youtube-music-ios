@@ -47,19 +47,37 @@ enum TrackVersion: String {
     }
 }
 
-/// Sleep timer mirrors YouTube Music's overflow-menu item: pick a duration
-/// or cancel, and the deadline pauses playback when it passes. Pure helpers
-/// so the core test layer can pin the choices and the countdown text.
-enum SleepTimer {
-    static let choices: [Double] = [15, 30, 60, 90] // minutes
+enum SleepTimer: Equatable {
+    case off
+    case until(Date)
+    case afterTrack
+    case afterQueue
 
-    /// "m:ss" remaining, nil once expired or unset. Rounds up so a fresh
-    /// timer reads its full duration ("15:00", not "14:59").
-    static func remainingText(deadline: Date?, now: Date) -> String? {
-        guard let deadline else { return nil }
-        let seconds = deadline.timeIntervalSince(now).rounded(.up)
-        guard seconds > 0, seconds.isFinite else { return nil }
-        return PlaybackState.clockText(seconds)
+    static let choices = [15, 30, 60, 90]
+    static let fadeSpan: TimeInterval = 30
+
+    static func minutes(_ minutes: Int) -> Self {
+        .until(Date().addingTimeInterval(TimeInterval(minutes * 60)))
+    }
+
+    var deadline: Date? {
+        if case let .until(date) = self { return date }
+        return nil
+    }
+
+    func stopsAtTrackEnd(next: Int?) -> Bool {
+        self == .afterTrack || (self == .afterQueue && next == nil)
+    }
+
+    func caption(at now: Date) -> String? {
+        switch self {
+        case .off: return nil
+        case .afterTrack: return "播完本曲停止"
+        case .afterQueue: return "播完队列停止"
+        case .until(let date):
+            let remaining = date.timeIntervalSince(now)
+            return remaining > 0 ? "剩余 \(Int(ceil(remaining / 60))) 分钟" : "即将停止"
+        }
     }
 }
 
@@ -922,37 +940,6 @@ struct PlaybackState {
         let trimmed = (origin ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return "来自 \(trimmed)"
-    }
-
-    /// Sleep-timer fade span: the loudness starts ramping down this many
-    /// seconds before the deadline.
-    static let sleepFadeSpan: Double = 30
-
-    /// Sleep-timer armed caption (feat 244): the text the player bar shows
-    /// next to the moon while the timer runs. The minute-based timer rounds
-    /// the remaining time up so the caption stays stable for a whole
-    /// minute; a deadline that already passed but whose tick has not fired
-    /// yet (suspended app catching up) says 即将停止; the 播完本曲 arm has
-    /// its own wording; the feat 282 播完队列 arm likewise; nothing armed
-    /// shows nothing. Pure so the core test layer pins the wording.
-    static func sleepArmedCaption(deadline: Date?, stopAfterTrack: Bool, stopAfterQueue: Bool = false, now: Date) -> String? {
-        if let deadline {
-            let remaining = deadline.timeIntervalSince(now)
-            if remaining > 0 { return "剩余 \(Int(ceil(remaining / 60))) 分钟" }
-            return "即将停止"
-        }
-        if stopAfterTrack { return "播完本曲停止" }
-        if stopAfterQueue { return "播完队列停止" }
-        return nil
-    }
-
-    /// feat 282 播完队列 arm's firing rule: it only stops playback when
-    /// the queue has truly run out. Loop modes never exhaust the queue —
-    /// repeat-one circles the current track and repeat-all wraps around —
-    /// so the flag simply stays armed while a loop mode runs. Pure so the
-    /// core test layer pins the decision without a player stack.
-    static func stopAfterQueueFires(repeatMode: RepeatMode, hasNext: Bool) -> Bool {
-        repeatMode == .off && !hasNext
     }
 
     /// feat 283 缓存用量仪表: YTM Downloads 页的用量面 —「已用 X / 上限 Y」

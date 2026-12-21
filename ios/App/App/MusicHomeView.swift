@@ -322,26 +322,7 @@ struct MusicHomeView: View {
                 .disabled(cached || downloading)
             }
             Section {
-                Menu {
-                    ForEach(SleepTimer.choices, id: \.self) { minutes in
-                        Button("\(Int(minutes)) 分钟") { player.setSleepTimer(minutes: minutes) }
-                    }
-                    Button("播完本曲停止", systemImage: player.isStopAfterTrackArmed ? "checkmark" : "stop.circle") {
-                        player.setStopAfterTrack(!player.isStopAfterTrackArmed)
-                    }
-                    Button("播完队列停止", systemImage: player.isStopAfterQueueArmed ? "checkmark" : "stop.circle") {
-                        player.setStopAfterQueue(!player.isStopAfterQueueArmed)
-                    }
-                    if player.isSleepTimerArmed {
-                        Button("关闭定时器") {
-                            player.setSleepTimer(minutes: nil)
-                            player.setStopAfterTrack(false)
-                            player.setStopAfterQueue(false)
-                        }
-                    }
-                } label: {
-                    Label("睡眠定时器", systemImage: player.isSleepTimerArmed ? "moon.zzz.fill" : "moon.zzz")
-                }
+                    SleepTimerMenu()
             }
             Section {
                 Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
@@ -931,20 +912,7 @@ struct MusicHomeView: View {
                         Text(item.title)
                             .lineLimit(1)
                     }
-                    if player.isSleepTimerArmed {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let caption = PlaybackState.sleepArmedCaption(
-                                deadline: player.sleepDeadline,
-                                stopAfterTrack: player.isStopAfterTrackArmed,
-                                stopAfterQueue: player.isStopAfterQueueArmed,
-                                now: context.date)
-                            HStack(spacing: 4) {
-                                Image(systemName: "moon.zzz")
-                                    .accessibilityLabel("睡眠定时器已开启" + (caption.map { " " + $0 } ?? ""))
-                                Text(caption ?? "")
-                            }
-                        }
-                    }
+                    SleepTimerLabel(timer: player.sleepTimer)
                 }
                 .font(.footnote)
                 .foregroundStyle(PlayerStyle.muted)

@@ -413,6 +413,54 @@ private struct MiniPlayerProgress: View {
     }
 }
 
+struct SleepTimerMenu: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        let timer = player.sleepTimer
+        Menu {
+            ForEach(SleepTimer.choices, id: \.self) { minutes in
+                Button("\(minutes) 分钟") { player.setSleepTimer(.minutes(minutes)) }
+            }
+            Button("播完本曲停止", systemImage: timer == .afterTrack ? "checkmark" : "stop.circle") {
+                player.setSleepTimer(timer == .afterTrack ? .off : .afterTrack)
+            }
+            Button("播完队列停止", systemImage: timer == .afterQueue ? "checkmark" : "stop.circle") {
+                player.setSleepTimer(timer == .afterQueue ? .off : .afterQueue)
+            }
+            if timer != .off {
+                Button("关闭定时器") { player.setSleepTimer(.off) }
+            }
+        } label: {
+            Label("睡眠定时器", systemImage: timer == .off ? "moon.zzz" : "moon.zzz.fill")
+        }
+    }
+}
+
+struct SleepTimerLabel: View {
+    let timer: SleepTimer
+
+    var body: some View {
+        if let deadline = timer.deadline {
+            let start = deadline.addingTimeInterval(-ceil(deadline.timeIntervalSinceNow / 60) * 60)
+            TimelineView(.periodic(from: start, by: 60)) { context in
+                label(at: context.date)
+            }
+        } else {
+            label(at: .now)
+        }
+    }
+
+    @ViewBuilder
+    private func label(at date: Date) -> some View {
+        if let caption = timer.caption(at: date) {
+            Label(caption, systemImage: "moon.zzz")
+                .labelStyle(.titleAndIcon)
+                .accessibilityLabel("睡眠定时器已开启 " + caption)
+        }
+    }
+}
+
 struct PlayerPreferencesView: View {
     private enum Destination: String, Identifiable {
         case cache, recap

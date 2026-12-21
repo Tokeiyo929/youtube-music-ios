@@ -1668,25 +1668,27 @@ struct CorePlaybackTests {
         precondition(PlaybackState.moved(queue, from: [9], to: 0) == queue)
     }
 
-    /// Sleep timer (SleepTimer.remainingText): "m:ss" rounded up so a fresh
-    /// timer reads its full duration, nil once the deadline passes, and nil
-    /// when no timer is set.
     static func sleepTimerChecks() {
-        let base = Date(timeIntervalSince1970: 0)
-        precondition(SleepTimer.remainingText(deadline: nil, now: base) == nil, "no deadline means no countdown")
-        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(15 * 60), now: base) == "15:00", "a fresh timer reads its full duration")
-        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(90), now: base) == "1:30", "90 seconds reads m:ss")
-        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(5.4), now: base) == "0:06", "sub-second remainders round up")
-        precondition(SleepTimer.remainingText(deadline: base, now: base) == nil, "an expired deadline drops the countdown")
-        precondition(SleepTimer.remainingText(deadline: base.addingTimeInterval(-60), now: base) == nil, "a past deadline drops the countdown")
-        precondition(SleepTimer.choices == [15, 30, 60, 90], "the menu offers YouTube Music's four durations")
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        precondition(SleepTimer.choices == [15, 30, 60, 90])
+        precondition(SleepTimer.off.caption(at: now) == nil)
+        precondition(SleepTimer.afterTrack.caption(at: now) == "播完本曲停止")
+        precondition(SleepTimer.afterQueue.caption(at: now) == "播完队列停止")
+        for (remaining, expected) in [(1800.0, "剩余 30 分钟"), (1799.5, "剩余 30 分钟"),
+                                      (61, "剩余 2 分钟"), (0.5, "剩余 1 分钟"),
+                                      (0, "即将停止"), (-90, "即将停止")] {
+            let deadline = now.addingTimeInterval(remaining)
+            let timer = SleepTimer.until(deadline)
+            precondition(timer.deadline == deadline)
+            precondition(timer.caption(at: now) == expected)
+        }
     }
 
     /// Sleep-timer fade: full loudness outside the fade span, a linear ramp
     /// across it, silence at (and past) the deadline, and a zero span that
     /// never fades at all.
     static func sleepFadeChecks() {
-        let span = PlaybackState.sleepFadeSpan
+        let span = SleepTimer.fadeSpan
         precondition(span == 30, "the fade spans the timer's last half minute")
         precondition(PlaybackState.fadeVolume(secondsRemaining: 120, fadeSpan: span) == 1, "outside the fade span loudness stays full")
         precondition(abs(PlaybackState.fadeVolume(secondsRemaining: 15, fadeSpan: span) - 0.5) < 0.001, "half the span left means half loudness")
@@ -1694,36 +1696,17 @@ struct CorePlaybackTests {
         precondition(PlaybackState.fadeVolume(secondsRemaining: 0, fadeSpan: span) == 0, "the deadline itself is silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: -5, fadeSpan: span) == 0, "a past deadline stays silent")
         precondition(PlaybackState.fadeVolume(secondsRemaining: 5, fadeSpan: 0) == 1, "a zero span never fades")
-        // feat 244 armed caption: the wording rounds the remaining time up
-        // to a stable whole minute, a passed-but-unticked deadline says
-        // 即将停止, the 播完本曲 arm has its own wording, nothing armed
-        // shows nothing, and the minute timer's wording wins over the
-        // stop-after flag.
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: false, now: now) == nil, "nothing armed shows no caption")
-        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: true, now: now) == "播完本曲停止", "the stop-after arm shows its own wording")
-        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(1800), stopAfterTrack: false, now: now) == "剩余 30 分钟", "a 30-minute deadline reads 30 whole minutes")
-        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(1799.5), stopAfterTrack: false, now: now) == "剩余 30 分钟", "rounding keeps the caption stable inside the minute")
-        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(61), stopAfterTrack: false, now: now) == "剩余 2 分钟", "61 seconds rounds up to two minutes")
-        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(0.5), stopAfterTrack: false, now: now) == "剩余 1 分钟", "half a minute still reads one minute")
-        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(0), stopAfterTrack: false, now: now) == "即将停止", "a deadline already at now says the firing is imminent")
-        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(-90), stopAfterTrack: false, now: now) == "即将停止", "a passed deadline the tick has not caught up with says imminent")
-        precondition(PlaybackState.sleepArmedCaption(deadline: now.addingTimeInterval(600), stopAfterTrack: true, now: now) == "剩余 10 分钟", "the minute timer's caption wins over the stop-after flag")
-        // feat 282 播完队列 arm's caption: its own wording, priority below
-        // the stop-after track flag (checked above at the deadline level).
-        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: false, stopAfterQueue: true, now: now) == "播完队列停止", "the stop-after queue arm shows its own wording")
-        precondition(PlaybackState.sleepArmedCaption(deadline: nil, stopAfterTrack: true, stopAfterQueue: true, now: now) == "播完本曲停止", "the stop-after track flag outranks the queue flag")
     }
 
-    /// feat 282 播完队列 arm's firing rule: only the exhausted repeat-off
-    /// shape stops playback. Every loop-mode or has-more neighbor stays
-    /// quiet — the boundary values are enumerated one per shape so no
-    /// single pin can hide a flipped branch.
     static func stopAfterQueueFiresChecks() {
-        precondition(PlaybackState.stopAfterQueueFires(repeatMode: .off, hasNext: false), "the exhausted repeat-off queue is the firing shape")
-        precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .off, hasNext: true), "a queue with more rows keeps playing")
-        precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .one, hasNext: false), "repeat one never exhausts the queue")
-        precondition(!PlaybackState.stopAfterQueueFires(repeatMode: .all, hasNext: false), "repeat all wraps instead of exhausting")
+        let queue = QueueOrder(count: 3, current: 1, shuffled: [2, 0, 1])
+        let timer = SleepTimer.afterQueue
+        precondition(timer.stopsAtTrackEnd(next: queue.automaticNext(.off)))
+        precondition(!timer.stopsAtTrackEnd(next: queue.automaticNext(.all)))
+        precondition(!timer.stopsAtTrackEnd(next: queue.automaticNext(.one)))
+        precondition(!timer.stopsAtTrackEnd(next: 0))
+        precondition(SleepTimer.afterTrack.stopsAtTrackEnd(next: queue.automaticNext(.one)))
+        precondition(!SleepTimer.off.stopsAtTrackEnd(next: nil))
     }
 
     /// feat 283 缓存用量仪表: the ratio's boundary shapes are enumerated one

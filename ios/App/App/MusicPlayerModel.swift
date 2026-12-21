@@ -823,8 +823,8 @@ final class MusicPlayerModel {
 
     private func failPlayback() {
         if restorePreviousMode() { return }
-        let shouldAdvance = isPlaying && pathIsAvailable && !isStopAfterTrackArmed
-        let resumeOnRecovery = isNetworkResumeOn && !pathIsAvailable && !isStopAfterTrackArmed
+        let shouldAdvance = isPlaying && pathIsAvailable && sleepTimer != .afterTrack
+        let resumeOnRecovery = isNetworkResumeOn && !pathIsAvailable && sleepTimer != .afterTrack
         if isPlaying { pausePlayback(resumeOn: resumeOnRecovery ? .network : nil) }
         isResolveFailed = true
         guard shouldAdvance else { return }
@@ -1344,8 +1344,7 @@ final class MusicPlayerModel {
         pendingPlayback = nil
         if shuffle != isShuffle { LocalPlaybackModeStore.save(shuffle: shuffle) }
         replaceQueue(with: rows, at: index, shuffle: shuffle, order: order)
-        radioLoad?.task.cancel()
-        radioLoad = nil
+        cancelRadioLoad()
         setRadioSeed(nil)
         queueOrigin = origin
         LocalQueueStore.saveOrigin(origin)
@@ -1374,7 +1373,7 @@ final class MusicPlayerModel {
     func playCount(for bvid: String) -> Int { playCounts[bvid] ?? 0 }
 
     var upcomingIndex: Int? {
-        guard !isStopAfterTrackArmed else { return nil }
+        guard sleepTimer != .afterTrack else { return nil }
         return playbackOrder.automaticNext(repeatMode)
     }
 
@@ -3592,9 +3591,8 @@ final class MusicPlayerModel {
         let fadeIn = trackFade == .falling
         pausePlayback(atEnd: true)
         countedSelection = nil
-        if isStopAfterTrackArmed {
-            isStopAfterTrackArmed = false
-            note("stopped after track")
+        if sleepTimer.stopsAtTrackEnd(next: playbackOrder.automaticNext(repeatMode)) {
+            setSleepTimer(.off)
             return
         }
         if repeatMode == .one {
@@ -3624,50 +3622,18 @@ final class MusicPlayerModel {
                 return
             }
             guard progress >= 1 else { return }
-            if let next = playbackOrder.automaticNext(repeatMode) {
-                await play(at: next, fadeIn: fadeIn)
-            } else if isStopAfterQueueArmed,
-                      PlaybackState.stopAfterQueueFires(repeatMode: repeatMode, hasNext: false) {
-                // feat 282 播完队列: 自动推进真的到头即停, 电台不再续
-                // (InnerTune 的 stop when queue ends 压制 endless queue)。
-                // 本分支只在 automaticNext 返 nil 后可达 = repeat .off 且
-                // 无下曲, 故 hasNext 恒 false (注释背书, 非硬编码猜测);
-                // repeat .one 在 handleTrackEnd 早退, .all 在 repeatAdvance
-                // 内回环, 都到不了这里。
-                isStopAfterQueueArmed = false
-                note("stopped after queue")
-            } else if isRadioOn, repeatMode == .off {
+            var next = playbackOrder.automaticNext(repeatMode)
+            if next == nil && isRadioOn {
                 await extendQueueWithRadio()
-                guard pendingPlayback == request, progress >= 1, isRadioOn, repeatMode == .off,
-                      let next = playbackOrder.automaticNext(.off) else { return }
+                guard pendingPlayback == request, progress >= 1, isRadioOn, repeatMode == .off else { return }
+                next = playbackOrder.automaticNext(.off)
+            }
+            // The user can change the timer while recommendations load.
+            if sleepTimer.stopsAtTrackEnd(next: next) {
+                setSleepTimer(.off)
+            } else if let next {
                 await play(at: next, fadeIn: fadeIn)
             }
-        }
-    }
-
-    // MARK: 自动连播
-
-    private func setRadioSeed(_ title: String?) {
-        guard title != radioSeedTitle else { return }
-        radioSeedTitle = title
-        LocalRadioStore.saveSeedTitle(title)
-    }
-
-    func setRadio(on: Bool) {
-        guard isRadioOn != on else { return }
-        isRadioOn = on
-        LocalRadioStore.save(on)
-        note("radio \(on ? "on" : "off")")
-        if on {
-            let revision = queueRevision
-            Task {
-                guard queueRevision == revision else { return }
-                await extendQueueWithRadio()
-            }
-        } else {
-            radioLoad?.task.cancel()
-            radioLoad = nil
-            setRadioSeed(nil)
         }
     }
 
@@ -3692,8 +3658,38 @@ final class MusicPlayerModel {
         note("appearance \(option.label)")
     }
 
+    // MARK: 自动连播
+
+    private func setRadioSeed(_ title: String?) {
+        guard title != radioSeedTitle else { return }
+        radioSeedTitle = title
+        LocalRadioStore.saveSeedTitle(title)
+    }
+
+    func setRadio(on: Bool) {
+        guard isRadioOn != on else { return }
+        isRadioOn = on
+        LocalRadioStore.save(on)
+        note("radio \(on ? "on" : "off")")
+        if on {
+            let revision = queueRevision
+            Task {
+                guard queueRevision == revision else { return }
+                await extendQueueWithRadio()
+            }
+        } else {
+            cancelRadioLoad()
+            setRadioSeed(nil)
+        }
+    }
+
+    private func cancelRadioLoad() {
+        radioLoad?.task.cancel()
+        radioLoad = nil
+    }
+
     private func extendQueueWithRadio() async {
-        guard isRadioOn else { return }
+        guard isRadioOn, sleepTimer != .afterQueue else { return }
         let revision = queueRevision
         if let radioLoad, radioLoad.revision == revision {
             await radioLoad.task.value
@@ -5296,87 +5292,35 @@ final class MusicPlayerModel {
 
     // MARK: Sleep timer (YouTube Music's overflow menu)
 
-    private(set) var sleepDeadline: Date? {
-        didSet { syncPlayerVolume() }
-    }
-    private var sleepTimer: Timer?
-    /// Bilibili's 播完本曲 option: no fixed deadline, playback pauses when
-    /// the current track ends instead of advancing. Mutually exclusive with
-    /// the minute-based timer — arming one disarms the other.
-    private(set) var isStopAfterTrackArmed = false
+    private(set) var sleepTimer: SleepTimer = .off
+    @ObservationIgnored private var sleepTicker: Timer?
 
-    /// feat 282 InnerTune's end-of-queue option: no fixed deadline, playback
-    /// pauses when the queue truly runs out (repeat-off, no next track).
-    /// Mutually exclusive with the other two arms; loop modes never fire it,
-    /// the flag just rides along.
-    private(set) var isStopAfterQueueArmed = false
+    func setSleepTimer(_ timer: SleepTimer) {
+        sleepTicker?.invalidate()
+        sleepTicker = nil
+        sleepTimer = timer
+        syncPlayerVolume()
 
-    /// Arms (minutes > 0) or cancels (nil) the sleep timer. The final
-    /// `sleepFadeSpan` seconds fade the players to silence before the
-    /// deadline pauses playback, matching YouTube Music's sleep timer; the
-    /// persisted loudness never records the ramp-down.
-    func setSleepTimer(minutes: Double?) {
-        sleepTimer?.invalidate()
-        sleepTimer = nil
-        if minutes != nil, isStopAfterTrackArmed {
-            isStopAfterTrackArmed = false
+        if timer == .afterQueue {
+            cancelRadioLoad()
         }
-        if minutes != nil, isStopAfterQueueArmed {
-            isStopAfterQueueArmed = false
+        guard let deadline = timer.deadline else { return }
+        // Only the final fade needs per-second volume changes.
+        let ticker = Timer(fire: deadline.addingTimeInterval(-SleepTimer.fadeSpan),
+                           interval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if deadline <= Date() {
+                    self.remotePause()
+                    self.setSleepTimer(.off)
+                    self.note("sleep timer fired")
+                } else {
+                    self.syncPlayerVolume()
+                }
+            }
         }
-        guard let minutes, minutes > 0 else {
-            guard sleepDeadline != nil else { return }
-            sleepDeadline = nil
-            note("sleep timer off")
-            return
-        }
-        sleepDeadline = Date().addingTimeInterval(minutes * 60)
-        note("sleep timer \(Int(minutes))m")
-        // Ticking instead of a one-shot: the fade needs a per-second hook
-        // anyway, and a suspended app catches up on a missed deadline here.
-        sleepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.sleepTick() }
-        }
-    }
-
-    private func sleepTick() {
-        guard let remaining = sleepDeadline?.timeIntervalSinceNow else { return }
-        if remaining <= 0 {
-            remotePause()
-            setSleepTimer(minutes: nil)
-            note("sleep timer fired")
-        } else if remaining <= PlaybackState.sleepFadeSpan {
-            syncPlayerVolume()
-        }
-    }
-
-    /// The 播完本曲 arm/cancel; true pauses at this track's natural end.
-    func setStopAfterTrack(_ on: Bool) {
-        guard isStopAfterTrackArmed != on else { return }
-        isStopAfterTrackArmed = on
-        if on {
-            setSleepTimer(minutes: nil)
-            if isStopAfterQueueArmed { isStopAfterQueueArmed = false }
-        }
-        note(on ? "stop after track" : "stop-after off")
-    }
-
-    /// feat 282 InnerTune's 播完队列 arm/cancel; true pauses when the queue
-    /// truly runs out. Arming disarms the other two arms.
-    func setStopAfterQueue(_ on: Bool) {
-        guard isStopAfterQueueArmed != on else { return }
-        isStopAfterQueueArmed = on
-        if on {
-            setSleepTimer(minutes: nil)
-            if isStopAfterTrackArmed { isStopAfterTrackArmed = false }
-        }
-        note(on ? "stop after queue" : "stop-after queue off")
-    }
-
-    /// Menu-side readiness: the 关闭 entry only appears while a timer or
-    /// one of the stop-after flags runs.
-    var isSleepTimerArmed: Bool {
-        sleepDeadline != nil || isStopAfterTrackArmed || isStopAfterQueueArmed
+        sleepTicker = ticker
+        RunLoop.main.add(ticker, forMode: .common)
     }
 
     private let playbackClock = PlaybackClock()
@@ -5428,8 +5372,8 @@ final class MusicPlayerModel {
         case .rising: transition = PlaybackState.crossfadeInVolume(secondsElapsed: elapsedSeconds, span: crossfadeSeconds)
         case .falling: transition = PlaybackState.fadeVolume(secondsRemaining: duration - elapsedSeconds, fadeSpan: crossfadeSeconds)
         }
-        let sleep = sleepDeadline.map {
-            PlaybackState.fadeVolume(secondsRemaining: $0.timeIntervalSinceNow, fadeSpan: PlaybackState.sleepFadeSpan)
+        let sleep = sleepTimer.deadline.map {
+            PlaybackState.fadeVolume(secondsRemaining: $0.timeIntervalSinceNow, fadeSpan: SleepTimer.fadeSpan)
         } ?? 1
         // feat 265: 静音在咽喉乘零——volume 属性保持滑条真值, ramp 曲线
         // (transition/sleep 乘数) 与响度增益零接触。
@@ -7966,7 +7910,7 @@ extension MusicPlayerModel {
         prepareTrack(queue[0])
         repeatMode = .one
         replaceItem(AVPlayerItem(url: url), for: .audio)
-        setStopAfterTrack(true)
+        setSleepTimer(.afterTrack)
         startPlayback()
         // Same stalled-audio-pipeline rescue as check 3. The fresh item
         // here has not loaded yet, so first wait for readiness (duration
@@ -7991,8 +7935,8 @@ extension MusicPlayerModel {
             seek(to: duration)
         }
         guard await waitForPlaybackCheck({ !self.isPlaying && self.progress == 1 }, iterations: 300),
-              !isStopAfterTrackArmed, track.mediaID == fixture[0].mediaID else {
-            print("AUTOTEST stop-after-track did not take priority over repeat one (track=\(track.bvid), progress=\(progress), isPlaying=\(isPlaying), armed=\(isStopAfterTrackArmed), status=\(String(describing: audioPlayer.timeControlStatus)))")
+              sleepTimer != .afterTrack, track.mediaID == fixture[0].mediaID else {
+            print("AUTOTEST stop-after-track did not take priority over repeat one (track=\(track.bvid), progress=\(progress), isPlaying=\(isPlaying), armed=\(sleepTimer == .afterTrack), status=\(String(describing: audioPlayer.timeControlStatus)))")
             return false
         }
         print("AUTOTEST playback transport passed")
