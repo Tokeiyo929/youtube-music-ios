@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HomeFeedView: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
@@ -200,7 +201,7 @@ struct HomeFeedView: View {
             }
         }
         Button {
-            player.presentPlaylistPicker(.toggle(item: track))
+            picker.present(.toggle(item: track))
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }

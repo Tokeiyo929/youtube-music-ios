@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RelatedSongsView: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var failedFor: String?
@@ -52,7 +53,7 @@ struct RelatedSongsView: View {
                             }
                         }
                         Button {
-                            player.presentPlaylistPicker(.toggle(item: player.searchTrack(row.item, cid: row.cid, page: nil)))
+                            picker.present(.toggle(item: player.searchTrack(row.item, cid: row.cid, page: nil)))
                         } label: {
                             Label("加入歌单", systemImage: "music.note.list")
                         }

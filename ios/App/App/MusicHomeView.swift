@@ -13,6 +13,8 @@ struct MusicHomeView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State var mainPicker = PlaylistPicker()
+    @State var sheetPicker = PlaylistPicker()
     @State private var showsTrackDetails = false
     @State private var playerCover: PlayerCover?
     @State private var isInlineVideoDetached = false
@@ -131,31 +133,16 @@ struct MusicHomeView: View {
         .overlay(alignment: .bottom) {
             if player.presentedSheet == nil { PlayerToast().padding(.bottom, 90) }
         }
-        .sheet(item: $player.presentedSheet) { sheet in
+        .playlistPickerHost(mainPicker)
+        .sheet(item: $player.presentedSheet, onDismiss: { sheetPicker.request = nil }) { sheet in
             sheetContent(sheet)
+                .playlistPickerHost(sheetPicker)
                 .overlay(alignment: .bottom) {
                     if sheet.id != PlayerSheet.queue.id || player.queueUndoOffer == nil {
                         PlayerToast().padding(.bottom, 12)
                     }
                 }
                 .environment(player)
-        }
-        .alert("新建歌单", isPresented: $isPlaylistPromptPresented) {
-            TextField("歌单名称", text: $newPlaylistName)
-            Button("创建") {
-                let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let playlistTrack, !name.isEmpty {
-                    player.createPlaylist(named: name, item: playlistTrack)
-                }
-                newPlaylistName = ""
-                playlistTrack = nil
-            }
-            Button("取消", role: .cancel) {
-                newPlaylistName = ""
-                playlistTrack = nil
-            }
-        } message: {
-            Text("将当前曲目加入新歌单")
         }
         .sheet(isPresented: $player.isFavTargetPickerPresented) {
             BiliFavTargetSheet()
@@ -320,7 +307,7 @@ struct MusicHomeView: View {
                 // feat 344 当前曲目域: 加入歌单/立即缓存补齐「更多」菜单
                 // 对行菜单家族 (336-342) 的缺口, API 同款直挂当前曲目。
                 Button {
-                    player.presentPlaylistPicker(.toggle(item: player.track))
+                    mainPicker.present(.toggle(item: player.track))
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }
@@ -1129,9 +1116,6 @@ struct MusicHomeView: View {
         }
     }
 
-    @State private var isPlaylistPromptPresented = false
-    @State private var newPlaylistName = ""
-    @State private var playlistTrack: DemoTrack?
     #if DEBUG
     var isVideoFullscreen: Bool {
         get { playerCover == .video }
@@ -1194,18 +1178,9 @@ struct MusicHomeView: View {
                     .background(PlayerStyle.surface, in: Capsule())
             }
             .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
-            // Save chip, YouTube Music's save-to-playlist menu: every local
-            // list toggles the playing track's membership; 新建歌单 creates
-            // a list with the track already in it.
             Menu {
-                ForEach(player.playlists, id: \.name) { playlist in
-                    Button(player.isInPlaylist(playlist.name) ? "\(playlist.name) ✓" : playlist.name) {
-                        player.togglePlaylist(playlist.name)
-                    }
-                }
-                Button("新建歌单…") {
-                    playlistTrack = player.track
-                    isPlaylistPromptPresented = true
+                Button("加入歌单", systemImage: "music.note.list") {
+                    mainPicker.present(.toggle(item: player.track))
                 }
                 Button("收进指定收藏夹…") {
                     player.loadFavFolders()

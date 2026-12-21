@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CacheView: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
 
@@ -173,12 +174,6 @@ struct CacheView: View {
             // feat 330 配额调整二次确认弹窗: picker 选到会驱逐的档先挂闸,
             // 取消经 cancelCacheQuotaChange 不动文件; 确认清快照回种撤销。
             .cacheQuotaChangeDialog(player: player)
-            // feat 337: 行菜单「加入歌单」宿主补挂——336 定案的
-            // 死接线门族第五成员 (HistoryPage/LibraryView/QueueView/
-            // SavedTracksPage 之后), 不挂则 picker 永不呈现。
-            .sheet(isPresented: $player.isPlaylistPickerPresented) {
-                SaveToPlaylistSheet()
-            }
         }
         .appColorScheme()
     }
@@ -490,7 +485,7 @@ struct CacheView: View {
             if !isSelecting {
                 if let track {
                     Button {
-                        player.presentPlaylistPicker(.toggle(item: track))
+                        picker.present(.toggle(item: track))
                     } label: {
                         Label("加入歌单", systemImage: "music.note.list")
                     }

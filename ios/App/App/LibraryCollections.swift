@@ -24,7 +24,6 @@ struct HistoryPage: View {
     @State private var biliError: String?
 
     var body: some View {
-        @Bindable var player = player
         let entries = player.recentBvids
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let titles = LocalPlayHistory.titleSnapshots()
@@ -224,11 +223,6 @@ struct HistoryPage: View {
                 }
             }
             #endif
-            // feat 279: unified searchable picker sheet — history rows
-            // open the toggle face through the shared QueueRow menu.
-            .sheet(isPresented: $player.isPlaylistPickerPresented) {
-                SaveToPlaylistSheet()
-            }
         }
     }
 
@@ -417,9 +411,6 @@ struct SavedTracksPage: View {
     @State private var selection: Set<String> = []
 
     var body: some View {
-        // 336 宿主 sheet 的 $player 投影需要本地 @Bindable 遮蔽
-        // (HistoryPage:18 同款; @Environment 直接 $player 不可用)。
-        @Bindable var player = player
         let entries = player.orderedLikedBvids
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = LocalPlayHistory.filtering(bvids: entries, query: term) { bvid in
@@ -519,12 +510,6 @@ struct SavedTracksPage: View {
             } message: {
                 Text(PlaybackState.LikedBatchUnlikePrompt.confirmMessage())
             }
-            // feat 336: 喜欢页行菜单「加入歌单」的统一 picker 面宿主——
-            // 缺挂点则动作死接线 (sheet-bare-presentation 同族), 与
-            // HistoryPage/LibraryView/QueueView 三宿主同款。
-            .sheet(isPresented: $player.isPlaylistPickerPresented) {
-                SaveToPlaylistSheet()
-            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if isSelecting {
@@ -596,6 +581,7 @@ struct SavedTracksPage: View {
 }
 
 private struct CollectionTrackRow: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     @State private var pending = false
     let item: BiliSearchItem
@@ -678,7 +664,7 @@ private struct CollectionTrackRow: View {
                     // (cid 0=挂载时解析, 零网络)。
                     let track = player.searchTrack(item, cid: 0, page: nil)
                     Button {
-                        player.presentPlaylistPicker(.toggle(item: track))
+                        picker.present(.toggle(item: track))
                     } label: {
                         Label("加入歌单", systemImage: "music.note.list")
                     }

@@ -390,9 +390,6 @@ struct MusicSearchView: View {
     }
 
     var body: some View {
-        // 338 行菜单宿主 sheet 的 $player 投影需要本地 @Bindable 遮蔽
-        // (@Environment 直接 $player 不可用, LibraryCollections 同款)。
-        @Bindable var player = player
         NavigationStack {
             VStack(spacing: 0) {
                 searchField
@@ -430,12 +427,6 @@ struct MusicSearchView: View {
                     Task { await player.playShazamHistoryText(text) }
                 }
             }
-        }
-        // feat 338: 行菜单「加入歌单」宿主补挂——336 定案的死接线门
-        // 族第六成员 (HistoryPage/LibraryView/QueueView/SavedTracksPage/
-        // CacheView 之后), 不挂则 picker 永不呈现。
-        .sheet(isPresented: $player.isPlaylistPickerPresented) {
-            SaveToPlaylistSheet()
         }
         .onChange(of: player.selectedTab == .search ? player.pendingSearchSeed : nil, initial: true) { _, seed in
             guard let seed else { return }
@@ -1270,6 +1261,7 @@ struct SpaceVideosView: View {
     // 拿整季（136 同通路），呈现走视图本地 sheet-over-sheet（78 详情
     // 页同契，关内层回投稿页不回根）。
     @State private var seasons: [BiliSeasonSummary] = []
+    @State private var seasonPicker = PlaylistPicker()
     @State private var seasonDetail: BiliSeason?
     // feat 280 货架翻页：当前页号（首页=1）、「更多合集」chip 旗、
     // 翻页防重入。hasMore 由 SeasonShelfPlan 判定，种子侧门可覆写。
@@ -1333,7 +1325,7 @@ struct SpaceVideosView: View {
         .sheet(item: $seasonDetail) { season in
             // 内层 sheet 显式包 NavigationStack（sheet 裸呈现工具栏死
             // 接线铁律：无宿主 .navigationTitle 恒不渲染）。
-            NavigationStack { SeasonDetailView(season: season) }
+            NavigationStack { SeasonDetailView(season: season) }.playlistPickerHost(seasonPicker)
         }
         .task {
             if mid == nil && failureDetail == nil { await resolveAndLoad() }
@@ -1750,6 +1742,7 @@ struct SpaceVideosView: View {
 }
 
 private struct RemoteTrackRow: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     let item: BiliSearchItem
     var cid: UInt64? = nil
@@ -1847,7 +1840,7 @@ private struct RemoteTrackRow: View {
                     }
                 }
                 Button {
-                    player.presentPlaylistPicker(.toggle(item: player.searchTrack(item, cid: cid ?? 0, page: page)))
+                    picker.present(.toggle(item: player.searchTrack(item, cid: cid ?? 0, page: page)))
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }

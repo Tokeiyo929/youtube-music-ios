@@ -870,84 +870,74 @@ private struct CopyToPlaylistSheet: View {
     }
 }
 
-// feat 279 选歌单面板统一搜索：每个「加入歌单」入口（队列行菜单、队列
-// 多选、曲库多选）落进同一张可搜索的 picker sheet——YTM「Save to
-// playlist」同构面。载荷与搜索词住 model（probe 够不到 Menu→sheet 的
-// 呈现闭包，也够不到 view 本地 @State，201/202 drill 同理）；toggle 面
-// 保持打开、✓ 行内实时更新（YTM 语义），batch 面点行即加、toast 回执、
-// 收尾交给宿主 onFinish（勾选退出是宿主自己的多选状态）。
-struct SaveToPlaylistSheet: View {
-    @Environment(MusicPlayerModel.self) private var player
-    var onFinish: () -> Void = {}
+/// Each presentation level owns its sheet. A batch captures the visible songs at tap time.
+@MainActor @Observable
+final class PlaylistPicker {
+    enum Mode {
+        case toggle(item: DemoTrack)
+        case add([DemoTrack], onFinish: () -> Void)
+    }
 
+    @Observable
+    final class Request: Identifiable {
+        let id = UUID()
+        let mode: Mode
+        var query = ""
+
+        init(_ mode: Mode) { self.mode = mode }
+    }
+
+    var request: Request?
+
+    func present(_ mode: Mode) {
+        request = Request(mode)
+    }
+}
+
+extension View {
+    @MainActor
+    func playlistPickerHost(_ picker: PlaylistPicker) -> some View {
+        @Bindable var picker = picker
+        return environment(picker)
+            .sheet(item: $picker.request) { request in
+                SaveToPlaylistSheet(request: request)
+            }
+    }
+}
+
+private struct SaveToPlaylistSheet: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var request: PlaylistPicker.Request
     @State private var isNewPlaylistPromptPresented = false
     @State private var newPlaylistName = ""
 
-    private var trimmedQuery: String {
-        player.pickerSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var candidates: [String] {
-        player.playlists.map(\.name).filter {
-            PlaybackState.playlistPickerPasses(name: $0, query: trimmedQuery)
-        }
-    }
-
     var body: some View {
-        @Bindable var player = player
-        let mode = player.playlistPickerMode
+        let query = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let names = player.playlists.map(\.name).filter {
+            PlaybackState.playlistPickerPasses(name: $0, query: query)
+        }
         NavigationStack {
             Form {
-                Section {
-                    TextField("搜索歌单", text: $player.pickerSearchQuery)
-                }
+                TextField("搜索歌单", text: $request.query)
                 Section("加入歌单") {
-                    switch mode {
-                    case .toggle(let item):
-                        ForEach(candidates, id: \.self) { name in
-                            Button {
-                                player.togglePlaylist(name, item: item)
-                            } label: {
-                                HStack {
-                                    Text(name)
-                                        .foregroundStyle(Color.primary)
-                                    Spacer()
-                                    if player.isInPlaylist(name, trackID: item.mediaID) {
-                                        Image(systemName: "checkmark")
-                                            .foregroundStyle(Color.accentColor)
-                                    }
+                    ForEach(names, id: \.self) { name in
+                        Button { choose(name) } label: {
+                            HStack {
+                                Text(name).foregroundStyle(.primary)
+                                Spacer()
+                                if case .toggle(let item) = request.mode,
+                                   player.isInPlaylist(name, trackID: item.mediaID) {
+                                    Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
                                 }
                             }
                         }
-                        Button {
-                            isNewPlaylistPromptPresented = true
-                        } label: {
-                            Label("新建歌单…", systemImage: "plus")
-                        }
-                    case .queueIndices(let indices):
-                        ForEach(candidates, id: \.self) { name in
-                            Button {
-                                finishPick(name, added: player.addIndicesToPlaylist(name, indices: indices))
-                            } label: {
-                                Text(name)
-                                    .foregroundStyle(Color.primary)
-                            }
-                        }
-                    case .libraryTracks(let tracks):
-                        ForEach(candidates, id: \.self) { name in
-                            Button {
-                                finishPick(name, added: player.addTracksToPlaylist(name, tracks: tracks))
-                            } label: {
-                                Text(name)
-                                    .foregroundStyle(Color.primary)
-                            }
-                        }
-                    case nil:
-                        EmptyView()
                     }
-                    if candidates.isEmpty && !trimmedQuery.isEmpty {
-                        Text("没有匹配的歌单")
-                            .foregroundStyle(Color.secondary)
+                    if names.isEmpty && !query.isEmpty {
+                        Text("没有匹配的歌单").foregroundStyle(.secondary)
+                    }
+                    if case .toggle = request.mode {
+                        Button("新建歌单…") { isNewPlaylistPromptPresented = true }
                     }
                 }
             }
@@ -955,20 +945,19 @@ struct SaveToPlaylistSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { player.dismissPlaylistPicker() }
+                    Button("完成") { dismiss() }
                 }
             }
             .alert("新建歌单", isPresented: $isNewPlaylistPromptPresented) {
                 TextField("歌单名称", text: $newPlaylistName)
                 Button("创建") {
-                    let name = newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !name.isEmpty, case .toggle(let item) = player.playlistPickerMode {
-                        player.createPlaylist(named: name, item: item)
-                        // 新歌单名不一定过得了当前查询，清掉让新行立即可见。
-                        player.pickerSearchQuery = ""
+                    if case .toggle(let item) = request.mode {
+                        player.createPlaylist(named: newPlaylistName, item: item)
+                        request.query = ""
                     }
                     newPlaylistName = ""
                 }
+                .disabled(newPlaylistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("取消", role: .cancel) { newPlaylistName = "" }
             } message: {
                 Text("将该曲目加入新歌单")
@@ -976,14 +965,16 @@ struct SaveToPlaylistSheet: View {
         }
     }
 
-    /// Batch 面单拍收尾：加数>0 才 toast（零净增静默，库多选同款），
-    /// 宿主先退出勾选再关 sheet（sheet 关闭顺序无依赖）。
-    private func finishPick(_ name: String, added: Int) {
-        if added > 0 {
-            player.showAppendToast("已加入 \(added) 首到「\(name)」")
+    private func choose(_ name: String) {
+        switch request.mode {
+        case .toggle(let item):
+            player.togglePlaylist(name, item: item)
+        case .add(let tracks, let onFinish):
+            let added = player.addTracksToPlaylist(name, tracks: tracks)
+            player.showAppendToast(added > 0 ? "已加入 \(added) 首到「\(name)」" : "已在「\(name)」中")
+            onFinish()
+            dismiss()
         }
-        onFinish()
-        player.dismissPlaylistPicker()
     }
 }
 
@@ -1086,6 +1077,7 @@ private struct PlaylistGridTile: View {
 }
 
 struct PlaylistDetailView: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     let name: String
     @State private var isReordering = false
@@ -1100,9 +1092,6 @@ struct PlaylistDetailView: View {
     @State private var descriptionDraft = ""
 
     var body: some View {
-        // 340 行菜单宿主 sheet 的 $player 投影需要本地 @Bindable 遮蔽
-        // (@Environment 直接 $player 不可用, MusicSearchView 395 同款)。
-        @Bindable var player = player
         let storedTracks = player.playlistTracks(name: name)
         let tracks = sortedTracks(storedTracks)
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1236,11 +1225,6 @@ struct PlaylistDetailView: View {
         // （库多选「加入歌单」同款收尾）。
         .sheet(isPresented: $isAdding) {
             CopyToPlaylistSheet(source: name, mediaIDs: checked, onAdded: { exitSelection() })
-        }
-        // feat 340: 行菜单「加入歌单」的呈现宿主 (死接线门族第七处,
-        // 336/337/338 补挂同款)。picker 旗在 player, 菜单只点火。
-        .sheet(isPresented: $player.isPlaylistPickerPresented) {
-            SaveToPlaylistSheet()
         }
         .onChange(of: visibleIDs) { _, ids in
             if isSelecting { selection.formIntersection(ids) }
@@ -1479,7 +1463,7 @@ struct PlaylistDetailView: View {
                     }
                 }
                 Button {
-                    player.presentPlaylistPicker(.toggle(item: item))
+                    picker.present(.toggle(item: item))
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }

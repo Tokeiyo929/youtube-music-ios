@@ -4,6 +4,10 @@ import UIKit
 import AVKit
 
 extension MusicHomeView {
+    private var probePicker: PlaylistPicker {
+        player.presentedSheet == nil ? mainPicker : sheetPicker
+    }
+
     func startSmokeHarness(model: MusicPlayerModel) {
         print("HARNESS home task: player=\(ObjectIdentifier(model))"); fflush(stdout)
         // feat 99: the real app cold-boots to the home feed (YTM parity),
@@ -3234,14 +3238,14 @@ extension MusicHomeView {
         // append adds every row it lacks, so the list gains the three
         // seed tracks in playback order.
         let seedTracks = player.queuePlaybackOrder.map { player.queue[$0] }
-        let added1 = player.addIndicesToPlaylist(probeListName, indices: Set(player.queue.indices))
+        let added1 = player.addTracksToPlaylist(probeListName, tracks: player.queuePlaybackOrder.map { player.queue[$0] })
         let list1 = player.playlistTracks(name: probeListName).map(\.mediaID)
         let round1OK = added1 == 3 && list1 == seedTracks.map(\.mediaID)
             && seedTracks.allSatisfy { player.isInPlaylist(probeListName, trackID: $0.mediaID) }
         print("HARNESS multiSaveProbe: added1=\(added1) list1=\(list1) round1OK=\(round1OK)"); fflush(stdout)
         // Round 2 — the same call again: append is only-add, so nothing
         // joins and the list stays byte-identical (idempotent +0).
-        let added2 = player.addIndicesToPlaylist(probeListName, indices: Set(player.queue.indices))
+        let added2 = player.addTracksToPlaylist(probeListName, tracks: player.queuePlaybackOrder.map { player.queue[$0] })
         let list2 = player.playlistTracks(name: probeListName).map(\.mediaID)
         let round2OK = added2 == 0 && list2 == list1
         print("HARNESS multiSaveProbe: added2=\(added2) round2OK=\(round2OK)"); fflush(stdout)
@@ -10848,7 +10852,7 @@ extension MusicHomeView {
         }
         // 残留防御: picker 旗/查询词先归零 (present 合同本会清, 但跨 launch
         // 残留判例要求空值前提重建), 队列 sheet 同理先归零再开拍。
-        player.dismissPlaylistPicker()
+        probePicker.request = nil
         player.isQueuePresented = false
         // 随机态残留防御 (263 同款): isShuffle 跨窗/跨 launch 持久,
         // addIndicesToPlaylist 按位置索引取行, 先条件拨关再种队列。
@@ -10872,19 +10876,20 @@ extension MusicHomeView {
         // 拍1: 批量面挂载 + 搜索过滤面。present 清查询词 (合同), sheet 的
         // TextField 同源绑 pickerSearchQuery——设 "存档" 后呈现面即过滤,
         // 判据走同一谓词的镜像数组 (核心 6 钉同源)。
-        player.presentPlaylistPicker(.queueIndices(Set([1, 2])))
+        let chosen = player.queuePlaybackOrder.filter { [1, 2].contains($0) }.map { player.queue[$0] }
+        probePicker.present(.add(chosen, onFinish: {}))
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         var modeOK = false
-        if let mode = player.playlistPickerMode, case .queueIndices(let idx) = mode {
-            modeOK = idx == Set([1, 2])
+        if case .add(let tracks, _) = probePicker.request?.mode {
+            modeOK = tracks.map(\.mediaID) == chosen.map(\.mediaID)
         }
         let passesAll = pickerNames.map { PlaybackState.playlistPickerPasses(name: $0, query: "") }
-        player.pickerSearchQuery = "存档"
+        probePicker.request?.query = "存档"
         try? await Task.sleep(nanoseconds: 400_000_000)
         let passesFiltered = pickerNames.map { PlaybackState.playlistPickerPasses(name: $0, query: "存档") }
-        let ok1 = player.isPlaylistPickerPresented && modeOK && passesAll == [true, true, true]
+        let ok1 = probePicker.request != nil && modeOK && passesAll == [true, true, true]
             && passesFiltered == [false, false, true]
-        print("HARNESS playlistPickerProbe probe: mounted=\(player.isPlaylistPickerPresented) mode=\(modeOK) all=\(passesAll) filtered=\(passesFiltered) ok=\(ok1), writing marker"); fflush(stdout)
+        print("HARNESS playlistPickerProbe probe: mounted=\(probePicker.request != nil) mode=\(modeOK) all=\(passesAll) filtered=\(passesFiltered) ok=\(ok1), writing marker"); fflush(stdout)
         player.note("playlist picker probe mounted mode=" + String(modeOK) + " filter=" + passesFiltered.map { $0 ? "1" : "0" }.joined() + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "279-playlist-picker")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -10893,13 +10898,13 @@ extension MusicHomeView {
         // 拍2: 批量收尾 + 单曲 toggle——SaveToPlaylistSheet 行按钮的同款
         // 模型合同 (addIndicesToPlaylist/togglePlaylist), 数据面即判据;
         // 清查询词再写 marker, 截图呈现全 3 行 (A 已勾 2 首)。
-        let added = player.addIndicesToPlaylist("烟选歌单 A", indices: Set([1, 2]))
+        let added = player.addTracksToPlaylist("烟选歌单 A", tracks: chosen)
         let aCount = player.playlistTracks(name: "烟选歌单 A").count
         let item = player.queue[0]
         let before = player.isInPlaylist("烟选歌单 A", trackID: item.mediaID)
         player.togglePlaylist("烟选歌单 A", item: item)
         let after = player.isInPlaylist("烟选歌单 A", trackID: item.mediaID)
-        player.pickerSearchQuery = ""
+        probePicker.request?.query = ""
         try? await Task.sleep(nanoseconds: 400_000_000)
         let ok2 = added == 2 && aCount == 2 && !before && after
         print("HARNESS playlistPickerProbe probe: added=\(added) count=\(aCount) toggle \(before)->\(after) ok=\(ok2), writing marker"); fflush(stdout)
@@ -10910,7 +10915,7 @@ extension MusicHomeView {
         }
         // 还原净零: 关 picker (内层) → 关队列 sheet (外层) → 删 3 歌单 →
         // harnessRestoreQueue 写回预态 (52 契约), 空值前提重建。
-        player.dismissPlaylistPicker()
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.isQueuePresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
@@ -10919,8 +10924,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let restoredOK = player.playlists.count == preCount && !player.isPlaylistPickerPresented
-            && player.playlistPickerMode == nil && player.pickerSearchQuery.isEmpty
+        let restoredOK = player.playlists.count == preCount && probePicker.request == nil
             && player.isQueuePresented == false
         print("HARNESS playlistPickerProbe probe: restored lists=\(player.playlists.count)/\(preCount) ok=\(restoredOK)"); fflush(stdout)
         player.note("playlist picker probe restored ok=" + String(restoredOK))
@@ -13525,7 +13529,7 @@ extension MusicHomeView {
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 TestHarness.waitForAck("336-liked-row-menu") { cont.resume() }
             }
-            player.dismissPlaylistPicker()
+            probePicker.request = nil
             player.harnessClearLikes()
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
             TestHarness.writeMarker(mode: "smoke", name: "336-liked-row-menu-restored")
@@ -13534,12 +13538,12 @@ extension MusicHomeView {
         // 拍1: 菜单 label 同款动作接线面——Menu 无程序化展开, 直呼两项
         // 纯本地动作 (picker 开关/加队列) 证明 item→动作链与 336 新挂
         // picker 宿主 (SavedTracksPage) 的旗面。
-        player.presentPlaylistPicker(.toggle(item: item))
+        probePicker.present(.toggle(item: item))
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
-        player.dismissPlaylistPicker()
+        let pickerOK = probePicker.request != nil
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let pickerResetOK = probePicker.request == nil
         let queueBeforeAppend = player.queue.count
         player.appendToQueue([item])
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -13554,7 +13558,7 @@ extension MusicHomeView {
         }
         // 拍2: 冻结面——picker 关死, 队列长度 (3 种子行+1 append 行),
         // 镜像 3 行不变 (菜单动作直呼未碰点赞态)。
-        let frozenOK = !player.isPlaylistPickerPresented
+        let frozenOK = probePicker.request == nil
             && player.queue.count == 4
             && player.likedBvids.count == 3
         player.note("liked row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
@@ -13567,7 +13571,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
-        player.dismissPlaylistPicker()
+        probePicker.request = nil
         player.harnessClearLikes()
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -13648,12 +13652,12 @@ extension MusicHomeView {
         // 拍1: 菜单 label 同款动作接线面——Menu 无程序化展开, 直呼三项纯
         // 本地动作证明 track 锚行→动作链与 337 新挂 picker 宿主 (CacheView)
         // 的旗面。点赞 toggleLike(bvid:item:) 与菜单逐字同款。
-        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        probePicker.present(.toggle(item: anchorTrack))
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
-        player.dismissPlaylistPicker()
+        let pickerOK = probePicker.request != nil
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let pickerResetOK = probePicker.request == nil
         let queueBeforeAppend = player.queue.count
         player.appendToQueue([anchorTrack])
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -13671,7 +13675,7 @@ extension MusicHomeView {
         }
         // 拍2: 冻结面——picker 关死, 队列长度 (快照行+1 append 行), 点赞
         // 镜像 off (菜单动作直呼净零), 缓存页仍开着。
-        let frozenOK = !player.isPlaylistPickerPresented
+        let frozenOK = probePicker.request == nil
             && player.isCacheManagerPresented
             && player.queue.count == ((preState.rows as? [DemoTrack])?.count ?? 0) + 1
             && !player.likedBvids.contains("BV1FT30HLetterA0")
@@ -13761,12 +13765,12 @@ extension MusicHomeView {
         // 拍1: 菜单 label 同款动作接线面——picker 旗面 (338 新挂宿主)、
         // queueSearchResult (行 enqueue(.append) cid 已知路径同款)、点赞
         // toggleLike(bvid:item:) 与菜单逐字同款。
-        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        probePicker.present(.toggle(item: anchorTrack))
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
-        player.dismissPlaylistPicker()
+        let pickerOK = probePicker.request != nil
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let pickerResetOK = probePicker.request == nil
         let queueBeforeAppend = player.queue.count
         player.queueSearchResult(anchorItem, cid: 999901, page: nil, next: false)
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -13784,7 +13788,7 @@ extension MusicHomeView {
         }
         // 拍2: 冻结面——picker 关死, 搜索 tab 仍开着 (种子行冻结在面上),
         // 队列长度 (快照行+1), 点赞镜像 off (菜单动作直呼净零)。
-        let frozenOK = !player.isPlaylistPickerPresented
+        let frozenOK = probePicker.request == nil
             && player.isSearchPresented
             && player.queue.count == baseQueueCount + 1
             && !player.likedBvids.contains("BV1FT30HLetterA0")
@@ -13861,12 +13865,12 @@ extension MusicHomeView {
         // appendToQueue (「加入队列」逐字同款)、点赞 toggleLike(bvid:item:)
         // 与菜单逐字同款。曲库行 isCurrent 门挂「下一首播放」不直呼
         // (快照种子行非播放行, 面上恒不显示)。
-        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        probePicker.present(.toggle(item: anchorTrack))
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
-        player.dismissPlaylistPicker()
+        let pickerOK = probePicker.request != nil
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let pickerResetOK = probePicker.request == nil
         let queueBeforeAppend = player.queue.count
         player.appendToQueue([anchorTrack])
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -13884,7 +13888,7 @@ extension MusicHomeView {
         }
         // 拍2: 冻结面——picker 关死, 队列长度 (快照行+1), 点赞镜像 off
         // (菜单动作直呼净零)。
-        let frozenOK = !player.isPlaylistPickerPresented
+        let frozenOK = probePicker.request == nil
             && player.queue.count == baseQueueCount + 1
             && !player.likedBvids.contains("BV1FT30HLetterA0")
         player.note("library row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
@@ -13966,12 +13970,12 @@ extension MusicHomeView {
         // appendToQueue (「加入队列」逐字同款)、点赞 toggleLike(bvid:item:)
         // 与菜单逐字同款。歌单行 isCurrent 门挂「下一首播放」不直呼
         // (样本行非播放行, 面上恒不显示)。
-        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        probePicker.present(.toggle(item: anchorTrack))
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
-        player.dismissPlaylistPicker()
+        let pickerOK = probePicker.request != nil
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let pickerResetOK = probePicker.request == nil
         let queueBeforeAppend = player.queue.count
         player.appendToQueue([anchorTrack])
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -13989,7 +13993,7 @@ extension MusicHomeView {
         }
         // 拍2: 冻结面——picker 关死, 队列长度 (快照行+1), 点赞镜像 off
         // (菜单动作直呼净零)。
-        let frozenOK = !player.isPlaylistPickerPresented
+        let frozenOK = probePicker.request == nil
             && player.queue.count == baseQueueCount + 1
             && !player.likedBvids.contains(anchorTrack.bvid)
         player.note("playlist row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
@@ -14088,12 +14092,12 @@ extension MusicHomeView {
         // 逐字同款)、点赞 toggleLike(bvid:item:) 与菜单逐字同款。相关行
         // isCurrent 门挂「下一首播放」: 锚行 BVrel0 ≠ 在播 bvid, 面上恒
         // 显示, next 直呼合法。
-        player.presentPlaylistPicker(.toggle(item: player.searchTrack(anchorItem, cid: 999921, page: nil)))
+        probePicker.present(.toggle(item: player.searchTrack(anchorItem, cid: 999921, page: nil)))
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
-        player.dismissPlaylistPicker()
+        let pickerOK = probePicker.request != nil
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let pickerResetOK = probePicker.request == nil
         let queueBeforeNext = player.queue.count
         player.queueSearchResult(anchorItem, cid: 999921, page: nil, next: true)
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -14116,7 +14120,7 @@ extension MusicHomeView {
         }
         // 拍2: 冻结面——picker 关死, 队列长度 (快照行+2), 点赞镜像 off
         // (菜单动作直呼净零)。
-        let frozenOK = !player.isPlaylistPickerPresented
+        let frozenOK = probePicker.request == nil
             && player.queue.count == baseQueueCount + 2
             && !player.likedBvids.contains("BVrel0")
         player.note("related row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
@@ -14228,12 +14232,12 @@ extension MusicHomeView {
         // 同款)、appendToQueue next 双向 (「下一首播放/加入队列」逐字同款)、
         // 点赞 toggleLike(bvid:item:) 与菜单逐字同款。卡片 isCurrent 门挂
         // 「下一首播放」: 锚行 A0 非在播 bvid, 面上恒显示, next 直呼合法。
-        player.presentPlaylistPicker(.toggle(item: anchorTrack))
+        probePicker.present(.toggle(item: anchorTrack))
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = player.isPlaylistPickerPresented && player.playlistPickerMode != nil
-        player.dismissPlaylistPicker()
+        let pickerOK = probePicker.request != nil
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = !player.isPlaylistPickerPresented && player.playlistPickerMode == nil
+        let pickerResetOK = probePicker.request == nil
         let queueBeforeNext = player.queue.count
         player.appendToQueue([anchorTrack], next: true)
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -14254,7 +14258,7 @@ extension MusicHomeView {
         }
         // 拍2: 冻结面——picker 关死, 队列长度 (快照行+2), 点赞镜像 off
         // (种子 like 已在拍1 收尾 toggleLike 归零, 菜单动作直呼净零)。
-        let frozenOK = !player.isPlaylistPickerPresented
+        let frozenOK = probePicker.request == nil
             && player.queue.count == baseQueueCount + 2
             && !player.likedBvids.contains("BV1FT30HLetterA0")
         player.note("homefeed card menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
@@ -14361,7 +14365,7 @@ extension MusicHomeView {
         }
         // 残留防御: picker 旗/查询词先归零 (present 合同本会清, 跨 launch
         // 残留判例要求空值前提重建)。
-        player.dismissPlaylistPicker()
+        probePicker.request = nil
         // 种子幂等: 先删同名残留再种 (烟窗种子覆盖赋值禁 += 判例)。
         let menuNames = ["烟344甲", "烟344乙"]
         for name in menuNames { player.deletePlaylist(name) }
@@ -14373,14 +14377,14 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         let listsSeeded = player.playlists.count == preCount + 2
         // 拍1: 菜单「加入歌单」同款通路直挂 picker, mode 载荷对齐当前曲目。
-        player.presentPlaylistPicker(.toggle(item: player.track))
+        probePicker.present(.toggle(item: player.track))
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         var modeOK = false
-        if let mode = player.playlistPickerMode, case .toggle(let item) = mode {
+        if let mode = probePicker.request?.mode, case .toggle(let item) = mode {
             modeOK = item.bvid == player.track.bvid
         }
-        let ok1 = player.isPlaylistPickerPresented && modeOK && listsSeeded
-        print("HARNESS playerMenuAddProbe probe: mounted=" + String(player.isPlaylistPickerPresented) + " mode=" + String(modeOK) + " lists=" + String(player.playlists.count) + "/" + String(preCount + 2) + " ok=" + String(ok1) + ", writing marker"); fflush(stdout)
+        let ok1 = probePicker.request != nil && modeOK && listsSeeded
+        print("HARNESS playerMenuAddProbe probe: mounted=" + String(probePicker.request != nil) + " mode=" + String(modeOK) + " lists=" + String(player.playlists.count) + "/" + String(preCount + 2) + " ok=" + String(ok1) + ", writing marker"); fflush(stdout)
         player.note("player menu probe mounted mode=" + String(modeOK) + " ok=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "344-player-menu")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -14399,13 +14403,12 @@ extension MusicHomeView {
             TestHarness.waitForAck("344-player-menu-2") { cont.resume() }
         }
         // 还原净零: 关 picker → 删 2 歌单 → 空值前提重建。
-        player.dismissPlaylistPicker()
+        probePicker.request = nil
         try? await Task.sleep(nanoseconds: 600_000_000)
         for name in menuNames { player.deletePlaylist(name) }
         player.harnessRefreshPlaylists()
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let restoredOK = player.playlists.count == preCount && !player.isPlaylistPickerPresented
-            && player.playlistPickerMode == nil && player.pickerSearchQuery.isEmpty
+        let restoredOK = player.playlists.count == preCount && probePicker.request == nil
         print("HARNESS playerMenuAddProbe probe: restored lists=" + String(player.playlists.count) + "/" + String(preCount) + " ok=" + String(restoredOK)); fflush(stdout)
         player.note("player menu probe restored ok=" + String(restoredOK))
         TestHarness.writeMarker(mode: "smoke", name: "344-player-menu-restored")

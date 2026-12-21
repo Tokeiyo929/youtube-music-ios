@@ -23,6 +23,7 @@ private struct QueueDurationLabel: View {
 }
 
 struct QueueView: View {
+    @Environment(PlaylistPicker.self) private var picker
     private enum Mode: Equatable { case browse, search, reorder, select }
     private enum Anchor: Hashable { case current }
 
@@ -43,6 +44,7 @@ struct QueueView: View {
     @State private var selectionOrigin = Mode.browse
     @State private var showsPlayed = false
     @State private var showsHistory = false
+    @State private var historyPicker = PlaylistPicker()
     @State private var isSaveQueuePrompted = false
     @State private var saveQueueName = ""
 
@@ -130,7 +132,6 @@ struct QueueView: View {
     }
 
     var body: some View {
-        @Bindable var player = player
         return NavigationStack {
             VStack(spacing: 0) {
                 // feat 256: multiselect controls left the strip above the
@@ -180,13 +181,7 @@ struct QueueView: View {
                 }
                 Button("取消", role: .cancel) { saveQueueName = "" }
             }
-            .sheet(isPresented: $showsHistory) { HistoryPage() }
-            // feat 279: unified searchable picker sheet — one mount serves
-            // the row toggle face and the queue batch face; batch finish
-            // exits selection through onFinish.
-            .sheet(isPresented: $player.isPlaylistPickerPresented) {
-                SaveToPlaylistSheet(onFinish: exitSelection)
-            }
+            .sheet(isPresented: $showsHistory) { HistoryPage().playlistPickerHost(historyPicker) }
             #if DEBUG
             .onAppear(perform: openSmokeFixture)
             .onChange(of: player.harnessScrollHistory) { _, show in
@@ -553,11 +548,11 @@ struct QueueView: View {
                 } label: {
                     Label("下载", systemImage: "arrow.down.circle")
                 }
-                // feat 279: batch face rides the unified searchable picker
-                // sheet — the picker's finishPick owns the toast and the
-                // selection exit (onFinish = exitSelection).
                 Button {
-                    player.presentPlaylistPicker(.queueIndices(selectedIndices(checked)))
+                    let tracks = selectableIndices.compactMap { index in
+                        checked.contains(player.queueRowIDs[index]) ? player.queue[index] : nil
+                    }
+                    picker.present(.add(tracks, onFinish: exitSelection))
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }
@@ -714,6 +709,7 @@ struct PlayerQueuePane: View {
 }
 
 struct QueueRow: View {
+    @Environment(PlaylistPicker.self) private var picker
     enum Interaction {
         case standard
         case queue(select: (() -> Void)?)
@@ -934,7 +930,7 @@ struct QueueRow: View {
         // raises the unified searchable picker (feat 279) — toggling and
         // live ✓ marks happen in the sheet, and 新建歌单 lands there too.
         Button {
-            player.presentPlaylistPicker(.toggle(item: item))
+            picker.present(.toggle(item: item))
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LibraryView: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     @State private var query = ""
     @State private var likedOnly = false
@@ -10,7 +11,6 @@ struct LibraryView: View {
     @State private var selection: Set<DemoTrack.MediaID> = []
 
     var body: some View {
-        @Bindable var player = player
         let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
                                                    downloadedOnly: downloadedOnly, sort: sort)
         let tracks = visible.map { player.libraryTracks[$0] }
@@ -85,11 +85,6 @@ struct LibraryView: View {
             }
             .onChange(of: visibleIDs) { _, ids in
                 if isSelecting { selection.formIntersection(ids) }
-            }
-            // feat 279: unified searchable picker sheet — batch finish
-            // exits selection through onFinish.
-            .sheet(isPresented: $player.isPlaylistPickerPresented) {
-                SaveToPlaylistSheet(onFinish: exitSelection)
             }
             .onAppear {
                 #if DEBUG
@@ -245,11 +240,8 @@ struct LibraryView: View {
         } label: {
             Label("下载", systemImage: "arrow.down.circle")
         }
-        // feat 279: batch face rides the unified searchable picker sheet —
-        // the picker's finishPick owns the toast and the selection exit
-        // (onFinish = exitSelection); payload carries the chosen tracks.
         Button {
-            player.presentPlaylistPicker(.libraryTracks(chosen))
+            picker.present(.add(chosen, onFinish: exitSelection))
         } label: {
             Label("加入歌单", systemImage: "music.note.list")
         }
@@ -269,6 +261,7 @@ struct LibraryView: View {
 }
 
 private struct LibraryRowButton: View {
+    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     let track: DemoTrack
     let isSelecting: Bool
@@ -315,7 +308,7 @@ private struct LibraryRowButton: View {
                     }
                 }
                 Button {
-                    player.presentPlaylistPicker(.toggle(item: track))
+                    picker.present(.toggle(item: track))
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }
