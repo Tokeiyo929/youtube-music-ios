@@ -709,7 +709,6 @@ struct PlayerQueuePane: View {
 }
 
 struct QueueRow: View {
-    @Environment(PlaylistPicker.self) private var picker
     enum Interaction {
         case standard
         case queue(select: (() -> Void)?)
@@ -893,12 +892,6 @@ struct QueueRow: View {
 
     @ViewBuilder
     private func rowActions(_ item: DemoTrack, isCurrent: Bool) -> some View {
-        // 图3 spine: YTM's sheet opens with the three tiles (Play next
-        // / Save to playlist / Share) then the row list starting Start
-        // mix. The contextMenu is the iOS-native peer, so the tiles
-        // become the head rows in the same order.
-        // 72's batch entry (the library multiselect's menu contract):
-        // entering pre-checks this row, so the pills act from row one.
         if case let .queue(select) = interaction, let select {
             Button {
                 select()
@@ -926,55 +919,7 @@ struct QueueRow: View {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
         }
-        // 加入歌单 (YTM's Save to playlist in the track menu): the row
-        // raises the unified searchable picker (feat 279) — toggling and
-        // live ✓ marks happen in the sheet, and 新建歌单 lands there too.
-        Button {
-            picker.present(.toggle(item: item))
-        } label: {
-            Label("加入歌单", systemImage: "music.note.list")
-        }
-        // 加入队列 (YTM's Add to queue in the track menu): the row's
-        // track waits once more at the tail, playback untouched;
-        // duplicates play once each. The row's cid rides along.
-        Button {
-            player.appendToQueue([item])
-        } label: {
-            Label("加入队列", systemImage: "text.badge.plus")
-        }
-        Button {
-            player.toggleLike(bvid: item.bvid, item: item)
-        } label: {
-            Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
-                  systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
-        }
-        Button {
-            player.favToBilibili(bvid: item.bvid)
-        } label: {
-            Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
-                  systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
-        }
-        let cached = player.isAudioCached(item)
-        let downloading = player.isDownloading(item)
-        Button {
-            player.downloadTracks([item])
-        } label: {
-            Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
-                  systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
-        }
-        .disabled(cached || downloading)
-        Button {
-            player.copyTrackLink(item.bilibiliURL)
-        } label: {
-            Label("复制链接", systemImage: "link")
-        }
-        // feat 304's outbound hop (the playlist row's peer): Safari takes
-        // the same URL 复制链接 already carries.
-        Button {
-            UIApplication.shared.open(item.bilibiliURL)
-        } label: {
-            Label("在B站打开", systemImage: "safari")
-        }
+        TrackMenuActions(track: item, context: .queue)
         // 复制进度链接 (feat 97, YTM's copy link at current time): the
         // playing row's clock rides the share link, so the recipient
         // lands mid-song; the paused/bare clock keeps the plain link.

@@ -1077,7 +1077,6 @@ private struct PlaylistGridTile: View {
 }
 
 struct PlaylistDetailView: View {
-    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
     let name: String
     @State private var isReordering = false
@@ -1452,60 +1451,7 @@ struct PlaylistDetailView: View {
         .accessibilityAddTraits((isSelecting ? isChecked : isCurrent) ? [.isSelected] : [])
         .contextMenu {
             if !isSelecting && !isReordering {
-                // feat 340 行菜单补全: 队列行精选面对齐 (336 家族第九成员,
-                // 337 缓存行/338 搜索行/339 曲库行之后)。从头播放/复制进度
-                // 链接/睡眠定时器挂播放位置或播放器级语义不搬, 同族逐页判例。
-                if !isCurrent {
-                    Button {
-                        player.enqueueNext(item)
-                    } label: {
-                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-                    }
-                }
-                Button {
-                    picker.present(.toggle(item: item))
-                } label: {
-                    Label("加入歌单", systemImage: "music.note.list")
-                }
-                Button {
-                    player.appendToQueue([item])
-                } label: {
-                    Label("加入队列", systemImage: "text.badge.plus")
-                }
-                Button {
-                    player.toggleLike(bvid: item.bvid, item: item)
-                } label: {
-                    Label(player.likedBvids.contains(item.bvid) ? "取消点赞" : "点赞",
-                          systemImage: player.likedBvids.contains(item.bvid) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                }
-                Button {
-                    player.favToBilibili(bvid: item.bvid)
-                } label: {
-                    Label(player.bilibiliFavBvids.contains(item.bvid) ? "已收进 B 站收藏夹" : "收进 B 站收藏夹",
-                          systemImage: player.bilibiliFavBvids.contains(item.bvid) ? "star.fill" : "star")
-                }
-                let cached = player.isAudioCached(item)
-                let downloading = player.isDownloading(item)
-                Button {
-                    player.downloadTracks([item])
-                } label: {
-                    Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
-                          systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
-                }
-                .disabled(cached || downloading)
-                Button {
-                    player.copyTrackLink(item.bilibiliURL)
-                } label: {
-                    Label("复制链接", systemImage: "link")
-                }
-                // feat 304's outbound hop: the same TrackLink face the
-                // link-building side already uses — bvid URL, no cid, the
-                // web player picks the page itself.
-                Button {
-                    UIApplication.shared.open(item.bilibiliURL)
-                } label: {
-                    Label("在B站打开", systemImage: "safari")
-                }
+                TrackMenuActions(track: item)
                 Button {
                     searchFocused = false
                     selection = [item.mediaID]

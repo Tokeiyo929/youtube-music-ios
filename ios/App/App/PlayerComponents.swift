@@ -952,6 +952,96 @@ struct CoverZoomViewer: View {
     }
 }
 
+struct TrackMenuActions: View {
+    enum Context { case standard, queue, cache }
+
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(PlaylistPicker.self) private var picker
+    let track: DemoTrack
+    var context: Context = .standard
+
+    var body: some View {
+        if context == .standard && track.mediaID != player.track.mediaID {
+            Button {
+                player.enqueueNext(track)
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+        }
+        Button {
+            picker.present(.toggle(item: track))
+        } label: {
+            Label("加入歌单", systemImage: "music.note.list")
+        }
+        Button {
+            player.appendToQueue([track])
+        } label: {
+            Label("加入队列", systemImage: "text.badge.plus")
+        }
+        TrackFeedbackActions(bvid: track.bvid, track: track)
+        if context != .cache {
+            TrackDownloadButton(track: track) { player.downloadTracks([track]) }
+        }
+        TrackLinkActions(url: track.bilibiliURL)
+    }
+}
+
+struct TrackFeedbackActions: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let bvid: String
+    let track: DemoTrack?
+
+    var body: some View {
+        let liked = player.likedBvids.contains(bvid)
+        let saved = player.bilibiliFavBvids.contains(bvid)
+        Button {
+            player.toggleLike(bvid: bvid, item: track)
+        } label: {
+            Label(liked ? "取消点赞" : "点赞", systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+        }
+        Button {
+            player.favToBilibili(bvid: bvid)
+        } label: {
+            Label(saved ? "已收进 B 站收藏夹" : "收进 B 站收藏夹", systemImage: saved ? "star.fill" : "star")
+        }
+    }
+}
+
+struct TrackDownloadButton: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let track: DemoTrack?
+    let download: () -> Void
+
+    var body: some View {
+        let cached = track.map { player.isAudioCached($0) } ?? false
+        let downloading = track.map { player.isDownloading($0) } ?? false
+        Button(action: download) {
+            Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
+                  systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+        }
+        .disabled(cached || downloading)
+    }
+}
+
+struct TrackLinkActions: View {
+    @Environment(MusicPlayerModel.self) private var player
+    @Environment(\.openURL) private var openURL
+    let url: URL
+
+    var body: some View {
+        Button {
+            player.copyTrackLink(url)
+        } label: {
+            Label("复制链接", systemImage: "link")
+        }
+        Button {
+            openURL(url)
+        } label: {
+            Label("在 B 站打开", systemImage: "safari")
+        }
+    }
+}
+
 struct TrackActionLabel: View {
     let title: String
     let artist: String
