@@ -43,8 +43,7 @@ struct MusicSearchView: View {
     @State private var query = ""
     @State private var results = MusicSearchSession()
     @State private var filters = MusicSearchFilters()
-    /// Recent terms: the same persisted store the queue search feeds.
-    @State private var searchHistory = LocalSearchHistory.all()
+    @Environment(SearchHistory.self) private var history
     private enum Chart: String, CaseIterable {
         case hot = "热门榜"
         case region = "音乐区榜"
@@ -62,13 +61,6 @@ struct MusicSearchView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var capture = SearchCapture()
     @State private var showSongMatchHistory = false
-
-    private func recordSearch() {
-        let updated = LocalSearchHistory.updated(searchHistory, with: query)
-        guard updated != searchHistory else { return }
-        searchHistory = updated
-        LocalSearchHistory.save(updated)
-    }
 
     private func resetSearchResults(_ term: String = "") {
         results.cancel()
@@ -93,7 +85,7 @@ struct MusicSearchView: View {
         } else if let code = BiliShortCodeProbe.detect(keyword) {
             results.openLink(using: player) { try await SearchVideoLink.resolve(code) }
         } else {
-            recordSearch()
+            history.record(keyword)
             results.loadPage(using: player)
         }
     }
@@ -147,33 +139,6 @@ struct MusicSearchView: View {
         videoLookup.cancel()
     }
 
-    /// feat 309 清除搜索记录撤销条 (251/303/307/308 pill 同族样式): 门在
-    /// model (快照非空才亮), 这里只渲染。
-    @ViewBuilder
-    private var searchClearUndoPill: some View {
-        if let undo = player.searchClearUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") {
-                    player.undoSearchClear()
-                    // 视图本地数组由 store 重读 (289 确认后的同款刷新)。
-                    searchHistory = LocalSearchHistory.all()
-                }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -187,9 +152,7 @@ struct MusicSearchView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .scrollDismissesKeyboard(.interactively)
-            // feat 309 清除搜索记录撤销条: 289 确认清空后页底 5 秒窗口,
-            // 同 pill 族样式, 撤销走 undoSearchClear (快照补缺合并不踩新词)。
-            .safeAreaInset(edge: .bottom, spacing: 0) { searchClearUndoPill }
+            .safeAreaInset(edge: .bottom, spacing: 0) { HistoryUndoBanner(window: history.termUndo) }
         }
         .appColorScheme()
         .sheet(isPresented: $showSongMatchHistory) {
@@ -444,11 +407,11 @@ struct MusicSearchView: View {
         }
         if mode == .song, let seed = player.harnessSongMatch {
             player.harnessSongMatch = nil
-            capture.finishMatch(SongMatchPlan.parseSeed(seed))
+            capture.finishMatch(SongMatchPlan.parseSeed(seed), history: history)
             return
         }
         #endif
-        capture.start(mode, onTranscript: runSearch)
+        capture.start(mode, history: history, onTranscript: runSearch)
     }
 
     @ViewBuilder private var resultsList: some View {
@@ -528,10 +491,11 @@ struct MusicSearchView: View {
     }
 
     private var historyList: some View {
-        List {
-            if !searchHistory.isEmpty {
+        @Bindable var history = history
+        return List {
+            if !history.terms.isEmpty {
                 Section("最近搜索") {
-                    ForEach(searchHistory, id: \.self) { term in
+                    ForEach(history.terms, id: \.self) { term in
                         HStack(spacing: 8) {
                             Button {
                                 runSearch(term)
@@ -554,36 +518,24 @@ struct MusicSearchView: View {
                         }
                         .swipeActions(edge: .trailing) {
                             Button("删除", role: .destructive) {
-                                // feat 322: 删除走 model 单条写面 (store 真源
-                                // + 撤销条), 视图本地数组由 store 重读——289
-                                // 确认后与 309 撤销键的同款刷新。
-                                player.removeSearchHistoryTerm(term)
-                                searchHistory = LocalSearchHistory.all()
+                                history.removeTerm(term)
                             }
                         }
                     }
                     Button("清除搜索记录", role: .destructive) {
-                        // feat 289: 菜单项只挂起确认闸，真正的清空在确认键。
-                        player.beginSearchHistoryClear()
+                        history.confirmingTerms = true
                     }
                     .confirmationDialog(
                         PlaybackState.SearchHistoryClearPrompt.confirmTitle(),
-                        isPresented: Binding(
-                            get: { player.pendingSearchHistoryClear },
-                            set: { if !$0 { player.cancelSearchHistoryClear() } }
-                        ),
+                        isPresented: $history.confirmingTerms,
                         titleVisibility: .visible
                     ) {
                         Button(PlaybackState.SearchHistoryClearPrompt.actionLabel(), role: .destructive) {
-                            // 闸先摘再清 (284 判例)；视图侧数组由 store 重读。
-                            player.confirmSearchHistoryClear()
-                            searchHistory = LocalSearchHistory.all()
+                            history.clearTerms()
                         }
-                        Button("取消", role: .cancel) {
-                            player.cancelSearchHistoryClear()
-                        }
+                        Button("取消", role: .cancel) {}
                     } message: {
-                        Text(PlaybackState.SearchHistoryClearPrompt.confirmMessage(count: searchHistory.count))
+                        Text(PlaybackState.SearchHistoryClearPrompt.confirmMessage(count: history.terms.count))
                     }
                 }
             } else {
@@ -1524,8 +1476,7 @@ struct SongMatchHistoryView: View {
     /// 在 model 侧搜索+playPick 选行（335 纯函数），不回写搜索页状态。
     let onPlay: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(MusicPlayerModel.self) private var player
+    @Environment(SearchHistory.self) private var history
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -1533,42 +1484,30 @@ struct SongMatchHistoryView: View {
         return f
     }()
 
-    private var rows: [SongMatchHistoryEntry] { SongMatchHistoryStore.ordered() }
-
     var body: some View {
+        @Bindable var history = history
+        let rows = history.matches
         List {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, entry in
+            ForEach(rows, id: \.self) { entry in
                 historyRow(entry)
             }
-            .onDelete { offsets in
-                // feat 323: 删除走 model 写面 (store 真源 + 撤销条)——原先
-                // 裸删，而同域清空有 302 确认 + 311 撤销，破坏梯度倒挂
-                // (轻面无闸但更易误触)。撤销快照挂上即触发 body 重算
-                // (与 pill 同一观察面)，rows 由 store 重读刷新。
-                player.removeShazamHistoryRows(at: offsets)
-            }
+            .onDelete(perform: history.removeMatches)
         }
         .navigationTitle("识曲历史")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // feat 302: 既有确认闸从视图本地 @State 升级走 model pending
-                // 闸 (284 族统一门)——烟测探针直驱同一闸门, 文案走 prompt
-                // 纯函数单源。
-                Button("清空") { player.beginShazamHistoryClear() }
+                Button("清空") { history.confirmingMatches = true }
                     .disabled(rows.isEmpty)
             }
         }
         .confirmationDialog(
             Text(PlaybackState.ShazamHistoryClearPrompt.confirmTitle()),
-            isPresented: Binding(
-                get: { player.pendingShazamHistoryClear },
-                set: { if !$0 { player.cancelShazamHistoryClear() } }
-            ),
+            isPresented: $history.confirmingMatches,
             titleVisibility: .visible
         ) {
             Button(PlaybackState.ShazamHistoryClearPrompt.actionLabel(), role: .destructive) {
-                player.confirmShazamHistoryClear()
+                history.clearMatches()
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -1580,35 +1519,7 @@ struct SongMatchHistoryView: View {
                                        description: Text("点识曲按钮识别过的歌会出现在这里"))
             }
         }
-        // feat 311 清除识曲记录撤销条: 309 同族 pill, 页底 5 秒窗口。
-        // 撤销走 undoShazamClear (快照补缺合并), 行面由 model 可观察变化
-        // 触发 rows 计算属性重读 store 带回。
-        .safeAreaInset(edge: .bottom, spacing: 0) { shazamClearUndoPill }
-    }
-
-    /// feat 311 清除识曲记录撤销条 (251/303/307/308/309 pill 同族样式):
-    /// 门在 model (快照非空才亮), 这里只渲染。
-    @ViewBuilder
-    private var shazamClearUndoPill: some View {
-        if let undo = player.shazamClearUndoOffer() {
-            HStack(spacing: 12) {
-                Text(undo.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                Button("撤销") {
-                    player.undoShazamClear()
-                }
-                    .font(.footnote.weight(.bold))
-                    .padding(.vertical, 8)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 6)
-            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, PlayerStyle.sidePadding)
-            .padding(.bottom, 12)
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { HistoryUndoBanner(window: history.matchUndo) }
     }
 
     @ViewBuilder private func historyRow(_ entry: SongMatchHistoryEntry) -> some View {
@@ -1641,6 +1552,19 @@ struct SongMatchHistoryView: View {
                     .font(.subheadline).foregroundStyle(Color.secondary)
                 Text(Self.timeFormatter.string(from: Date(timeIntervalSince1970: entry.timestamp)))
                     .font(.caption2).foregroundStyle(Color.secondary)
+            }
+        }
+    }
+}
+
+private struct HistoryUndoBanner: View {
+    let window: UndoWindow<SearchHistory.Undo>
+
+    var body: some View {
+        if let action = window.snapshot {
+            UndoBanner(message: action.message) {
+                window.snapshot = nil
+                action.restore()
             }
         }
     }

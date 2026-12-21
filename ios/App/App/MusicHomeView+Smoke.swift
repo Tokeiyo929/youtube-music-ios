@@ -1816,10 +1816,9 @@ extension MusicHomeView {
     /// must put them back verbatim). No network legs run in the probe
     /// body, so 20s is the outer deadline before the result write.
     func runSearchHistoryProbe() async {
-        let defaults = UserDefaults.standard
-        let oldHistory = defaults.object(forKey: LocalSearchHistory.storageKey)
+        let oldHistory = searchHistory.terms
         print("HARNESS searchHistoryProbe probe: pre-state terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
-        LocalSearchHistory.save(["周杰伦 晴天", "陈奕迅 十年"])
+        searchHistory.terms = ["周杰伦 晴天", "陈奕迅 十年"]
         player.isSearchPresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         print("HARNESS searchHistoryProbe probe: search sheet settle elapsed, writing marker"); fflush(stdout)
@@ -1829,8 +1828,7 @@ extension MusicHomeView {
         }
         player.isSearchPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
-        if let oldHistory { defaults.set(oldHistory, forKey: LocalSearchHistory.storageKey) }
-        else { defaults.removeObject(forKey: LocalSearchHistory.storageKey) }
+        searchHistory.terms = oldHistory
         print("HARNESS searchHistoryProbe probe: restored terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
         player.note("search history probe restored")
     }
@@ -11609,15 +11607,14 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("288-group-delete-gate-restored", retries: 7200) { cont.resume() }
         }
-        // 跨 launch 残留净化 + 闸旗复位 (probeSortSet/288 同构)。
-        player.pendingSearchHistoryClear = false
-        LocalSearchHistory.clearAll()
-        LocalSearchHistory.save(["probeGateAlpha", "probeGateBeta", "probeGateGamma"])
+        let oldHistory = searchHistory.terms
+        searchHistory.confirmingTerms = false
+        searchHistory.terms = ["probeGateAlpha", "probeGateBeta", "probeGateGamma"]
         let seededCount = LocalSearchHistory.all().count
         guard seededCount == 3 else {
             // Parking contract (72 同构): a degenerate seed still owes the
             // restored marker and, as chain tail, the finalizer.
-            LocalSearchHistory.clearAll()
+            searchHistory.terms = oldHistory
             player.note("search history clear gate probe seed short rows=\(seededCount)")
             print("HARNESS searchHistoryClearGateProbe: seed short=\(seededCount), parking chain"); fflush(stdout)
             TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate")
@@ -11629,22 +11626,22 @@ extension MusicHomeView {
         }
         try? await Task.sleep(nanoseconds: 500_000_000)
         // 拍1: 菜单同款真路径 begin——闸挂起, 历史三行存活。
-        player.beginSearchHistoryClear()
+        searchHistory.confirmingTerms = true
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        let gateUp = player.pendingSearchHistoryClear
+        let gateUp = searchHistory.confirmingTerms
             && LocalSearchHistory.all().count == 3
-        print("HARNESS searchHistoryClearGateProbe probe: gate=\(gateUp) pending=\(player.pendingSearchHistoryClear), writing marker"); fflush(stdout)
+        print("HARNESS searchHistoryClearGateProbe probe: gate=\(gateUp) pending=\(searchHistory.confirmingTerms), writing marker"); fflush(stdout)
         player.note("search history clear gate begin ok=" + String(gateUp))
         TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("289-search-history-clear-gate") { cont.resume() }
         }
         // 拍2 cancel: 闸体退场, 历史原样保留。
-        player.cancelSearchHistoryClear()
+        searchHistory.confirmingTerms = false
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let cancelOk = player.pendingSearchHistoryClear == false
+        let cancelOk = searchHistory.confirmingTerms == false
             && LocalSearchHistory.all().count == 3
-        print("HARNESS searchHistoryClearGateProbe probe: cancel pending=\(player.pendingSearchHistoryClear) rows=\(LocalSearchHistory.all().count) ok=\(cancelOk), writing marker"); fflush(stdout)
+        print("HARNESS searchHistoryClearGateProbe probe: cancel pending=\(searchHistory.confirmingTerms) rows=\(LocalSearchHistory.all().count) ok=\(cancelOk), writing marker"); fflush(stdout)
         player.note("search history clear gate cancel ok=" + String(cancelOk))
         TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -11652,24 +11649,21 @@ extension MusicHomeView {
         }
         // 拍3 begin+confirm: 重挂闸再清 (292 绿样板)——cancel 拍已摘
         // 闸, 裸 confirm 被 guard 挡住清空永不执行 (50547534765 判例)。
-        player.beginSearchHistoryClear()
+        searchHistory.confirmingTerms = true
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.confirmSearchHistoryClear()
+        searchHistory.clearTerms()
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let confirmed = player.pendingSearchHistoryClear == false
+        let confirmed = searchHistory.confirmingTerms == false
             && LocalSearchHistory.all().isEmpty
-        print("HARNESS searchHistoryClearGateProbe probe: confirm pending=\(player.pendingSearchHistoryClear) rows=\(LocalSearchHistory.all().count) ok=\(confirmed), writing marker"); fflush(stdout)
+        print("HARNESS searchHistoryClearGateProbe probe: confirm pending=\(searchHistory.confirmingTerms) rows=\(LocalSearchHistory.all().count) ok=\(confirmed), writing marker"); fflush(stdout)
         player.note("search history clear gate confirm ok=" + String(confirmed))
         TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-3")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("289-search-history-clear-gate-3") { cont.resume() }
         }
-        // 还原净零: store 已空, clearAll 幂等收尾; 无 UI 页需要关——
-        // 本窗零 UI 腿。收窗 → -restored marker + 链尾 finishSmoke 单点
-        // (288 移交至此)。
-        LocalSearchHistory.clearAll()
-        let restored = player.pendingSearchHistoryClear == false
-            && LocalSearchHistory.all().isEmpty
+        searchHistory.termUndo.snapshot = nil
+        searchHistory.terms = oldHistory
+        let restored = !searchHistory.confirmingTerms && LocalSearchHistory.all() == oldHistory
         print("HARNESS searchHistoryClearGateProbe probe: restored rows=\(LocalSearchHistory.all().count) ok=\(restored)"); fflush(stdout)
         player.note("search history clear gate restored ok=" + String(restored))
         TestHarness.writeMarker(mode: "smoke", name: "289-search-history-clear-gate-restored")
@@ -12890,16 +12884,15 @@ extension MusicHomeView {
             TestHarness.waitForMarker("301-favunsub-restored", retries: 7200) { cont.resume() }
         }
         let defaults = UserDefaults.standard
-        let oldRows = SongMatchHistoryStore.ordered(defaults: defaults)
-        // 跨 launch 残留净化: 先清再种三行 (含 nil 标题的 verdict 行)。
-        SongMatchHistoryStore.clearAll(defaults: defaults)
+        let oldRows = searchHistory.matches
+        searchHistory.matches = []
         let now = Date().timeIntervalSince1970
-        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "shzA", artist: nil, verdict: "ok", timestamp: now), defaults: defaults)
-        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "shzB", artist: "artB", verdict: nil, timestamp: now - 10), defaults: defaults)
-        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: nil, artist: "artC", verdict: "ok", timestamp: now - 20), defaults: defaults)
+        searchHistory.record(SongMatchHistoryEntry(title: "shzA", artist: nil, verdict: "ok", timestamp: now))
+        searchHistory.record(SongMatchHistoryEntry(title: "shzB", artist: "artB", verdict: nil, timestamp: now - 10))
+        searchHistory.record(SongMatchHistoryEntry(title: nil, artist: "artC", verdict: "ok", timestamp: now - 20))
         try? await Task.sleep(nanoseconds: 500_000_000)
         guard SongMatchHistoryStore.ordered(defaults: defaults).count == 3 else {
-            SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+            searchHistory.matches = oldRows
             player.note("shazam clear probe seed short rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count)")
             print("HARNESS shazamClearGateProbe: seed short, parking chain"); fflush(stdout)
             TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear")
@@ -12910,28 +12903,28 @@ extension MusicHomeView {
             return
         }
         // 拍1: begin 挂闸 → cancel 摘闸, 三行全活。
-        player.beginShazamHistoryClear()
-        let gateOn = player.pendingShazamHistoryClear
-        player.cancelShazamHistoryClear()
-        let gateOff = !player.pendingShazamHistoryClear
+        searchHistory.confirmingMatches = true
+        let gateOn = searchHistory.confirmingMatches
+        searchHistory.confirmingMatches = false
+        let gateOff = !searchHistory.confirmingMatches
         let cancelOK = gateOn && gateOff && SongMatchHistoryStore.ordered(defaults: defaults).count == 3
         player.note("shazam clear gate on=\(gateOn) off=\(gateOff) rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count) cancelOK=\(cancelOK) expected cancelOK=true")
         TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("302-shazam-clear") { cont.resume() }
         }
-        // 拍2: re-begin→confirm 真清空 (pendingShazamHistoryClear 是 Bool 非 optional)。
-        player.beginShazamHistoryClear()
-        player.confirmShazamHistoryClear()
+        searchHistory.confirmingMatches = true
+        searchHistory.clearMatches()
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let confirmOK = !player.pendingShazamHistoryClear && SongMatchHistoryStore.ordered(defaults: defaults).isEmpty
+        let confirmOK = !searchHistory.confirmingMatches && SongMatchHistoryStore.ordered(defaults: defaults).isEmpty
         player.note("shazam clear confirmed rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count) confirmOK=\(confirmOK) expected confirmOK=true")
         TestHarness.writeMarker(mode: "smoke", name: "302-shazam-clear-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("302-shazam-clear-2") { cont.resume() }
         }
         // 还原: 整表回写快照行。
-        SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+        searchHistory.matchUndo.snapshot = nil
+        searchHistory.matches = oldRows
         try? await Task.sleep(nanoseconds: 500_000_000)
         let restored = SongMatchHistoryStore.ordered(defaults: defaults).count == oldRows.count
         player.note("shazam clear probe restored rows=\(SongMatchHistoryStore.ordered(defaults: defaults).count) restored=\(restored) expected restored=true")
@@ -13291,16 +13284,15 @@ extension MusicHomeView {
             TestHarness.waitForMarker("334-stats-reset-restored", retries: 7200) { cont.resume() }
         }
         let defaults = UserDefaults.standard
-        let oldRows = SongMatchHistoryStore.ordered(defaults: defaults)
+        let oldRows = searchHistory.matches
         let trackBvid = player.track.bvid
         let queueCount = player.queue.count
-        // 跨 launch 残留净化: 先清再种两行 (种子名 ASCII 防 CJK 截断)。
-        SongMatchHistoryStore.clearAll(defaults: defaults)
+        searchHistory.matches = []
         let now = Date().timeIntervalSince1970
-        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "335songA", artist: nil, verdict: "ok", timestamp: now), defaults: defaults)
-        SongMatchHistoryStore.record(SongMatchHistoryEntry(title: "335songB", artist: "artB", verdict: nil, timestamp: now - 10), defaults: defaults)
+        searchHistory.record(SongMatchHistoryEntry(title: "335songA", artist: nil, verdict: "ok", timestamp: now))
+        searchHistory.record(SongMatchHistoryEntry(title: "335songB", artist: "artB", verdict: nil, timestamp: now - 10))
         guard SongMatchHistoryStore.ordered(defaults: defaults).count == 2 else {
-            SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+            searchHistory.matches = oldRows
             player.note("shazam play probe seed short rows=" + String(SongMatchHistoryStore.ordered(defaults: defaults).count))
             print("HARNESS shazamPlayProbe: seed short, parking chain"); fflush(stdout)
             TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play")
@@ -13327,16 +13319,14 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("335-shazam-play") { cont.resume() }
         }
-        // 拍2: 行存活面——sheet 渲染源 ordered() 投影见两行, no-op 调用
-        // 不碰 store (写侧唯一入口 record/rewrite/clearAll)。
-        let rowsOK = SongMatchHistoryStore.ordered(defaults: defaults).count == 2
+        let rowsOK = searchHistory.matches.count == 2 && SongMatchHistoryStore.ordered(defaults: defaults).count == 2
         player.note("shazam play rows rowsOK=" + String(rowsOK) + " expected rowsOK=true")
         TestHarness.writeMarker(mode: "smoke", name: "335-shazam-play-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("335-shazam-play-2") { cont.resume() }
         }
         // 还原: 整表回写快照行, 净零。
-        SongMatchHistoryStore.rewrite(oldRows, defaults: defaults)
+        searchHistory.matches = oldRows
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("shazam play probe restored rows=" + String(SongMatchHistoryStore.ordered(defaults: defaults).count)
             + " expected rows=" + String(oldRows.count))

@@ -132,6 +132,7 @@ extension View {
 struct YouTubeMusicApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var player = MusicPlayerModel()
+    @State private var searchHistory = SearchHistory()
     @Environment(\.scenePhase) private var scenePhase
 
     // feat 182: BGAppRefresh 处理器注册必须赶在 finish launching 之前,
@@ -148,6 +149,7 @@ struct YouTubeMusicApp: App {
                 // 侧首帧即 fatal (CI 47634739617)。
                 .appColorScheme()
                 .environment(player)
+                .environment(searchHistory)
                 .task {
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-autoTest") { return }

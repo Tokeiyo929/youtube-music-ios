@@ -25,7 +25,7 @@ final class SearchCapture {
         failure = nil
     }
 
-    func start(_ requested: Mode, onTranscript: @escaping (String) -> Void) {
+    func start(_ requested: Mode, history: SearchHistory, onTranscript: @escaping (String) -> Void) {
         stop()
         match = nil
         mode = requested
@@ -46,7 +46,7 @@ final class SearchCapture {
             case .voice:
                 await listen(onTranscript: onTranscript)
             case .song:
-                await identify()
+                await identify(history: history)
             }
         }
     }
@@ -111,12 +111,12 @@ final class SearchCapture {
         }
     }
 
-    private func identify() async {
+    private func identify(history: SearchHistory) async {
         let session = SHManagedSession()
         let timeout = Task {
             try await Task.sleep(for: .seconds(15))
             try Task.checkCancellation()
-            finishMatch(.init(title: nil, artist: nil, errorMessage: nil))
+            finishMatch(.init(title: nil, artist: nil, errorMessage: nil), history: history)
         }
         stopRecording = {
             timeout.cancel()
@@ -127,17 +127,17 @@ final class SearchCapture {
         switch result {
         case .match(let match):
             let first = match.mediaItems.first
-            finishMatch(.init(title: first?.title, artist: first?.artist, errorMessage: nil))
+            finishMatch(.init(title: first?.title, artist: first?.artist, errorMessage: nil), history: history)
         case .noMatch:
-            finishMatch(.init(title: nil, artist: nil, errorMessage: nil))
+            finishMatch(.init(title: nil, artist: nil, errorMessage: nil), history: history)
         case .error:
-            finishMatch(.init(title: nil, artist: nil, errorMessage: "识别出错，稍后再试"))
+            finishMatch(.init(title: nil, artist: nil, errorMessage: "识别出错，稍后再试"), history: history)
         }
     }
 
-    func finishMatch(_ outcome: SongMatchPlan.Outcome) {
+    func finishMatch(_ outcome: SongMatchPlan.Outcome, history: SearchHistory) {
         stop()
-        SongMatchHistoryStore.record(SongMatchPlan.historyEntry(outcome))
+        history.record(SongMatchPlan.historyEntry(outcome))
         match = outcome
     }
 }

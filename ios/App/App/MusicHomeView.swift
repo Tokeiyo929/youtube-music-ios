@@ -9,6 +9,9 @@ struct MusicHomeView: View {
     }
 
     @Environment(MusicPlayerModel.self) var player
+    #if DEBUG
+    @Environment(SearchHistory.self) var searchHistory
+    #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

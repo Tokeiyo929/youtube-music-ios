@@ -2973,62 +2973,6 @@ final class MusicPlayerModel {
         return true
     }
 
-    // MARK: Search history clear undo (feat 309)
-
-    struct SearchClearUndo {
-        let message: String
-        fileprivate let snapshot: [String]
-        /// feat 322 单条删除面: 撤销按原位插回的索引; 清除面恒 nil (整体
-        /// 补尾合并)。显式 init——带默认值的 let 会被剔出合成 memberwise。
-        fileprivate let deletedTermIndex: Int?
-
-        init(message: String, snapshot: [String], deletedTermIndex: Int? = nil) {
-            self.message = message
-            self.snapshot = snapshot
-            self.deletedTermIndex = deletedTermIndex
-        }
-    }
-
-    // Same 5-second window as the 251/303/307/308 pills; reopening the
-    // search page must not restart it.
-    @ObservationIgnored private var searchClearUndoDismissal: Task<Void, Never>?
-    private var searchClearUndoSnapshot: SearchClearUndo? {
-        didSet {
-            searchClearUndoDismissal?.cancel()
-            searchClearUndoDismissal = nil
-            guard searchClearUndoSnapshot != nil else { return }
-            searchClearUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.searchClearUndoSnapshot = nil
-            }
-        }
-    }
-
-    /// An empty cleared table has nothing to undo — the pill only lights
-    /// for a real wipe (family gate degenerates to snapshot non-empty).
-    func searchClearUndoOffer() -> SearchClearUndo? {
-        searchClearUndoSnapshot
-    }
-
-    /// Merge semantics (LocalSearchHistory.restored): window searches keep
-    /// their newer standing, snapshot terms only fill what is absent now.
-    /// feat 322 单条删除面走保位合并 (restored(at:)), note 区分两写面供
-    /// 探针取证。
-    @discardableResult
-    func undoSearchClear() -> Bool {
-        guard let undo = searchClearUndoSnapshot else { return false }
-        let current = LocalSearchHistory.all()
-        if let term = undo.snapshot.first, let index = undo.deletedTermIndex {
-            LocalSearchHistory.save(LocalSearchHistory.restored(term, at: index, onto: current))
-        } else {
-            LocalSearchHistory.save(LocalSearchHistory.restored(undo.snapshot, onto: current))
-        }
-        searchClearUndoSnapshot = nil
-        note(undo.deletedTermIndex != nil ? "search history row delete undone" : "search history clear undone")
-        return true
-    }
-
     // MARK: Group delete undo (feat 310)
 
     struct GroupDeleteUndo {
@@ -4039,58 +3983,6 @@ final class MusicPlayerModel {
             orderIndex: orderIndex)
     }
 
-    // MARK: Search history clear confirmation (feat 289)
-
-    /// feat 289 清除搜索记录二次确认：挂起待执行的搜索历史清空 (284 pending
-    /// 闸同范式，与 286 的 pendingHistoryClear 同形，只是这个域住在
-    /// LocalSearchHistory 静态 store)。生产唯一入口是搜索页历史清单底部的
-    /// 「清除搜索记录」——一键清空整段历史，而更轻的单条 ✕ 只删选中的一
-    /// 条——破坏梯度倒挂。挂在 model 而非视图本地，烟测探针可直驱同一闸门。
-    var pendingSearchHistoryClear = false
-
-    func beginSearchHistoryClear() {
-        pendingSearchHistoryClear = true
-    }
-
-    func cancelSearchHistoryClear() {
-        pendingSearchHistoryClear = false
-    }
-
-    /// 确认执行：先摘闸再清史 (284 判例: confirm 先摘闸, 弹窗随 isPresented
-    /// 消失, 真清理随后)。feat 309 起确认前先捕快照——非空才挂撤销条。
-    /// 清空本体 (LocalSearchHistory.clearAll) 一字不动，只换触发点——最
-    /// 小化行为改动面。
-    func confirmSearchHistoryClear() {
-        guard pendingSearchHistoryClear else { return }
-        pendingSearchHistoryClear = false
-        let snapshot = LocalSearchHistory.all()
-        LocalSearchHistory.clearAll()
-        guard !snapshot.isEmpty else { return }
-        searchClearUndoSnapshot = SearchClearUndo(
-            message: PlaybackState.searchClearUndoMessage(count: snapshot.count),
-            snapshot: snapshot
-        )
-    }
-
-    /// feat 322 单条删除搜索记录撤销 (撤销族第十五成员): 最近搜索的左滑
-    /// 删除原先在视图里裸删, 而同域清除全部有 289 确认 + 309 撤销——破坏
-    /// 梯度倒挂 (轻面无闸但更易误触)。收编进 model 走 store 真源, 删除本体
-    /// LocalSearchHistory.removing 一字不动, 删后恒挂撤销条 (复用 309 同槽
-    /// pill, 单槽多写), 撤销按原位插回 (restored(at:))。词缺席是 no-op
-    /// (removing 原契约), 不亮条。
-    func removeSearchHistoryTerm(_ term: String) {
-        let before = LocalSearchHistory.all()
-        let after = LocalSearchHistory.removing(term, from: before)
-        guard after != before else { return }
-        let index = before.firstIndex(of: term) ?? 0
-        LocalSearchHistory.save(after)
-        searchClearUndoSnapshot = SearchClearUndo(
-            message: PlaybackState.searchRowDeleteUndoMessage(term: term),
-            snapshot: [term],
-            deletedTermIndex: index
-        )
-    }
-
     /// feat 290 清空下载队列二次确认：挂起待执行的整段排队清空 (284 pending
     /// 闸同范式)。生产唯一入口是缓存页下载队列菜单的「清空队列」——一键
     /// 清空整段排队，而更轻的左滑取消只动选中的一条——破坏梯度倒挂。挂在
@@ -4366,105 +4258,6 @@ final class MusicPlayerModel {
         return true
     }
 
-    // MARK: Shazam history clear confirmation (feat 302)
-
-    /// feat 302 识曲历史清空二次确认：挂起待执行的识曲历史清空 (284 pending
-    /// 闸同范式，Bool 型与 286/289 同形，只是这个域住在 SongMatchHistoryStore
-    /// 静态 store，闸仍挂 model 供探针直驱)。生产唯一入口是识曲历史 sheet
-    /// 底部的「清空」——一键清空整段识曲记录，而更轻的单条滑动只删选中的
-    /// 一条——破坏梯度倒挂。
-    var pendingShazamHistoryClear = false
-
-    func beginShazamHistoryClear() {
-        pendingShazamHistoryClear = true
-    }
-
-    func cancelShazamHistoryClear() {
-        pendingShazamHistoryClear = false
-    }
-
-    /// 确认执行：先摘闸再清史 (284 判例: confirm 先摘闸, 弹窗随 isPresented
-    /// 消失, 真清理随后)。清空本体 (SongMatchHistoryStore.clearAll) 一字不动，
-    /// 只换触发点——最小化行为改动面。
-    func confirmShazamHistoryClear() {
-        guard pendingShazamHistoryClear else { return }
-        pendingShazamHistoryClear = false
-        // feat 311: 删前捕快照, 非空才挂撤销条 (309 同构)。
-        let snapshot = SongMatchHistoryStore.ordered()
-        SongMatchHistoryStore.clearAll()
-        guard !snapshot.isEmpty else { return }
-        shazamClearUndoSnapshot = ShazamClearUndo(
-            message: PlaybackState.shazamClearUndoMessage(count: snapshot.count),
-            snapshot: snapshot)
-    }
-
-    // MARK: Shazam history clear undo (feat 311)
-
-    struct ShazamClearUndo {
-        let message: String
-        fileprivate let snapshot: [SongMatchHistoryEntry]
-        /// feat 323 单条删除面: 撤销按原位插回的 (行, 索引) 对; 清除面恒
-        /// 空数组 (311 整体补尾合并)。显式 init——带默认值的 let 会被剔出
-        /// 合成 memberwise。
-        fileprivate let deletedRows: [SongMatchHistoryEntry]
-        fileprivate let deletedRowIndices: [Int]
-
-        init(message: String,
-             snapshot: [SongMatchHistoryEntry],
-             deletedRows: [SongMatchHistoryEntry] = [],
-             deletedRowIndices: [Int] = []) {
-            self.message = message
-            self.snapshot = snapshot
-            self.deletedRows = deletedRows
-            self.deletedRowIndices = deletedRowIndices
-        }
-    }
-
-    // Same 5-second window as the 251/303/307/308/309 pills; reopening the
-    // Shazam history sheet must not restart it.
-    @ObservationIgnored private var shazamClearUndoDismissal: Task<Void, Never>?
-    private var shazamClearUndoSnapshot: ShazamClearUndo? {
-        didSet {
-            shazamClearUndoDismissal?.cancel()
-            shazamClearUndoDismissal = nil
-            guard shazamClearUndoSnapshot != nil else { return }
-            shazamClearUndoDismissal = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.shazamClearUndoSnapshot = nil
-            }
-        }
-    }
-
-    /// An empty cleared table has nothing to undo — the pill only lights
-    /// for a real wipe (family gate degenerates to snapshot non-empty).
-    func shazamClearUndoOffer() -> ShazamClearUndo? {
-        shazamClearUndoSnapshot
-    }
-
-    /// Merge semantics (SongMatchHistoryStore.restored): window matches keep
-    /// their newer standing, snapshot rows only fill what is absent now.
-    /// feat 323 单条删除面走保位合并 (restored(at:)): 行升序逐对插回——
-    /// 升序插回恰好复原原始排布，已收编行/越界索引由纯函数夹取跳过;
-    /// note 区分两写面供探针取证。
-    @discardableResult
-    func undoShazamClear() -> Bool {
-        guard let undo = shazamClearUndoSnapshot else { return false }
-        let current = SongMatchHistoryStore.ordered()
-        if !undo.deletedRows.isEmpty {
-            var updated = current
-            for (row, index) in zip(undo.deletedRows, undo.deletedRowIndices) {
-                updated = SongMatchHistoryStore.restored(row, at: index, onto: updated)
-            }
-            SongMatchHistoryStore.rewrite(updated)
-        } else {
-            SongMatchHistoryStore.rewrite(SongMatchHistoryStore.restored(undo.snapshot, onto: current))
-        }
-        shazamClearUndoSnapshot = nil
-        note(undo.deletedRows.isEmpty ? "shazam history clear undone" : "shazam history row delete undone")
-        return true
-    }
-
     // MARK: Listening stats reset confirmation + undo (feat 334)
 
     /// feat 334 重置收听统计二次确认：挂起待执行的重置 (284 pending 闸同
@@ -4539,31 +4332,6 @@ final class MusicPlayerModel {
         statsResetUndoSnapshot = nil
         note("stats reset undone")
         return true
-    }
-
-    /// feat 323 单条删除识曲记录撤销 (撤销族第十六成员): 识曲历史的左滑/
-    /// 多选删除原先在视图里裸删，而同域清空有 302 确认 + 311 撤销——破坏
-    /// 梯度倒挂 (轻面无闸但更易误触)。收编进 model 走 store 真源，删除
-    /// 本体不换 (摘行后整表回写，rewrite 与 311 落笔共形)，删后恒挂撤销
-    /// 条 (复用 311 同槽 pill, 单槽多写)，撤销按原位插回。offsets 以删前
-    /// 有序列表为锚 (整行 Hashable+timestamp 逐行盖章，同行重复实际不可
-    /// 能)，无命中不亮条。
-    func removeShazamHistoryRows(at offsets: IndexSet) {
-        let before = SongMatchHistoryStore.ordered()
-        guard let maxOffset = offsets.max(), maxOffset < before.count else { return }
-        let indices = offsets.sorted()
-        let rows = indices.map { before[$0] }
-        var after = before
-        for index in indices.reversed() { after.remove(at: index) }
-        SongMatchHistoryStore.rewrite(after)
-        shazamClearUndoSnapshot = ShazamClearUndo(
-            message: PlaybackState.shazamRowDeleteUndoMessage(
-                count: rows.count,
-                title: rows.first?.title,
-                verdict: rows.first?.verdict),
-            snapshot: rows,
-            deletedRows: rows,
-            deletedRowIndices: indices)
     }
 
     // MARK: Cache orphans (feat 224)

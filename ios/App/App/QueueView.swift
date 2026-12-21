@@ -31,6 +31,7 @@ struct QueueView: View {
     @State private var currentRowVisible = true
 
     @Environment(MusicPlayerModel.self) private var player
+    @Environment(SearchHistory.self) private var searchHistory
     @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
     @State private var mode = Mode.browse
@@ -484,9 +485,7 @@ struct QueueView: View {
     }
 
     private func finishSearchEditing() {
-        let previous = LocalSearchHistory.all()
-        let updated = LocalSearchHistory.updated(previous, with: query)
-        if updated != previous { LocalSearchHistory.save(updated) }
+        searchHistory.record(query)
         searchFocused = false
     }
 
