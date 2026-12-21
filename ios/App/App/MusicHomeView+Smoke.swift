@@ -1591,6 +1591,9 @@ extension MusicHomeView {
             // 344 过继链尾, finishSmoke 单点兜底移交本窗 (免挂流缓存窗)。
             print("HARNESS trackVideoMemoryProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runTrackVideoMemoryProbe() }
+            // 349 播放页菜单家族收官窗: 摘 348 链尾 finishSmoke 后在此接棒。
+            print("HARNESS queueRowMenuProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueRowMenuProbe() }
         })
     }
 
@@ -14153,6 +14156,115 @@ extension MusicHomeView {
         let restoredClean = LocalTrackVideoStore.pairs().isEmpty
         player.note("trackVideoMemory restored clean=" + String(restoredClean))
         TestHarness.writeMarker(mode: "smoke", name: "348-track-video-restored")
+        // 链尾移交 349-queue-row-menu: finishSmoke 单点兜底由
+        // 349-queue-row-menu-restored 承接 (摘调用不是写注释——fa90ceb 判例)。
+    }
+
+    /// 349-queue-row-menu (feat 349 播放页菜单家族收官) 尾窗: 348 承接链尾,
+    /// finishSmoke 单点兜底随本窗 (339 混合样板镜像窗, 种子行直呼菜单域)。
+    /// 双门等 348 restored marker; 种子走 337-339 同款曲库字母种子锚行
+    /// BV1FT30HLetterA0 (libraryTrack(bvid:cid:) 免网络命中, 点赞镜像/队列/
+    /// 字母快照三还原)。拍1 直呼菜单 label 同款动作证接线形状 (A1 当前曲目
+    /// 域 TrackFeedbackActions/TrackLinkActions 直挂 + A5 「加入队列」
+    /// isQueued 门): appendToQueue 门关面 (队列 +1) → isQueued mediaID 镜像
+    /// 翻真 (禁用态同款谓词) → toggleLike 逐字同款 on/off → copyTrackLink
+    /// 剪贴板 (113 车道同款证据) → favToBilibili 直呼 (pushVideoFav 带
+    /// -autoSmoke 豁免零网络 no-op, 镜像恒 off 证 CI 面净零); Menu 禁用态
+    /// 无程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (队列快照行 +1
+    /// +门镜像真+未点赞+剪贴板原样); 还原净零 (点赞清+shuffle/origin 复位
+    /// +队列快照回写+曲库种子还原)。本体无网络腿。
+    private func runQueueRowMenuProbe() async {
+        print("HARNESS queueRowMenuProbe: waiting for 348 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("348-track-video-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 搜索 tab 关回 + 四枚种子门清空 (156 契约同构) + 点赞
+        // 镜像清空 (336 契约); isShuffle 持久化档强制回非随机。
+        let preShuffle = player.isShuffle
+        if preShuffle { player.toggleShuffle() }
+        let preOrigin = player.queueOrigin
+        player.isSearchPresented = false
+        player.harnessSearchQuery = nil
+        player.harnessSearchResults = nil
+        player.harnessBestMatchRows = nil
+        player.harnessBestMatchQuery = nil
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let preState = player.harnessSnapshotQueue()
+        let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
+        player.harnessClearLikes()
+        // 曲库种子: 337-339 同款字母种子, 锚行 A0 命中零网络。
+        player.harnessSeedLibraryLetters()
+        guard let anchorTrack = player.libraryTrack(bvid: "BV1FT30HLetterA0", cid: 0) else {
+            player.note("queue row menu probe seed short")
+            print("HARNESS queueRowMenuProbe: seed short, parking chain"); fflush(stdout)
+            TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu")
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                TestHarness.waitForAck("349-queue-row-menu") { cont.resume() }
+            }
+            player.harnessClearLikes()
+            player.harnessSeedQueueOrigin(origin: preOrigin)
+            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+            player.harnessRestoreLibraryLetters()
+            TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu-restored")
+            // 链尾兜底: parking 分支也欠 finishSmoke (种子短路径若不收链,
+            // runner 永无 done.txt 烧满 ack 预算)。
+            TestHarness.finishSmoke()
+            return
+        }
+        // 拍1: 菜单 label 同款动作接线面——A5 isQueued 门镜像先关后开
+        // (appendToQueue 落队后谓词翻真=禁用态同款谓词), A1 点赞/复制链接/
+        // 收藏逐字同款。favToBilibili 是网络写腿但 -autoSmoke 豁免短路
+        // (MusicPlayerModel pushVideoFav DEBUG 门), 直呼零网络证入口接线。
+        let gateBefore = player.queue.contains(where: { $0.mediaID == anchorTrack.mediaID })
+        let queueBeforeAppend = player.queue.count
+        player.appendToQueue([anchorTrack])
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let appendOK = player.queue.count == queueBeforeAppend + 1
+        let gateAfter = player.queue.contains(where: { $0.mediaID == anchorTrack.mediaID })
+        let gateOK = !gateBefore && gateAfter
+        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
+        let likeOnOK = player.likedBvids.contains("BV1FT30HLetterA0")
+        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
+        let likeOffOK = !player.likedBvids.contains("BV1FT30HLetterA0")
+        let linkURL = anchorTrack.bilibiliURL
+        player.copyTrackLink(linkURL)
+        let copyOK = UIPasteboard.general.string == linkURL.absoluteString
+        let favMirrorBefore = player.bilibiliFavBvids.contains("BV1FT30HLetterA0")
+        player.favToBilibili(bvid: "BV1FT30HLetterA0")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let favMirrorAfter = player.bilibiliFavBvids.contains("BV1FT30HLetterA0")
+        let favOK = !favMirrorBefore && !favMirrorAfter
+        let actionsOK = gateOK && appendOK && likeOnOK && likeOffOK && copyOK && favOK
+        player.note("queue row menu probe gate=\(gateOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK) copy=\(copyOK) fav=\(favOK)")
+        print("HARNESS queueRowMenuProbe: actions=\(actionsOK) gate=\(gateOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK) copy=\(copyOK) fav=\(favOK)"); fflush(stdout)
+        TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("349-queue-row-menu") { cont.resume() }
+        }
+        // 拍2: 冻结面——门镜像仍真, 队列长度 (快照行+1), 点赞镜像 off,
+        // 剪贴板原样 (菜单动作直呼净零)。
+        let frozenOK = gateAfter
+            && player.queue.count == baseQueueCount + 1
+            && !player.likedBvids.contains("BV1FT30HLetterA0")
+            && UIPasteboard.general.string == linkURL.absoluteString
+        player.note("queue row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
+        TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("349-queue-row-menu-2") { cont.resume() }
+        }
+        // 还原净零 (52 契约): 点赞清 → shuffle/origin 复位 → 队列快照回写
+        // → 曲库种子还原 (rememberTracks 落库被字母快照覆盖)。
+        if player.isShuffle != preShuffle { player.toggleShuffle() }
+        player.harnessClearLikes()
+        player.harnessSeedQueueOrigin(origin: preOrigin)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        player.harnessRestoreLibraryLetters()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let restored = !player.likedBvids.contains("BV1FT30HLetterA0") && player.queue.count == baseQueueCount
+        print("HARNESS queueRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
+        player.note("queue row menu probe restored ok=\(restored)")
+        TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu-restored")
+        // 终点: 349 家族收官链尾, finishSmoke 单点兜底随本窗。
         TestHarness.finishSmoke()
     }
 

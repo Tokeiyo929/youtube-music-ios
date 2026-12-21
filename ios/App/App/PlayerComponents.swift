@@ -851,6 +851,13 @@ struct TrackMenuActions: View {
     let track: DemoTrack
     var context: Context = .standard
 
+    // 队列成员资格按媒体 ID 语义判定 (VideoMenuActions/搜索行同款「已在
+    // 队列」门): 队列行对自己的行不再渲染永远无效的「加入队列」, 历史行
+    // (同宿主 QueueRow) 不在队列仍可入队。
+    private var isQueued: Bool {
+        player.queue.contains(where: { $0.mediaID == track.mediaID })
+    }
+
     var body: some View {
         if context == .standard && track.mediaID != player.track.mediaID {
             Button {
@@ -867,8 +874,10 @@ struct TrackMenuActions: View {
         Button {
             player.appendToQueue([track])
         } label: {
-            Label("加入队列", systemImage: "text.badge.plus")
+            Label(isQueued ? "已在队列" : "加入队列",
+                  systemImage: isQueued ? "checkmark" : "text.badge.plus")
         }
+        .disabled(isQueued)
         TrackFeedbackActions(bvid: track.bvid, track: track)
         if context != .cache {
             TrackDownloadButton(track: track) { player.downloadTracks([track]) }

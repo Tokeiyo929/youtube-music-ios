@@ -306,11 +306,14 @@ struct MusicHomeView: View {
             Section {
                 // feat 344 当前曲目域: 加入歌单/立即缓存补齐「更多」菜单
                 // 对行菜单家族 (336-342) 的缺口, API 同款直挂当前曲目。
+                // feat 349 家族收官: 点赞/B站收藏与复制链接/在B站打开直挂
+                // 同款共享组件, 「更多」菜单当前曲目域对齐行菜单家族全集。
                 Button {
                     mainPicker.present(.toggle(item: player.track))
                 } label: {
                     Label("加入歌单", systemImage: "music.note.list")
                 }
+                TrackFeedbackActions(bvid: player.track.bvid, track: player.track)
                 let cached = player.isAudioCached(player.track)
                 let downloading = player.isDownloading(player.track)
                 Button {
@@ -320,6 +323,7 @@ struct MusicHomeView: View {
                           systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
                 }
                 .disabled(cached || downloading)
+                TrackLinkActions(url: player.track.bilibiliURL)
             }
             Section {
                     SleepTimerMenu()

@@ -46,6 +46,7 @@
 - 播放诊断（56）、音质、蜂窝网络音质（171）、省流模式和低电量省流（243）、播放设置和外观。
 - 播放页「更多」菜单当前曲目域（344：加入歌单走 presentPlaylistPicker(.toggle(item: player.track)) 挂 279 统一面板，立即缓存三态标签（已缓存/缓存中/立即缓存）+cached/downloading disabled、downloadTracks 单曲直挂，补齐行菜单家族（336–342）在播放页菜单的缺口）。
 - 每曲音视频形态记忆（348）：播放页手动切音/视频时按 bvid#cid 记住该曲偏好（LocalTrackVideoStore，上限 200 条 FIFO），下次播放同曲自动恢复上次形态；省流/低电量抑制、系统级模式切换和合成曲（cid 0）不记录。缓存命中挂载即时生效，流式加载走咽喉后才翻形。
+- 播放页菜单家族收官（349）：「更多」菜单当前曲目域直挂行菜单同款共享组件——TrackFeedbackActions（点赞/B站收藏）与 TrackLinkActions（复制链接/在B站打开），与 344 的加入歌单/立即缓存并成全集；「加入队列」加 isQueued 已在队列禁用门（按 mediaID 语义判定，同 VideoMenuActions/搜索行）。行菜单家族（336–342）与播放页菜单的缺口至此全闭。
 
 ### 队列、曲库和歌单
 
