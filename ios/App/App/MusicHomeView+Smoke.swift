@@ -1620,17 +1620,12 @@ extension MusicHomeView {
             Task<Void, Never> { await self.runRelatedRowMenuProbe() }
         }, homeFeedCardMenuProbe: {
             // 342-homefeed-card-menu (feat 342 首页 shelf 卡片菜单八项) 尾窗:
-            // 341 过继, finishSmoke 单点兜底移交 343 (339/341 混合样板镜像窗)。
+            // 341 过继, finishSmoke 单点兜底移交 344 (339/341 混合样板镜像窗)。
             print("HARNESS homeFeedCardMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHomeFeedCardMenuProbe() }
-        }, biliHistoryProbe: {
-            // 343-bili-history (feat 343 B站账号观看历史) 尾窗: 342 过继链尾,
-            // finishSmoke 单点兜底移交 344 (341/342 混合样板镜像窗)。
-            print("HARNESS biliHistoryProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runBiliHistoryProbe() }
         }, playerMenuAddProbe: {
-            // 344-player-menu (feat 344 播放页菜单当前曲目域) 尾窗: 343 过继
-            // 链尾, finishSmoke 单点兜底随本窗 (342/343 混合样板镜像窗)。
+            // 344-player-menu (feat 344 播放页菜单当前曲目域) 尾窗: 342 过继
+            // 链尾, finishSmoke 单点兜底随本窗 (341/342 混合样板镜像窗)。
             print("HARNESS playerMenuAddProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPlayerMenuAddProbe() }
         })
@@ -14234,75 +14229,10 @@ extension MusicHomeView {
         print("HARNESS homeFeedCardMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
         player.note("homefeed card menu probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-restored")
-        // 链尾移交 343: finishSmoke 单点兜底由 343-bili-history 承接
+        // 链尾移交 344: finishSmoke 单点兜底由 344-player-menu 承接
     }
 
-    /// 343-bili-history (feat 343 B站账号观看历史) 尾窗: 342 承接链尾,
-    /// finishSmoke 单点兜底随本窗。免挂流种子窗 (31/32 契约): 种子走
-    /// TestHarness.harnessBiliHistory DEBUG 侧门 (loadBiliHistory 在凭据
-    /// 门之前短路的 reset 通道, CI 未登录也走种子不打网络), 拍1 曲库→
-    /// 历史页 source=bili 面 (种子 3 行), 拍2 切回 source=local 本地
-    /// 历史 face (110-history-bucket 双拍同构, .task(id: source) 换源
-    /// 重载)。行点击 playSearchResult 挂流——本窗不点。
-    func runBiliHistoryProbe() async {
-        // 双门分离 (57→60 跨窗竞速判例): +3s dispatch 时 342 仍握着自己的
-        // ack, 本窗须等 342 restored marker 而非共享同一文件同瞬双放行。
-        print("HARNESS biliHistoryProbe: waiting for 342 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("342-homefeed-card-menu-restored", retries: 7200) { cont.resume() }
-        }
-        let defaults = UserDefaults.standard
-        // 净零还原锚: historySource 是持久键 (覆盖安装残留风险), absent
-        // 快照归 nil=还原时清空 (52 契约)。
-        let oldSource = defaults.object(forKey: "historySource")
-        // 种子覆盖写不追加 (烟窗赋值判例); 3 行 title 互异可判。
-        TestHarness.harnessBiliHistory = [
-            BiliHistory.Row(bvid: "BV1FT30HistoryA", title: "夜跑歌单", author: "阿强", cid: 7701, durationSeconds: 301, viewAt: 1800000123, pic: ""),
-            BiliHistory.Row(bvid: "BV1FT30HistoryB", title: "通勤 FM", author: "小林", cid: 7702, durationSeconds: 258, viewAt: 1800000122, pic: ""),
-            BiliHistory.Row(bvid: "BV1FT30HistoryC", title: "睡前白噪", author: "老周", cid: 7703, durationSeconds: 195, viewAt: 1800000121, pic: ""),
-        ]
-        player.note("bili history probe seeded rows=3")
-        // 拍1: 先 local 基线呈现再改键, 让 .task(id: source) 换源重载真实
-        // 发生 (108 契约: 直接 bili 呈现会绕过 onChange 换源)。
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.isHistoryPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        defaults.set("bili", forKey: "historySource")
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.note("bili history probe source=bili expect 夜跑歌单")
-        TestHarness.writeMarker(mode: "smoke", name: "343-bili-history")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("343-bili-history") { cont.resume() }
-        }
-        // 拍2: 关两层→改键→重呈 (110-history-bucket 双拍同构)。
-        player.isHistoryPresented = false
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        defaults.set("local", forKey: "historySource")
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.isHistoryPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.note("bili history probe source=local face restored")
-        TestHarness.writeMarker(mode: "smoke", name: "343-bili-history-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("343-bili-history-2") { cont.resume() }
-        }
-        // 还原净零: 收两层 sheet → historySource 快照回写 → 侧门清空。
-        player.isHistoryPresented = false
-        player.isLibraryPresented = false
-        if let old = oldSource { defaults.set(old, forKey: "historySource") }
-        else { defaults.removeObject(forKey: "historySource") }
-        TestHarness.harnessBiliHistory = nil
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("bili history probe restored ok")
-        TestHarness.writeMarker(mode: "smoke", name: "343-bili-history-restored")
-        // finishSmoke 单点兜底移交 344 (摘调用不是写注释——fa90ceb 判例)。
-    }
-
-    /// 344-player-menu (feat 344 播放页「更多」菜单当前曲目域) 尾窗: 343 承
+    /// 344-player-menu (feat 344 播放页「更多」菜单当前曲目域) 尾窗: 342 承
     /// 接链尾。免挂流零网络窗——菜单本体是 UIKit Menu 拍不到打开态, 证据面
     /// 走同款模型合同直驱: presentPlaylistPicker(.toggle(item: player.track))
     /// 即菜单「加入歌单」按钮的一比一通路, 拍1 冻结 picker 挂载面 (旗+mode
@@ -14310,11 +14240,11 @@ extension MusicHomeView {
     /// 翻转 membership (279 模板), 判据走数据面; 还原净零 (关 picker → 删
     /// 种子歌单 → 空值前提重建)。
     func runPlayerMenuAddProbe() async {
-        // 双门分离 (57→60 跨窗竞速判例): +3s dispatch 时 343 仍握着自己的
-        // ack, 本窗须等 343 restored marker 而非共享同一文件同瞬双放行。
-        print("HARNESS playerMenuAddProbe: waiting for 343 restored marker"); fflush(stdout)
+        // 双门分离 (57→60 跨窗竞速判例): +3s dispatch 时 342 仍握着自己的
+        // ack, 本窗须等 342 restored marker 而非共享同一文件同瞬双放行。
+        print("HARNESS playerMenuAddProbe: waiting for 342 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("343-bili-history-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("342-homefeed-card-menu-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: picker 旗/查询词先归零 (present 合同本会清, 跨 launch
         // 残留判例要求空值前提重建)。

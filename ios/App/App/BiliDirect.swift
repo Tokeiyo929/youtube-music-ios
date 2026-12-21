@@ -1223,73 +1223,6 @@ enum BiliLiked {
     }
 }
 
-/// feat 343 B 站账号观看历史：x/v2/history 行解码 + 游标推演。
-/// data 直挂数组（现行形状,无 is_end 字段,返回不足一页即到底）。
-/// 行 cid/pages 保留——播放链 knownCID 免 pagelist 跳网（同本地
-/// 历史行的 cid 直锚）;view_at 是游标真源,progress 只进展示面。
-/// 纯函数,core 测试钉游标 min 推演、缺行剔除、空页判据。
-enum BiliHistory {
-    struct Row {
-        let bvid: String
-        let title: String
-        let author: String
-        let cid: Int
-        let durationSeconds: Int
-        let viewAt: Int?
-        let pic: String
-
-        /// 行模型直接铺 BiliSearchItem:行面/入队/详情路径整条复用
-        /// 搜索链(与 BiliFav 同契约)。
-        var searchItem: BiliSearchItem {
-            BiliSearchItem(bvid: bvid, title: title, author: author,
-                           durationSeconds: durationSeconds,
-                           pic: BiliSearch.httpsPic(pic), play: 0)
-        }
-    }
-
-    private struct Item: Decodable {
-        let bvid: String?
-        let title: String?
-        let cid: Int?
-        let duration: Int?
-        let view_at: Int?
-        let pic: String?
-        let owner: Owner?
-        struct Owner: Decodable { let name: String? }
-    }
-
-    /// 单页解码:data 数组。缺数组=形状不认归 nil;缺 bvid/标题/cid
-    /// 的行剔除——播放链必需键,与 search/ranking 行同契约。
-    static func decodePage(_ data: Data) -> [Row]? {
-        struct Payload: Decodable { let data: [Item]? }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let items = payload.data else { return nil }
-        return items.compactMap { i -> Row? in
-            guard let bvid = i.bvid, !bvid.isEmpty,
-                  let title = i.title, !title.isEmpty,
-                  let cid = i.cid, cid != 0 else { return nil }
-            return Row(bvid: bvid, title: title,
-                       author: i.owner?.name ?? "",
-                       cid: cid, durationSeconds: i.duration ?? 0,
-                       viewAt: i.view_at, pic: i.pic ?? "")
-        }
-    }
-
-    /// 游标推演:下一页 view_at=本页最小 view_at（服务端按观看时间
-    /// 降序）。全行缺 view_at 归 nil=无法续翻（调用方按到底处理）。
-    static func nextCursor(_ rows: [Row]) -> Int? {
-        let stamps = rows.compactMap(\.viewAt)
-        return stamps.isEmpty ? nil : stamps.min()
-    }
-
-    /// 外壳 code 侧读：-101 登录墙与 0 放行都靠它分流，rows 解码
-    /// 不掺 code 语义（与 BiliFav.decodeMedias 同分工）。
-    static func decodeCode(_ data: Data) -> Int? {
-        struct Payload: Decodable { let code: Int? }
-        return (try? JSONDecoder().decode(Payload.self, from: data))?.code
-    }
-}
-
 /// x/v3/fav/resource/list 行解码 + fid 链接解析。media 行 bvid 走 bv
 /// 字段兜底(两字段名共存);非音频行(type≠2)/缺 bv/空标题/零时长
 /// 行剔除——播放链必需键,与 search/ranking 行同契约。cid 不在行内,
@@ -1764,38 +1697,6 @@ final class BiliDirectClient {
             throw BiliDirectError.badLikedResponse
         }
         return pageResult
-    }
-
-    /// feat 343 B 站账号观看历史：x/v2/history 老接口免签，SESSDATA 即
-    /// 鉴权。cursor 为 nil=首页；非 nil 带 view_at 续翻（游标由
-    /// BiliHistory.nextCursor 推演）。未登录先短路 needLogin（CI 无凭据
-    /// 零网络腿）；-101 同判——过期凭据与未登录同语义，本地历史不动。
-    /// data 直挂数组；空数组=合法到底信号不判失败。
-    func historyPage(cursor: Int?) async throws -> (rows: [BiliHistory.Row], cursor: Int?) {
-        guard let sessdata = BiliSessdataKey.value() else {
-            throw BiliDirectError.needLogin
-        }
-        var query = "ps=20&type=archive"
-        if let cursor = cursor { query += "&view_at=\(cursor)" }
-        guard let url = URL(string: "https://api.bilibili.com/x/v2/history?\(query)") else {
-            throw BiliDirectError.badHistoryResponse
-        }
-        let cookie = await authedCookie(sessdata: sessdata, jct: BiliJctKey.value() ?? "")
-        let (data, response) = try await fetch(request(url: url, referer: "https://www.bilibili.com/", cookie: cookie))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw BiliDirectError.badHistoryResponse
-        }
-        let code = BiliHistory.decodeCode(data)
-        if code == -101 { throw BiliDirectError.needLogin }
-        guard code == 0 else {
-            print("HISTORY page code fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badHistoryResponse
-        }
-        guard let rows = BiliHistory.decodePage(data) else {
-            print("HISTORY page decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badHistoryResponse
-        }
-        return (rows, BiliHistory.nextCursor(rows))
     }
 
     /// 收藏夹内容页：x/v3/fav/resource/list。wbi 族同 space 投稿列表
@@ -2862,8 +2763,6 @@ enum BiliDirectError: Error {
     case badFavResponse
     /// feat 185 点赞列表读侧的形状/HTTP 不认——bad* 族归风控文案。
     case badLikedResponse
-    /// feat 343 账号观看历史读侧形状/HTTP 不认，同 bad* 风控族。
-    case badHistoryResponse
     case needLogin
     case badBvid
     case badQRResponse

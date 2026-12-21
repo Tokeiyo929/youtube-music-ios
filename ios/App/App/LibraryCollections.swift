@@ -12,116 +12,16 @@ private extension Binding where Value == Set<String> {
 }
 
 struct HistoryPage: View {
-    @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("historySource") private var source: String = "local"
-    @State private var biliRows: [BiliHistory.Row] = []
-    @State private var biliCursor: Int?
-    @State private var biliDone = false
-    @State private var biliError: String?
-    @State private var accountQuery = ""
-
-    private var hasAccount: Bool {
-        #if DEBUG
-        if TestHarness.harnessBiliHistory != nil { return true }
-        #endif
-        return BiliSessdataKey.value() != nil
-    }
 
     var body: some View {
-        let signedIn = hasAccount
         NavigationStack {
-            Group {
-                if signedIn && source == "bili" {
-                    accountHistory
-                } else {
-                    LocalHistoryList(dismiss: dismiss)
-                }
-            }
-            .safeAreaInset(edge: .top) {
-                if signedIn {
-                    Picker("来源", selection: $source) {
-                        Text("本机").tag("local")
-                        Text("B 站账号").tag("bili")
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-                    .padding(.vertical, 6)
-                    .background(.bar)
-                }
-            }
-            .onChange(of: source) { accountQuery = "" }
-            .navigationTitle("播放历史")
-            .navigationBarTitleDisplayMode(.inline)
+            LocalHistoryList(dismiss: dismiss)
+                .navigationTitle("播放历史")
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 
-    private var accountHistory: some View {
-        let term = accountQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = biliRows.indices.filter { index in
-            let row = biliRows[index]
-            return term.isEmpty || row.title.localizedCaseInsensitiveContains(term)
-                || row.author.localizedCaseInsensitiveContains(term)
-                || row.bvid.localizedCaseInsensitiveContains(term)
-        }
-        return List {
-            ForEach(visible, id: \.self) { index in
-                biliRow(biliRows[index])
-            }
-            if let biliError {
-                Text(biliError).font(.footnote).foregroundStyle(.secondary)
-            } else if !biliDone && (term.isEmpty || biliRows.isEmpty) {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .task(id: biliRows.count) { await loadBiliHistory() }
-            }
-        }
-        .listStyle(.plain)
-        .overlay {
-            if biliError == nil && biliRows.isEmpty && biliDone {
-                ContentUnavailableView("B 站没有观看记录", systemImage: "clock")
-            } else if !term.isEmpty && visible.isEmpty && !biliRows.isEmpty {
-                ContentUnavailableView.search(text: term)
-            }
-        }
-        .searchable(text: $accountQuery, prompt: "搜索已加载的观看历史")
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("完成") { dismiss() }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func biliRow(_ row: BiliHistory.Row) -> some View {
-        let item = row.searchItem
-        let track = player.searchTrack(item, cid: UInt64(row.cid), page: nil)
-        CollectionTrackRow(item: item, track: track, isCurrent: player.track.mediaID == track.mediaID,
-                           removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
-            await player.playSearchResult(item, knownCID: track.cid)
-        })
-    }
-
-    private func loadBiliHistory() async {
-        #if DEBUG
-        if let seeded = TestHarness.harnessBiliHistory {
-            biliRows = seeded
-            biliDone = true
-            return
-        }
-        #endif
-        do {
-            let page = try await BiliDirectClient.shared.historyPage(cursor: biliCursor)
-            guard !Task.isCancelled else { return }
-            biliRows += page.rows
-            biliDone = page.rows.count < 20 || page.cursor == nil || page.cursor == biliCursor
-            biliCursor = page.cursor
-        } catch BiliDirectError.needLogin {
-            biliError = PlaybackState.biliLoginHint
-        } catch {
-            if !Task.isCancelled { biliError = PlaybackState.failureText(for: error) }
-        }
-    }
 }
 
 private struct LocalHistoryList: View {
@@ -610,8 +510,6 @@ private struct CollectionTrackRow: View {
     let removeTitle: String
     let removeIcon: String
     let play: @MainActor () async -> Void
-    // 343: B 站账号历史行没有本地移除语义（服务端记录,行菜单八项
-    // 通用保留）,nil=不渲染行尾按钮与滑删。
     var remove: (() -> Void)? = nil
 
     var body: some View {
