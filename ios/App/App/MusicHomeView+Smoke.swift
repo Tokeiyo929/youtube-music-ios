@@ -14426,29 +14426,22 @@ extension MusicHomeView {
     }
 
     func runBackdropProbe() async {
-        // Same serialization contract as 49: the +3s dispatch fires while
-        // 49 still holds its ack, so the probe waits before touching the
-        // model's persisted backdrop. No fullscreen presentation here — the
-        // feature's body is the player column's own backdrop, so the
-        // capture freezes it in place (the plain-foreground contract the
-        // 16-18 family already rides). A saturated orange (#ff6633) sits
-        // far from the brand maroon, so the gradient's pixel verdict is
-        // unambiguous, and the restore writes the neutral seed back.
         print("HARNESS backdropProbe probe: waiting for 49 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("49-video-gravity") { cont.resume() }
         }
         print("HARNESS backdropProbe probe: arming backdrop=#ff6633"); fflush(stdout)
-        player.setDominantBackdrop("#ff6633")
+        let previous = player.artworkColor
+        let probe = ArtworkColor(red: 255, green: 102, blue: 51)
+        player.artworkColor = probe
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         print("HARNESS backdropProbe probe: writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "50-backdrop")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("50-backdrop") { cont.resume() }
         }
-        player.setDominantBackdrop("")
+        if player.artworkColor == probe { player.artworkColor = previous }
         try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS backdropProbe probe: restored backdrop=\(UserDefaults.standard.string(forKey: "dominant_backdrop") ?? "") expected=empty"); fflush(stdout)
         player.note("dominant backdrop probe restored")
     }
 

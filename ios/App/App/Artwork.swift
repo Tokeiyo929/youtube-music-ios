@@ -2,6 +2,28 @@ import ImageIO
 import SwiftUI
 import UIKit
 
+extension ArtworkColor {
+    var color: Color {
+        Color(red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255)
+    }
+
+    static func sample(_ image: UIImage) async -> Self? {
+        guard let cgImage = image.cgImage else { return nil }
+        let size = 16
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        let rendered = pixels.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: size, height: size, bitsPerComponent: 8,
+                bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+            return true
+        }
+        return rendered ? sample(pixels) : nil
+    }
+}
+
 @MainActor
 enum ArtworkImageLoader {
     private static let cache: NSCache<NSURL, UIImage> = {

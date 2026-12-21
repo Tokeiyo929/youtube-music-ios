@@ -4,7 +4,6 @@ import MediaPlayer
 import UIKit
 import Observation
 import Combine
-import CoreImage.CIFilterBuiltins
 import Network
 import BackgroundTasks
 
@@ -2859,18 +2858,6 @@ final class MusicPlayerModel {
         note("video gravity \(PlaybackState.videoGravityLabel(for: sanitized))")
     }
 
-    /// feat 50 封面主色渐变: the cover sampler writes through here — the
-    /// same setter a harness probe drives — so the tint lands in
-    /// UserDefaults and the gradient layers re-derive their Color on the
-    /// next render. A mangled stored value falls back to the neutral seed.
-    func setDominantBackdrop(_ value: String) {
-        let sanitized = PlaybackState.sanitizedBackdrop(value)
-        guard sanitized != dominantBackdrop else { return }
-        dominantBackdrop = sanitized
-        UserDefaults.standard.set(sanitized, forKey: "dominant_backdrop")
-        note("dominant backdrop \(PlaybackState.backdropLabel(for: sanitized))")
-    }
-
     func cycleABLoop() {
         if abLoopEnd != nil {
             clearABLoop()
@@ -2909,31 +2896,6 @@ final class MusicPlayerModel {
         ) else { return false }
         seek(to: start * duration)
         return true
-    }
-
-    /// feat 50 封面主色渐变's sampler: the fresh cover votes in a 16×16
-    /// RGBA raster through the pinned saturation-weighted average, and a
-    /// well-formed hex lands in the persisted setter. Runs on the same
-    /// MainActor turn as the artwork write, so the gradient and the cover
-    /// never disagree about which track they paint.
-    private func sampleDominantBackdrop(from image: UIImage) {
-        guard let cgImage = image.cgImage else { return }
-        let width = 16, height = 16
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
-            data: &pixels,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let hex = PlaybackState.averagePixelColor(pixels)
-        guard !hex.isEmpty else { return }
-        setDominantBackdrop(hex)
     }
 
     struct QueueUndo {
@@ -3292,12 +3254,6 @@ final class MusicPlayerModel {
     /// mangled stored value opens at the fit default.
     private(set) var videoGravity = PlaybackState.sanitizedVideoGravity(
         UserDefaults.standard.string(forKey: "video_gravity") ?? "")
-    /// feat 50 封面主色渐变: the player column's and fullscreen cover's
-    /// gradient tint, sampled from the cover art. Seeds sanitize whatever
-    /// UserDefaults holds, so a mangled stored value opens at the neutral
-    /// default.
-    private(set) var dominantBackdrop = PlaybackState.sanitizedBackdrop(
-        UserDefaults.standard.string(forKey: "dominant_backdrop") ?? "")
     /// feat 51 A-B 段落循环: the loop window in playhead ratios. Session
     /// state on purpose — not persisted like the gravity knob, because a
     /// loop window only makes sense against one track's clock,
@@ -3876,16 +3832,10 @@ final class MusicPlayerModel {
     /// same timeControlStatus watcher that feeds the diagnostics.
     private(set) var isBuffering = false
 
-    /// The player's thematic background: the artwork's average color darkened
-    /// into the brand red (YouTube Music paints the player from the
-    /// artwork). nil keeps the fixed brand background when the art never loads.
-    private(set) var themeColor: Color?
-
-    /// Ambient backdrop source: the artwork downsampled for the blurred
-    /// full-bleed layer behind the player (YTM's ambient mode). Kept as a
-    /// small raster so the 56pt blur rasterizes a ~480px bitmap instead of
-    /// the CDN original.
-    private(set) var ambientArtwork: UIImage?
+    var artworkColor: ArtworkColor?
+    var themeColor: Color {
+        artworkColor.map { PlayerStyle.thematicBackground(from: $0) } ?? PlayerStyle.background
+    }
 
     /// Quality menu action: remember the tier and re-resolve so the video
     /// player loads it. Nil returns to the default progressive choice.
@@ -7636,60 +7586,25 @@ extension MusicPlayerModel {
     }
 
     private func loadArtworkIfNeeded() {
-        guard artworkSource != track.artworkURL else { return }
-        artworkLoad?.cancel()
-        artworkSource = track.artworkURL
-        cachedArtwork = nil
-        ambientArtwork = nil
-        themeColor = nil
-        updateNowPlaying()
         let source = track.artworkURL
+        guard artworkSource != source else { return }
+        artworkLoad?.cancel()
+        artworkSource = source
+        cachedArtwork = nil
+        artworkColor = nil
         artworkLoad = Task { [weak self] in
-            guard let image = await ArtworkImageLoader.image(for: source),
-                  !Task.isCancelled, let self, artworkSource == source else { return }
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            let average = Self.artworkAverageColor(image)
-            // Downsample once so the ambient backdrop's blur rasterizes a
-            // small bitmap; the full-res original only feeds the color probe.
-            let ratio = min(1, 480 / max(image.size.width, 1))
-            let downscaled = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
-            let small = UIGraphicsImageRenderer(size: downscaled).image { _ in
-                image.draw(in: CGRect(origin: .zero, size: downscaled))
+            let image = await ArtworkImageLoader.image(for: source)
+            guard !Task.isCancelled else { return }
+            guard let image else {
+                self?.artworkSource = nil
+                return
             }
-            await MainActor.run {
-                guard artworkSource == source else { return }
-                cachedArtwork = artwork
-                ambientArtwork = small
-                themeColor = average.map { PlayerStyle.thematicBackground(from: $0) }
-                sampleDominantBackdrop(from: image)
-                updateNowPlaying()
-            }
+            let color = await ArtworkColor.sample(image)
+            guard !Task.isCancelled, let self else { return }
+            cachedArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            artworkColor = color
+            updateNowPlaying()
         }
-    }
-
-    /// One-pass CIAreaAverage over a 24×24 downsample, which keeps the
-    /// kernel's cost trivial regardless of source resolution. Returns nil
-    /// when CoreImage cannot produce a kernel output; the caller keeps the
-    /// fixed brand background then. Static so a harness probe could call it
-    /// without the whole model.
-    static func artworkAverageColor(_ image: UIImage) -> UIColor? {
-        let sample = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
-            image.draw(in: CGRect(x: 0, y: 0, width: 24, height: 24))
-        }
-        guard let cgImage = sample.cgImage else { return nil }
-        let ciImage = CIImage(cgImage: cgImage)
-        guard let filter = CIFilter(name: "CIAreaAverage", parameters: [
-            kCIInputImageKey: ciImage,
-            kCIInputExtentKey: CIVector(cgRect: ciImage.extent),
-        ]), let output = filter.outputImage else { return nil }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let context = CIContext(options: [.workingColorSpace: NSNull()])
-        context.render(
-            output, toBitmap: &pixel, rowBytes: 4,
-            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-            format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()
-        )
-        return UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
     }
 }
 

@@ -13,7 +13,7 @@ struct RelatedSongsView: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(.white)
-        .background((player.themeColor ?? PlayerStyle.background).ignoresSafeArea())
+        .background(player.themeColor.ignoresSafeArea())
         .onChange(of: player.track.bvid) { videoLookup.cancel() }
         .onDisappear { videoLookup.cancel() }
     }

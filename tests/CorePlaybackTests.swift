@@ -2537,32 +2537,12 @@ struct CorePlaybackTests {
         }
     }
 
-    /// feat 50 封面主色渐变 (PlaybackState): the saturation-weighted
-    /// aggregation, the hex sanitize and the label — pinned here as pure
-    /// functions so the backdrop's tint derivation never drifts from the
-    /// UI's gradient layer.
     static func backdropChecks() {
-        // A uniform red sample lands exactly on its hex: full saturation,
-        // every pixel voting for the same channels.
-        precondition(PlaybackState.averagePixelColor([255, 0, 0, 255, 255, 0, 0, 255]) == "#ff0000", "uniform red averages to #ff0000")
-        // Two saturated pixels average halfway: red + blue → magenta blend.
-        precondition(PlaybackState.averagePixelColor([255, 0, 0, 255, 0, 0, 255, 255]) == "#800080", "red+blue blends to #800080")
-        // All-gray pixels (spread 0) still average with weight 1, never zero.
-        precondition(PlaybackState.averagePixelColor([128, 128, 128, 255, 128, 128, 128, 255]) == "#808080", "uniform gray averages honestly")
-        // An incomplete pixel group returns the neutral seed, not garbage.
-        precondition(PlaybackState.averagePixelColor([255, 0, 0]) == "", "an incomplete group returns empty")
-        precondition(PlaybackState.averagePixelColor([]) == "", "an empty sample returns empty")
-        // Sanitize: valid hex survives (lowercased), foreign shapes fall
-        // back to the neutral seed.
-        precondition(PlaybackState.sanitizedBackdrop("#FF6633") == "#ff6633", "uppercase hex lowercases")
-        precondition(PlaybackState.sanitizedBackdrop("#ff6633") == "#ff6633", "lowercase hex survives verbatim")
-        precondition(PlaybackState.sanitizedBackdrop("ff6633") == "", "a missing # falls back to empty")
-        precondition(PlaybackState.sanitizedBackdrop("#ff66") == "", "a short hex falls back to empty")
-        precondition(PlaybackState.sanitizedBackdrop("#ff66zz") == "", "a non-hex glyph falls back to empty")
-        precondition(PlaybackState.sanitizedBackdrop("") == "", "an empty seed falls back to empty")
-        // Labels: the neutral seed reads 默认, a real tint reads 主色.
-        precondition(PlaybackState.backdropLabel(for: "") == "背景 默认", "empty labels 默认")
-        precondition(PlaybackState.backdropLabel(for: "#ff6633") == "背景 主色", "a tint labels 主色")
+        precondition(ArtworkColor.sample([255, 0, 0, 255, 255, 0, 0, 255]) == ArtworkColor(red: 255, green: 0, blue: 0))
+        precondition(ArtworkColor.sample([255, 0, 0, 255, 0, 0, 255, 255]) == ArtworkColor(red: 128, green: 0, blue: 128))
+        precondition(ArtworkColor.sample([128, 128, 128, 255]) == ArtworkColor(red: 128, green: 128, blue: 128))
+        precondition(ArtworkColor.sample([255, 0, 0]) == nil)
+        precondition(ArtworkColor.sample([]) == nil)
     }
 
     /// A-B 段落循环: the tick gate rewinds a crossed armed end back to the

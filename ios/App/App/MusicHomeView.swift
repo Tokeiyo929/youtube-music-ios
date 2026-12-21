@@ -831,33 +831,13 @@ struct MusicHomeView: View {
     }
 
     private var trackBackdrop: some View {
-        ZStack {
-            if player.dominantBackdrop.isEmpty {
-                if let ambient = player.ambientArtwork {
-                    Image(uiImage: ambient)
-                        .resizable()
-                        .scaledToFill()
-                        .clipped()
-                        .blur(radius: 56)
-                        .scaleEffect(1.35)
-                        .ignoresSafeArea()
-                        .transition(.opacity)
-                }
-                (player.themeColor ?? PlayerStyle.background)
-                    .opacity(player.ambientArtwork == nil ? 1 : 0.62)
-                    .ignoresSafeArea()
-            } else {
-                PlayerStyle.dominantColor(player.dominantBackdrop)
-                    .ignoresSafeArea()
-                LinearGradient(
-                    colors: [.black.opacity(0), .black.opacity(0.45)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
+        (player.artworkColor?.color ?? PlayerStyle.background)
+            .overlay {
+                LinearGradient(colors: [.clear, .black.opacity(0.45)],
+                               startPoint: .top, endPoint: .bottom)
             }
-        }
-        .animation(.easeInOut(duration: 0.5), value: player.themeColor)
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.5), value: player.artworkColor)
     }
 
     private func playerBottomActions(showsQueuePeek: Bool) -> some View {

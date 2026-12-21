@@ -117,7 +117,7 @@ struct LyricsView: View {
             }
         }
         .foregroundStyle(.white)
-        .background((player.themeColor ?? PlayerStyle.background).ignoresSafeArea())
+        .background(player.themeColor.ignoresSafeArea())
         #if DEBUG
         .onAppear {
             player.note("lyrics view appeared")
