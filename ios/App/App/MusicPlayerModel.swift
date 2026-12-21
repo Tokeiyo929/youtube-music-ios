@@ -904,9 +904,7 @@ final class MusicPlayerModel {
 
     private func resetTimeline(for track: DemoTrack) {
         playbackState = PlaybackState(duration: track.duration, lyricTimes: lyricsFace.map(\.seconds))
-        // feat 345: 新 PlaybackState 偏移归零 (didSet 先镜像 0), 随即按新轨
-        // bvid 重挂 per-track 偏移——同步序列内两次镜像, 终值正确。
-        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(forTrackID: track.bvid) ?? 0)
+        playbackState.setLyricOffset(LocalLyricOffsetStore.offset(forTrackID: track.mediaID.key) ?? 0)
     }
 
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
@@ -1099,7 +1097,8 @@ final class MusicPlayerModel {
         guard isPlaying, !needsStream else { return }
         let boundary = abLoopStart == nil ? nil : abLoopEnd.map { $0 * duration }
         let followsLyrics = lockScreenLyricsOn || presentedSheet?.id == PlayerSheet.lyrics.id
-        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : []) { [weak self] in
+        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : [],
+                              lyricOffset: lyricOffset) { [weak self] in
             self?.syncFromPlayer()
         }
     }
@@ -3640,21 +3639,20 @@ final class MusicPlayerModel {
         seek(to: seconds)
     }
 
-    // MARK: feat 345 歌词偏移校准
-
-    /// 校准菜单微调入口: delta 加在现值上。PlaybackState.setLyricOffset
-    /// 即时重算 lyricIndex (didSet 镜像到 currentLyricIndex/lyricOffset),
-    /// store 按当前轨 bvid 持久化; 空轨 bvid 走 PlaybackState 内存态但
-    /// store 静默 no-op (重启不挂)。
     func calibrateLyricOffset(by delta: Double) {
-        playbackState.setLyricOffset(playbackState.lyricOffset + delta)
-        LocalLyricOffsetStore.save(playbackState.lyricOffset, forTrackID: track.bvid)
+        applyLyricOffset(lyricOffset + delta)
     }
 
-    /// 重置当前轨偏移并摘除 store 行。
     func resetLyricOffset() {
-        playbackState.setLyricOffset(0)
-        LocalLyricOffsetStore.save(nil, forTrackID: track.bvid)
+        applyLyricOffset(0)
+    }
+
+    private func applyLyricOffset(_ value: Double) {
+        capturePlaybackPosition()
+        playbackState.setLyricOffset(value)
+        LocalLyricOffsetStore.save(lyricOffset == 0 ? nil : lyricOffset, forTrackID: track.mediaID.key)
+        observePlaybackClock()
+        if lockScreenLyricsOn { syncLiveActivity() }
     }
 
     private func recordAudiblePlay() {

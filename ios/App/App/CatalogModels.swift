@@ -2396,12 +2396,7 @@ enum LocalLyricScaleStore {
     }
 }
 
-/// feat 345 歌词偏移校准 per-track store: bvid → 秒偏移, JSON 字典落
-/// UserDefaults。校准显示侧时间轴 (desynced LRC/CC), 正值=行提前激活、
-/// 负值=延后; 行原始秒不落改, 译文表/点击跳行/逐字 lineEnd 都吃原始
-/// 值, 换轨即重挂。钳 ±10s 由 clamped 定死 (PlaybackState.setLyricOffset
-/// 同源引用), 空键静默 no-op (锁 offset 语义不落盘)。
-/// Isolated-suite testable like the other local stores.
+/// 每个分 P 独立保存显示偏移。正值提前高亮，点击歌词仍跳到原始时间。
 enum LocalLyricOffsetStore {
     static let storageKey = "local_lyric_offsets"
     static let offsetRange: ClosedRange<Double> = -10...10

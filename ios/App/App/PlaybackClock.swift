@@ -11,10 +11,11 @@ final class PlaybackClock {
     private struct Markers: Equatable {
         let loopEnd: Double?
         let firstLine: UUID?
+        let lyricOffset: Double
     }
     private var markers: Markers?
 
-    func observe(_ player: AVPlayer, loopEnd: Double?, lyrics: [LyricLine],
+    func observe(_ player: AVPlayer, loopEnd: Double?, lyrics: [LyricLine], lyricOffset: Double,
                  tick: @escaping @MainActor () -> Void) {
         if self.player !== player {
             stop()
@@ -25,7 +26,7 @@ final class PlaybackClock {
             }
             periodic = AnyCancellable { player.removeTimeObserver(token) }
         }
-        let next = Markers(loopEnd: loopEnd, firstLine: lyrics.first?.id)
+        let next = Markers(loopEnd: loopEnd, firstLine: lyrics.first?.id, lyricOffset: lyricOffset)
         guard markers != next else { return }
         markers = next
         boundary = nil
@@ -40,7 +41,7 @@ final class PlaybackClock {
             last = time
         }
         for line in lyrics {
-            let start = line.seconds
+            let start = line.seconds - lyricOffset
             if let loopEnd, start >= loopEnd { break }
             append(start)
         }

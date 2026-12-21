@@ -14388,14 +14388,14 @@ extension MusicHomeView {
         }
         // 残留防御: 当前轨 store 行先摘 + 状态归零 (跨 launch 残留判例)。
         player.resetLyricOffset()
-        LocalLyricOffsetStore.save(nil, forTrackID: player.track.bvid)
+        LocalLyricOffsetStore.save(nil, forTrackID: player.track.mediaID.key)
         try? await Task.sleep(nanoseconds: 500_000_000)
         let preOffset = player.lyricOffset
-        let preStored = LocalLyricOffsetStore.offset(forTrackID: player.track.bvid)
+        let preStored = LocalLyricOffsetStore.offset(forTrackID: player.track.mediaID.key)
         // 拍1: 校准直驱 (菜单「+1s」步进合同), 镜像+store 双面判据——
         // didSet 镜像使直驱读数免播放节拍 (257 模板)。
         player.calibrateLyricOffset(by: 2.0)
-        let seeded = LocalLyricOffsetStore.offset(forTrackID: player.track.bvid)
+        let seeded = LocalLyricOffsetStore.offset(forTrackID: player.track.mediaID.key)
         let ok1 = preOffset == 0 && preStored == nil && player.lyricOffset == 2.0 && seeded == 2.0
         print("HARNESS lyricOffsetProbe probe: pre=" + String(preOffset) + "/" + String(preStored ?? -99) + " seeded=" + String(seeded ?? -99) + " mirror=" + String(player.lyricOffset) + " ok=" + String(ok1) + ", writing marker"); fflush(stdout)
         player.note("lyric offset probe calibrate=" + String(player.lyricOffset) + " ok=" + String(ok1))
@@ -14406,7 +14406,7 @@ extension MusicHomeView {
         // 拍2: 菜单「重置歌词偏移」同款通路 resetLyricOffset——状态+store
         // 双归零判据。
         player.resetLyricOffset()
-        let cleared = LocalLyricOffsetStore.offset(forTrackID: player.track.bvid)
+        let cleared = LocalLyricOffsetStore.offset(forTrackID: player.track.mediaID.key)
         let ok2 = player.lyricOffset == 0 && cleared == nil
         print("HARNESS lyricOffsetProbe probe: reset mirror=" + String(player.lyricOffset) + " cleared=" + String(cleared ?? -99) + " ok=" + String(ok2) + ", writing marker"); fflush(stdout)
         player.note("lyric offset probe reset ok=" + String(ok2))
@@ -14415,8 +14415,8 @@ extension MusicHomeView {
             TestHarness.waitForAck("345-lyric-offset-2") { cont.resume() }
         }
         // 还原净零: store 行幂等再摘 (拍2 已 nil) + 状态归零, 空值前提重建。
-        LocalLyricOffsetStore.save(nil, forTrackID: player.track.bvid)
-        let restoredOK = player.lyricOffset == 0 && LocalLyricOffsetStore.offset(forTrackID: player.track.bvid) == nil
+        LocalLyricOffsetStore.save(nil, forTrackID: player.track.mediaID.key)
+        let restoredOK = player.lyricOffset == 0 && LocalLyricOffsetStore.offset(forTrackID: player.track.mediaID.key) == nil
         print("HARNESS lyricOffsetProbe probe: restored ok=" + String(restoredOK)); fflush(stdout)
         player.note("lyric offset probe restored ok=" + String(restoredOK))
         TestHarness.writeMarker(mode: "smoke", name: "345-lyric-offset-restored")
