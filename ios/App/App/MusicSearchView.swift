@@ -137,6 +137,38 @@ extension MusicPlayerModel {
     }
 }
 
+private struct MusicSearchResults {
+    var videos: [BiliSearchItem] = []
+    var users: [BiliSearchUser] = []
+    var bestMatch: BiliSearchItem?
+    var lyrics: [LyricsSearch.Match] = []
+    private var videoIDs: Set<String> = []
+    private var userIDs: Set<UInt64> = []
+
+    mutating func appendVideos(_ hits: [BiliSearchItem], keyword: String) -> Bool {
+        let firstPage = videoIDs.isEmpty
+        var fresh = hits.filter { videoIDs.insert($0.bvid).inserted }
+        if fresh.isEmpty {
+            if firstPage {
+                lyrics = LyricsSearch.matches(query: keyword, entries: LocalLyricsStore.entries())
+            }
+            return false
+        }
+        if firstPage, let best = BiliSearch.BestMatchPlan.topCard(items: fresh, query: keyword) {
+            bestMatch = best
+            fresh.removeAll { $0.bvid == best.bvid }
+        }
+        videos += fresh
+        return true
+    }
+
+    mutating func appendUsers(_ hits: [BiliSearchUser]) -> Bool {
+        let fresh = hits.filter { userIDs.insert($0.mid).inserted }
+        users += fresh
+        return !fresh.isEmpty
+    }
+}
+
 struct MusicSearchView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var linkQuery: String?
@@ -145,10 +177,8 @@ struct MusicSearchView: View {
     @State private var query = ""
     @State private var submittedQuery: String?
     @State private var searchTask: Task<Void, Never>?
-    @State private var paginationTask: Task<Void, Never>?
     @State private var searchGeneration = UUID()
-    @State private var results: [BiliSearchItem] = []
-    @State private var users: [BiliSearchUser] = []
+    @State private var results = MusicSearchResults()
     @State private var kind: MusicSearchKind = .videos
     @State private var sort: MusicSearchSort = .comprehensive
     @State private var durationFilter: MusicSearchDuration = .all
@@ -204,7 +234,6 @@ struct MusicSearchView: View {
 
     private func resetSearchResults() {
         searchTask?.cancel()
-        paginationTask?.cancel()
         searchGeneration = UUID()
         submittedQuery = nil
         linkQuery = nil
@@ -212,8 +241,7 @@ struct MusicSearchView: View {
         pageLists.removeAll()
         isSearching = false
         failure = false
-        results = []
-        users = []
+        results = MusicSearchResults()
         searchPage = 1
         hasMoreResults = false
         isLoadingMore = false
@@ -238,31 +266,50 @@ struct MusicSearchView: View {
         }
         submittedQuery = keyword
         recordSearch()
-        isSearching = true
+        loadSearchPage(keyword, page: 1)
+    }
+
+    private func loadMoreResults() {
+        guard let keyword = submittedQuery, hasMoreResults, !isLoadingMore, !isSearching else { return }
+        loadSearchPage(keyword, page: searchPage + 1)
+    }
+
+    private func loadSearchPage(_ keyword: String, page: Int) {
+        let firstPage = page == 1
+        isSearching = firstPage
+        isLoadingMore = !firstPage
+        paginationFailed = false
         let generation = searchGeneration
         let scope = kind
         let order = sort.rawValue
+        let duration = durationFilter.rawValue
         searchTask = Task {
-            defer { if searchGeneration == generation { isSearching = false } }
+            defer {
+                if searchGeneration == generation {
+                    isSearching = false
+                    isLoadingMore = false
+                }
+            }
             do {
                 switch scope {
                 case .videos:
-                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, order: order, duration: durationFilter.rawValue)
+                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, page: page,
+                                                                        order: order, duration: duration)
                     guard !Task.isCancelled, searchGeneration == generation else { return }
-                    results = hits
-                    hasMoreResults = !hits.isEmpty
+                    hasMoreResults = results.appendVideos(hits, keyword: keyword)
                     #if DEBUG
-                    player.harnessSearchResults = hits
+                    if firstPage { player.harnessSearchResults = hits }
                     #endif
                 case .users:
-                    let hits = try await BiliDirectClient.shared.searchUsers(keyword: keyword)
+                    let hits = try await BiliDirectClient.shared.searchUsers(keyword: keyword, page: page)
                     guard !Task.isCancelled, searchGeneration == generation else { return }
-                    users = hits
-                    hasMoreResults = !hits.isEmpty
+                    hasMoreResults = results.appendUsers(hits)
                 }
+                searchPage = page
             } catch {
                 guard !Task.isCancelled, searchGeneration == generation else { return }
-                failure = true
+                failure = firstPage
+                paginationFailed = !firstPage
             }
         }
     }
@@ -284,7 +331,7 @@ struct MusicSearchView: View {
                 let title = pages.count > 1 || first.title.isEmpty ? link.bvid : first.title
                 let item = BiliSearchItem(bvid: link.bvid, title: title, author: "站外视频",
                                           durationSeconds: pages.reduce(0) { $0 + $1.seconds }, pic: nil, play: 0)
-                results = [item]
+                results.videos = [item]
                 isSearching = false
                 pageLists[item.bvid] = pages
                 await player.handleVideo(item, pages: pages, fallbackCID: nil, action: .open, link: link)
@@ -346,47 +393,6 @@ struct MusicSearchView: View {
     private func endVideoLookup() {
         fieldFocused = false
         openingVideo = nil
-    }
-
-    private var lyricSearchMatches: [LyricsSearch.Match] {
-        let q = submittedQuery ?? query
-        guard kind == .videos, !q.isEmpty else { return [] }
-        return LyricsSearch.matches(query: q, entries: LocalLyricsStore.entries())
-    }
-
-    private func loadMoreResults() {
-        guard let keyword = submittedQuery, hasMoreResults, !isLoadingMore, !isSearching, !failure else { return }
-        let generation = searchGeneration
-        let scope = kind
-        let order = sort.rawValue
-        let nextPage = searchPage + 1
-        isLoadingMore = true
-        paginationFailed = false
-        paginationTask = Task {
-            defer { if searchGeneration == generation { isLoadingMore = false } }
-            do {
-                switch scope {
-                case .videos:
-                    let hits = try await BiliDirectClient.shared.search(keyword: keyword, page: nextPage, order: order, duration: durationFilter.rawValue)
-                    guard !Task.isCancelled, searchGeneration == generation else { return }
-                    var known = Set(results.map(\.bvid))
-                    let fresh = hits.filter { known.insert($0.bvid).inserted }
-                    results += fresh
-                    hasMoreResults = !fresh.isEmpty
-                case .users:
-                    let hits = try await BiliDirectClient.shared.searchUsers(keyword: keyword, page: nextPage)
-                    guard !Task.isCancelled, searchGeneration == generation else { return }
-                    var known = Set(users.map(\.mid))
-                    let fresh = hits.filter { known.insert($0.mid).inserted }
-                    users += fresh
-                    hasMoreResults = !fresh.isEmpty
-                }
-                if hasMoreResults { searchPage = nextPage }
-            } catch {
-                guard !Task.isCancelled, searchGeneration == generation else { return }
-                paginationFailed = true
-            }
-        }
     }
 
     /// feat 309 清除搜索记录撤销条 (251/303/307/308 pill 同族样式): 门在
@@ -488,8 +494,10 @@ struct MusicSearchView: View {
             if let rows = player.harnessBestMatchRows, let seed = player.harnessBestMatchQuery {
                 player.harnessBestMatchRows = nil
                 player.harnessBestMatchQuery = nil
+                query = seed
                 submittedQuery = seed
-                results = rows
+                results = MusicSearchResults()
+                _ = results.appendVideos(rows, keyword: seed)
                 kind = .videos
             }
             // Harness seed (the QueueView's harnessQueueFilter contract:
@@ -508,15 +516,14 @@ struct MusicSearchView: View {
                 }
                 runSearch(seed)
             }
-            // feat 225 库内歌词全文搜索: harness 单发查询 (onAppear 消费
-            // 即焚)。不走 runSearch——网络面保持空结果正是本地命中区的呈现
-            // 前提 (resultsList 的 else-if 分支), submittedQuery 是
-            // lyricSearchMatches 的读源, 回执写 Out=hits:N 供烟窗对账。
             if let seed = player.harnessLyricsQuery {
                 player.harnessLyricsQuery = nil
+                query = seed
                 submittedQuery = seed
                 kind = .videos
-                player.harnessLyricsOut = "hits:\(lyricSearchMatches.count)"
+                results = MusicSearchResults()
+                _ = results.appendVideos([], keyword: seed)
+                player.harnessLyricsOut = "hits:\(results.lyrics.count)"
             }
             // feat 147 语音搜索：mic 钮入口注册给尾窗 probe（106-follow-up
             // 同构），probe 经此触发与真点麦克风完全同径的种子消费。
@@ -785,41 +792,34 @@ struct MusicSearchView: View {
             suggestionList
         } else if query.isEmpty {
             historyList
-        } else if linkQuery != nil, let item = results.first {
+        } else if linkQuery != nil, let item = results.videos.first {
             List { searchRow(item) }
                 .listStyle(.plain)
         } else if submittedQuery == nil {
             ContentUnavailableView("输入关键词后搜索", systemImage: "magnifyingglass")
-        } else if kind == .users && !users.isEmpty {
+        } else if kind == .users && !results.users.isEmpty {
             List {
-                ForEach(users, id: \.mid) { user in userRow(user) }
+                ForEach(results.users, id: \.mid) { user in userRow(user) }
                 moreFooter
             }
             .listStyle(.plain)
-        } else if kind == .videos && !results.isEmpty {
+        } else if kind == .videos && (results.bestMatch != nil || !results.videos.isEmpty) {
             List {
-                // feat 156 最佳匹配置顶卡:评分在 BiliSearch.BestMatchPlan
-                // (core 域)钉死,零命中不渲染本节。行复用 RemoteTrackRow
-                // ——点击/长按/入队与普通结果行同链,播放路径零分叉。
-                if let top = BiliSearch.BestMatchPlan.topCard(
-                    items: results, query: submittedQuery ?? query) {
+                if let top = results.bestMatch {
                     Section("最佳匹配") {
                         searchRow(top)
                     }
                 }
-                ForEach(results, id: \.bvid) { item in
+                ForEach(results.videos, id: \.bvid) { item in
                     searchRow(item)
                 }
                 moreFooter
             }
             .listStyle(.plain)
-        } else if !lyricSearchMatches.isEmpty {
-            // feat 225 库内歌词命中: B 站网络面零结果 (真无结果/风控降级)
-            // 时回本地已加载歌词——离线可查的兜底面。节头明示来源, 行
-            // 点击/长按/入队与普通结果行同链 (searchRow 同一动作闭包)。
+        } else if !results.lyrics.isEmpty {
             List {
                 Section {
-                    ForEach(lyricSearchMatches) { match in
+                    ForEach(results.lyrics) { match in
                         lyricMatchRow(match)
                     }
                 } header: {
