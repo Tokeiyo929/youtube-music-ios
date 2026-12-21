@@ -5,6 +5,7 @@ struct ArtworkGestures: View {
     @Environment(MusicPlayerModel.self) private var player
     let size: CGSize
     let mode: MusicPlayerModel.PlaybackMode
+    let openArtwork: () -> Void
 
     @GestureState private var dragging = false
     @GestureState private var pinching = false
@@ -42,7 +43,7 @@ struct ArtworkGestures: View {
                     player.doubleTapLike()
                     if wasLiked { Haptics.tap() } else { Haptics.success() }
                 case .second:
-                    player.isCoverZoomPresented = true
+                    openArtwork()
                 }
             }
     }

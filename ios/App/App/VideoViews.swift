@@ -121,16 +121,9 @@ private struct SubtitleOverlayView: View {
     }
 }
 
-/// Fullscreen video (YTM's expanded player): the playing AVPlayer
-/// re-presented edge-to-edge over black, letterboxed; a tap toggles the
-/// compact control overlay, which auto-hides like the system player's.
-/// A standalone view keeps the home surface's type-check load flat, and
-/// the model arrives as a plain property because @Observable environment
-/// propagation into presentations has burned this app before (the queue
-/// sheet re-injects for the same reason).
 struct VideoFullscreenView: View {
     let model: MusicPlayerModel
-    let onClose: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var showsControls = true
     private struct SurfaceScrub {
         let selection: UUID
@@ -214,21 +207,15 @@ struct VideoFullscreenView: View {
         .onChange(of: model.isResolveFailed) { _, failed in
             if failed { showsControls = true }
         }
+        #if DEBUG
         .onAppear {
-            // 92's scrub drill: the same onAppear-consumes-the-key pattern
-            // as the drawer and lock drills — a probe arms the channel
-            // with a Double second-offset payload before the fullscreen
-            // view presents, so onAppear lands with the scrub bubble
-            // already riding the mid-drag surface (no UI automation can
-            // hold a finger down for a capture). The key is cleared here
-            // so a user-driven re-presentation never bubbles on its own.
-            if let armed = UserDefaults.standard.object(forKey: "fullscreen_scrub_armed") as? Double {
-                UserDefaults.standard.removeObject(forKey: "fullscreen_scrub_armed")
+            if let offset = TestHarness.fullscreenScrubOffset {
+                TestHarness.fullscreenScrubOffset = nil
                 surfaceScrub = SurfaceScrub(selection: model.trackSelection, origin: model.elapsedSeconds,
-                                            duration: model.duration, width: 1, offset: armed)
-                model.note("scrub drill armed")
+                                            duration: model.duration, width: 1, offset: offset)
             }
         }
+        #endif
         .overlay { PlayerToast().environment(model) }
     }
 
@@ -283,7 +270,7 @@ struct VideoFullscreenView: View {
     private var controls: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Button { onClose() } label: {
+                Button { dismiss() } label: {
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
                         .font(.body.weight(.bold))
                         .foregroundStyle(.white)

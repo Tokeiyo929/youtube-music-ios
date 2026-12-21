@@ -561,16 +561,6 @@ extension MusicHomeView {
             print("HARNESS zoomProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runZoomProbe() }
         }, scrubProbe: {
-            // 92-scrub/92-scrub-end: the scrub-bubble window — waits for
-            // 91's restored marker (two-gate contract), mounts the
-            // real-cid queue (62's mount contract — the bubble's 'current
-            // → target' text needs real elapsed/duration), arms the
-            // fullscreen_scrub_armed drill key and presents fullscreen
-            // for the mid-drag surface (92-scrub), then closes and
-            // re-presents without the key — the session-local scrubOffset
-            // returns to nil — for the idle surface (92-scrub-end),
-            // restores the seed queue (the single finalizer moved on to
-            // 93, dfef762 contract). Body in runScrubProbe().
             print("HARNESS scrubProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runScrubProbe() }
         }, widgetProbe: {
@@ -4170,15 +4160,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "88-zoom-restored")
     }
 
-    // 92-scrub: 滑动进度尾窗——等 88 restored marker 后走 62 真挂载先例
-    // (气泡的 '当前 → 目标' 文本需要真实 elapsed/duration, 免挂流态时钟
-    // 非有限只拍得出退化 0:00)。全屏呈现走 onAppear 钻键
-    // (fullscreen_scrub_armed 带秒偏移载荷), 呈现即气泡骑屏拍 92-scrub
-    // (拖动中面, UI 自动化握不住); 解泡腿关 cover 再裸呈现——会话局部
-    // scrubOffset 随重新呈现归 nil——拍 92-scrub-end; 还原腿关 cover+
-    // harnessRestoreQueue 回种子预态→restoredOK 断言 (无 cover 且行数
-    // 复位)→finishSmoke (单点兜底 dfef762, 自 88 移交)→写
-    // 92-scrub-restored。
     private func runScrubProbe() async {
         // Serializes with 91's probe (two-gate handoff): the +3s dispatch
         // fires while 91 still runs, so gate on 91's restored marker — the
@@ -4197,9 +4178,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         await player.playLibraryShuffled(indices: Array(0..<player.queue.count))
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        // 气泡腿: 钻键带 15s 偏移, onAppear 落地即拖动中面; note 链记录
-        // 同一算式落点 (core scrubTarget, 气泡文本的另一半判据)。
-        UserDefaults.standard.set(15.0, forKey: "fullscreen_scrub_armed")
+        TestHarness.fullscreenScrubOffset = 15
         isVideoFullscreen = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         print("HARNESS scrubProbe: bubble surface up, writing marker"); fflush(stdout)
@@ -5999,7 +5978,7 @@ extension MusicHomeView {
         }
         // 残留防御: 左残 sheet/放大面先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
-        player.isCoverZoomPresented = false
+        playerCover = nil
 
         // 拍1: 关于 sheet 面——版本+数据来源说明。
         player.isAboutPresented = true
@@ -6010,21 +5989,18 @@ extension MusicHomeView {
             TestHarness.waitForAck("163-about-zoom") { cont.resume() }
         }
 
-        // 拍2: 封面放大 viewer——单拍手势置的同一 model 旗, 全屏黑底
-        // artwork 面。先关 about sheet (sheet→cover 串行呈现, 独立
-        // 上下文不叠拍)。
         player.isAboutPresented = false
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.isCoverZoomPresented = true
+        playerCover = .artwork
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        player.note("cover zoom presented zoom=\(player.isCoverZoomPresented)")
+        player.note("cover zoom presented zoom=\(playerCover == .artwork)")
         TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("163-about-zoom-2") { cont.resume() }
         }
 
         // 还原: 关放大面净零。
-        player.isCoverZoomPresented = false
+        playerCover = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.note("about zoom probe restored")
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名)。

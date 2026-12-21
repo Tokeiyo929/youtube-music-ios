@@ -818,10 +818,6 @@ struct AboutSheet: View {
     }
 }
 
-/// 片5 (封面放大): fullscreen artwork viewer over the audio cover —
-/// tap anywhere folds back to the player. The image is the same AsyncImage
-/// payload as the stage, just unscaled by the card frame; dismissal writes
-/// the model flag so smoke probe raises/lowers the same surface.
 struct CoverZoomViewer: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -838,10 +834,12 @@ struct CoverZoomViewer: View {
             }
             .padding(16)
         }
-        .onTapGesture {
-            player.isCoverZoomPresented = false
-            dismiss()
-        }
+        .contentShape(Rectangle())
+        .onTapGesture { dismiss() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("关闭放大封面")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { dismiss() }
     }
 }
 

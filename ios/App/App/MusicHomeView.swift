@@ -3,10 +3,9 @@ import UIKit
 import AVKit
 
 struct MusicHomeView: View {
-    private enum PlayerCover: String, Identifiable {
-        case video
-
-        var id: String { rawValue }
+    enum PlayerCover: Identifiable {
+        case video, artwork
+        var id: Self { self }
     }
 
     @Environment(MusicPlayerModel.self) var player
@@ -16,7 +15,7 @@ struct MusicHomeView: View {
     @State var mainPicker = PlaylistPicker()
     @State var sheetPicker = PlaylistPicker()
     @State private var showsTrackDetails = false
-    @State private var playerCover: PlayerCover?
+    @State var playerCover: PlayerCover?
     @State private var isInlineVideoDetached = false
 
     private enum PanelDrag {
@@ -150,21 +149,12 @@ struct MusicHomeView: View {
         .fullScreenCover(item: $playerCover, onDismiss: { isInlineVideoDetached = false }) { cover in
             switch cover {
             case .video:
-                VideoFullscreenView(model: player, onClose: { playerCover = nil })
+                VideoFullscreenView(model: player)
+            case .artwork:
+                CoverZoomViewer()
             }
         }
-        .onChange(of: player.mode) { _, mode in
-            if mode == .audio && playerCover == .video { playerCover = nil }
-        }
-        // 片5 (封面放大): cover-over-cover viewer, raised by the audio
-        // cover's single tap and by the smoke probe via the same model flag
-        // — dismissal also folds it from the viewer's tap.
-        .fullScreenCover(isPresented: Binding(
-            get: { player.isCoverZoomPresented },
-            set: { player.isCoverZoomPresented = $0 }
-        )) {
-            CoverZoomViewer()
-        }
+        .onChange(of: player.mode) { _, _ in playerCover = nil }
         #if DEBUG
         .modifier(SmokeFireGates(player: player, onStart: { startSmokeHarness(model: player) }))
         #endif
@@ -446,7 +436,7 @@ struct MusicHomeView: View {
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay {
-            ArtworkGestures(size: size, mode: player.mode)
+            ArtworkGestures(size: size, mode: player.mode) { playerCover = .artwork }
                 .id(player.trackSelection)
                 .id(player.mode)
         }
