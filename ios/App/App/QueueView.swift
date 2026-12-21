@@ -610,6 +610,7 @@ struct PlayerQueuePane: View {
     var body: some View {
         let upcoming = player.playbackOrder.upcoming
         let tracks = player.queue
+        let ids = player.queueRowIDs
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("接下来播放")
@@ -635,7 +636,8 @@ struct PlayerQueuePane: View {
             .padding(.horizontal, 16)
             .frame(height: 44)
             if !upcoming.isEmpty {
-                List(player.queuePositions(upcoming), id: \.id) { row in
+                let rows = upcoming.lazy.map { (index: $0, id: ids[$0]) }
+                List(rows, id: \.id) { row in
                     paneRow(id: row.id, track: tracks[row.index])
                 }
                 .listStyle(.plain)
