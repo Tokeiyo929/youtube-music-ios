@@ -58,6 +58,7 @@ pid=$!
 # 10200s adds another 300s for the 287-playlist-delete-gate window riding 286 restored marker (playlist-delete confirmation-gate beats judged in model reports, zero network leg).
 # 10800s adds another 300s for the 289-search-history-clear-gate window riding 288 restored marker (search-history confirmation-gate beats judged in model reports, zero network leg).
 # 11100s adds another 300s for the 290-download-queue-clear-gate window riding 289 restored marker (download-queue-clear confirmation-gate beats judged in model reports, zero network leg).
+done_seen=""
 for ((second=0; second<11100; second++)); do
   for name in $names; do
     if [ -f "$directory/now-$name" ] && [ ! -f "$directory/ack-$name" ]; then
@@ -498,7 +499,16 @@ for ((second=0; second<11100; second++)); do
       fi
     fi
   done
-  [ -f "$directory/done.txt" ] && break
+  # Run 50790918928: breaking the moment done.txt exists lets the pass
+  # in flight race past markers that land mid-pass (303-dedupe-undo-
+  # restored / 307-comment-delete appeared after that pass had visited
+  # their names; every later chain marker was still shot in the same
+  # pass, so only these two pngs went missing). finishSmoke writes
+  # done.txt only after every probe's marker exists, so one more full
+  # pass started after done.txt is guaranteed to capture them all:
+  # break only on a pass that began with done.txt already on disk.
+  if [ "$done_seen" = y ]; then break; fi
+  [ -f "$directory/done.txt" ] && done_seen=y
   sleep 1
 done
 # Forensics: when the app never reaches done.txt, the runner dies with a
