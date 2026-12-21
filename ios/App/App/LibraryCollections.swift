@@ -867,7 +867,7 @@ struct FavFolderPickerSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("未登录 B 站")
                 .font(.headline)
-            Text("在「B 站字幕登录」里填入 SESSDATA 后重试。")
+            Text("在「账号」页扫码登录后重试。")
                 .font(.footnote)
                 .foregroundStyle(Color.secondary)
         }
@@ -998,7 +998,7 @@ struct BiliFavTargetSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("未登录 B 站")
                 .font(.headline)
-            Text("在「B 站字幕登录」里填入 SESSDATA 后重试。")
+            Text("在「账号」页扫码登录后重试。")
                 .font(.footnote)
                 .foregroundStyle(Color.secondary)
         }

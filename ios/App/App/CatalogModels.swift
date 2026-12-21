@@ -1817,8 +1817,8 @@ enum CloudBackupKey {
     }
 }
 
-/// feat 100 (B站 CC 字幕登录墙): the user's SESSDATA cookie value, pasted
-/// in 播放设置 → B 站字幕登录. The player/CC subtitle list
+/// feat 100 (B站 CC 字幕登录墙): the user's SESSDATA cookie value, obtained
+/// via 扫码登录 (账号页). The player/CC subtitle list
 /// (player/wbi/v2) returns `data.need_login_subtitle=true` and an empty
 /// subtitles array for unauthenticated requests — app-direct requests on
 /// a residential IP with this cookie are the only egress that gets real
@@ -1887,11 +1887,11 @@ enum BiliSessdataKey {
     }
 }
 
-/// feat 101 (评论点赞): bili_jct cookie value, pasted alongside SESSDATA
-/// in 播放设置 → B 站字幕登录. B 站 mutation endpoints (POST x/v2/reply/like) require
+/// feat 101 (评论点赞): bili_jct cookie value, obtained alongside SESSDATA
+/// via 扫码登录 (账号页). B 站 mutation endpoints (POST x/v2/reply/like) require
 /// the csrf parameter to equal the bili_jct cookie — SESSDATA alone
-/// authenticates reads but cannot authorize writes. Same browser-cookie
-/// paste flow as BiliSessdataKey.
+/// authenticates reads but cannot authorize writes. Same QR-login storage
+/// as BiliSessdataKey.
 enum BiliJctKey {
     static let storageKey = "bilibili_jct"
 

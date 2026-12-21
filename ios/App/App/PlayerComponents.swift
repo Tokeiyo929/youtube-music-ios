@@ -557,9 +557,6 @@ struct PlayerPreferencesView: View {
             // 片5: 关于页入口——同账号页的独立 sheet 旗,smoke probe
             // 走同一条呈现路径。
             Button("关于") { player.isAboutPresented = true }
-            NavigationLink("B 站字幕登录") {
-                SubtitleLoginView()
-            }
             Picker("歌词字号", selection: Binding(
                 get: { player.lyricScale },
                 set: { player.setLyricScale($0) }
@@ -607,34 +604,6 @@ struct PlayerPreferencesView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text(PlaybackState.HistoryClearPrompt.confirmMessage(count: player.recentBvids.count))
-        }
-    }
-}
-
-private struct SubtitleLoginView: View {
-    @State private var sessdata = BiliSessdataKey.value() ?? ""
-    @State private var jct = BiliJctKey.value() ?? ""
-
-    var body: some View {
-        Form {
-            Section {
-                SecureField("SESSDATA", text: $sessdata)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onSubmit { BiliSessdataKey.save(sessdata) }
-                SecureField("bili_jct", text: $jct)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onSubmit { BiliJctKey.save(jct) }
-            } footer: {
-                Text("用于加载需要登录的 B 站字幕和评论点赞。两个值都在浏览器登录后的 Cookie 里（开发者工具 → Application → Cookies）。")
-            }
-        }
-        .navigationTitle("B 站字幕登录")
-        .navigationBarTitleDisplayMode(.inline)
-        .onDisappear {
-            BiliSessdataKey.save(sessdata)
-            BiliJctKey.save(jct)
         }
     }
 }
@@ -692,7 +661,7 @@ struct AccountView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("未登录").font(.headline)
-                            Text("可在下方扫码登录，或通过「B 站字幕登录」手动填写凭据。")
+                            Text("扫码登录后解锁 CC 字幕、评论点赞与收藏。")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                         }
@@ -715,9 +684,6 @@ struct AccountView: View {
                 } label: {
                     Label("刷新身份", systemImage: "arrow.clockwise")
                 }
-                NavigationLink("B 站字幕登录") {
-                    SubtitleLoginView()
-                }
                 // feat 177: 人点入口和 smoke probe 走同一条旗驱动推进。
                 Button {
                     player.isQRLoginPresented = true
@@ -734,7 +700,7 @@ struct AccountView: View {
                     }
                 }
             } footer: {
-                Text("SESSDATA 在浏览器登录 B 站后的 Cookie 里。未登录也能浏览，登录后解锁 CC 字幕与评论点赞。")
+                Text("未登录也能浏览，扫码登录后解锁 CC 字幕、评论点赞与收藏。")
             }
             }
             .navigationTitle("账号")
