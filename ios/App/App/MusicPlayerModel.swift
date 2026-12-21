@@ -371,7 +371,7 @@ final class MusicPlayerModel {
 
     /// Keep a pending seek or a deferred resume position authoritative.
     private func capturePlaybackPosition() {
-        guard seekRequest == nil, requestedStartTime == nil, duration > 0,
+        guard seekRequest == nil, duration > 0,
               activePlayer.currentItem?.status == .readyToPlay else { return }
         playbackState.sync(seconds: activePlayer.currentTime().seconds)
     }
@@ -456,8 +456,11 @@ final class MusicPlayerModel {
     }
 
     @ObservationIgnored private var streamLoad: (id: UUID, intent: StreamIntent, task: Task<Void, Never>)?
-    private var seekRequest: UUID?
-    private var requestedStartTime: Double?
+    private struct SeekRequest {
+        let seconds: Double
+        var id: UUID?
+    }
+    private var seekRequest: SeekRequest?
     private var countedSelection: UUID?
 
     init() {
@@ -718,9 +721,13 @@ final class MusicPlayerModel {
         let label = slot == .audio ? "audio" : "video"
         itemWatchers[slot] = nil
         if player === activePlayer {
+            player.pause()
             playbackBuffer = PlaybackBuffer()
             playbackClock.stop()
-            seekRequest = nil
+            seekRequest?.id = nil
+            if item != nil, seekRequest == nil, elapsedSeconds > 0 {
+                seekRequest = SeekRequest(seconds: elapsedSeconds)
+            }
         }
         player.currentItem?.cancelPendingSeeks()
         player.replaceCurrentItem(with: item)
@@ -738,9 +745,7 @@ final class MusicPlayerModel {
             if status == .readyToPlay {
                 self.previousSources[slot] = nil
                 guard player === self.activePlayer else { return }
-                self.modeFallback = nil
-                self.adoptMediaDuration()
-                self.updateBuffering()
+                self.activateReadyItem()
             } else if status == .failed {
                 self.handleItemFailure(item, for: slot)
             }
@@ -770,12 +775,6 @@ final class MusicPlayerModel {
             }
             .store(in: &subscriptions)
         itemWatchers[slot] = subscriptions
-
-        if player === activePlayer {
-            adoptMediaDuration()
-            if seekRequest == nil { seekActivePlayer() }
-            startActivePlayerIfReady()
-        }
     }
 
     private func handleItemFailure(_ item: AVPlayerItem, for slot: PlaybackMode) {
@@ -890,7 +889,6 @@ final class MusicPlayerModel {
         cancelPlaybackRequest()
         cancelStreamLoad()
         seekRequest = nil
-        requestedStartTime = nil
         abLoopStart = nil
         abLoopEnd = nil
         playbackClock.stop()
@@ -1036,7 +1034,7 @@ final class MusicPlayerModel {
         if isPlaying {
             pausePlayback()
         } else {
-            if queueEnded || progress >= 1 { seek(to: 0) }
+            if queueEnded || (seekRequest == nil && progress >= 1) { seek(to: 0) }
             let retry = isResolveFailed
             if retry {
                 isResolveFailed = false
@@ -1072,7 +1070,7 @@ final class MusicPlayerModel {
     }
 
     private func startActivePlayerIfReady() {
-        guard isPlaying, seekRequest == nil, !needsStream else { return }
+        guard isPlaying, seekRequest == nil, activePlayer.currentItem?.status == .readyToPlay else { return }
         observePlaybackClock()
         activePlayer.play()
     }
@@ -3757,56 +3755,63 @@ final class MusicPlayerModel {
         playbackClock.stop()
         outgoing.pause()
         capturePlaybackPosition()
+        let targetTime = seekRequest?.seconds ?? elapsedSeconds
         outgoing.currentItem?.cancelPendingSeeks()
-        seekRequest = nil
         mode = target
+        seekRequest = SeekRequest(seconds: targetTime)
         updateBuffer(activePlayer.currentItem?.loadedTimeRanges ?? [])
-        if activePlayer.currentItem?.status == .readyToPlay { modeFallback = nil }
-        adoptMediaDuration()
-        if seekRequest == nil { seekActivePlayer() }
-        startActivePlayerIfReady()
         isResolveFailed = activePlayer.currentItem?.status == .failed
-        updateBuffering()
+        if activePlayer.currentItem?.status == .readyToPlay {
+            activateReadyItem()
+        } else {
+            updateBuffering()
+        }
         updateNowPlaying()
     }
 
+    private func activateReadyItem() {
+        modeFallback = nil
+        adoptMediaDuration()
+        applyPendingSeek()
+        startActivePlayerIfReady()
+        updateBuffering()
+    }
+
     private func adoptMediaDuration() {
-        guard let seconds = activePlayer.currentItem?.duration.seconds, seconds.isFinite, seconds > 0 else { return }
-        let durationChanged = playbackState.setDuration(seconds)
-        if durationChanged { observePlaybackClock() }
-        if let start = requestedStartTime, activePlayer.currentItem?.status == .readyToPlay {
-            seek(to: start)
-        } else if durationChanged {
-            updateNowPlaying()
-        }
+        guard let seconds = activePlayer.currentItem?.duration.seconds,
+              playbackState.setDuration(seconds) else { return }
+        if let seekRequest { playbackState.sync(seconds: seekRequest.seconds) }
+        observePlaybackClock()
+        updateNowPlaying()
     }
 
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
         queueEnded = false
         let target = max(seconds, 0)
-        if duration == 0, target > 0 {
-            requestedStartTime = target
-            return
-        }
-        requestedStartTime = nil
+        // The catalog duration is only an estimate. Keep the original seconds
+        // until the active item can seek, even if the preview reaches its end.
+        seekRequest = SeekRequest(seconds: target)
         playbackState.sync(seconds: target)
-        seekActivePlayer()
+        applyPendingSeek()
         trackFade = .steady
         syncPlayerVolume()
         updateNowPlaying()
     }
 
-    private func seekActivePlayer() {
+    private func applyPendingSeek() {
         let player = activePlayer
-        guard let item = player.currentItem, elapsedSeconds > 0 || player.currentTime().seconds > 0 || seekRequest != nil else { return }
+        guard let pending = seekRequest, pending.id == nil,
+              let item = player.currentItem, item.status == .readyToPlay else { return }
         let request = UUID()
-        seekRequest = request
+        seekRequest?.id = request
         item.cancelPendingSeeks()
-        player.seek(to: CMTime(seconds: elapsedSeconds, preferredTimescale: 60_000),
+        let length = item.duration.seconds
+        let target = length.isFinite && length > 0 ? min(pending.seconds, length) : pending.seconds
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 60_000),
                     toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player, weak item] finished in
             Task { @MainActor in
-                guard let self, let player, let item, self.seekRequest == request,
+                guard let self, let player, let item, self.seekRequest?.id == request,
                       player === self.activePlayer, player.currentItem === item else { return }
                 self.seekRequest = nil
                 if finished {
