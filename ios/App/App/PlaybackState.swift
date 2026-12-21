@@ -4,46 +4,6 @@ import Foundation
 /// raw value lets the persisted preference store spell it out.
 enum RepeatMode: String { case off, all, one }
 
-/// Playback positions follow the visible queue. Only the resulting row index
-/// may be used to access tracks or select an AVPlayer item.
-struct QueueOrder {
-    private let shuffled: [Int]?
-    private let count: Int
-    let position: Int
-
-    init(count: Int, current: Int, shuffled: [Int]?) {
-        self.count = count
-        self.shuffled = shuffled
-        position = shuffled?.firstIndex(of: current) ?? current
-    }
-
-    private func row(at offset: Int) -> Int { shuffled?[offset] ?? offset }
-
-    var played: [Int] { shuffled.map { Array($0.prefix(position)) } ?? Array(0..<position) }
-    var upcomingCount: Int { count - position - 1 }
-    var upcoming: [Int] {
-        let start = position + 1
-        return shuffled.map { Array($0.dropFirst(start)) } ?? Array(start..<count)
-    }
-
-    func automaticNext(_ mode: RepeatMode) -> Int? {
-        PlaybackState.repeatAdvance(mode: mode, index: position, count: count).map(row(at:))
-    }
-
-    func manualNext(_ mode: RepeatMode) -> Int? {
-        PlaybackState.manualSkipAdvance(mode: mode, index: position, count: count).map(row(at:))
-    }
-
-    func previous(_ mode: RepeatMode) -> Int? {
-        if position > 0 { return row(at: position - 1) }
-        return mode != .off && count > 1 ? row(at: count - 1) : nil
-    }
-
-    func nextAfterFailure(_ failures: Int) -> Int? {
-        PlaybackState.failureAdvance(index: position, count: count, consecutiveFailures: failures).map(row(at:))
-    }
-}
-
 /// Search filter chips (YouTube Music's search filter row): the scope a
 /// queue search matches under.
 enum SearchScope: String, CaseIterable { case all, title, artist }
@@ -766,16 +726,7 @@ struct PlaybackState {
         return [playing]
     }
 
-    /// 63's queue dedupe plan (the queue sheet's 去重 button): duplicate row
-    /// indices to remove, keyed on bvid. Every key keeps one surviving
-    /// copy, and the playing row always keeps its slot — if the sounding
-    /// track repeats an earlier row, the earlier twin is the redundant one
-    /// and goes instead. Later repeats of any other key drop on the usual
-    /// first-occurrence rule. Empty set for a single-row queue, a unique
-    /// queue, or a defensive out-of-range cursor. Pure index math so the
-    /// core test layer pins the matrix; the removal itself rides the 60
-    /// removeQueueIndices funnel, which remaps the cursor and guards the
-    /// playing row on its own.
+    /// Input and result are playback positions. The playing copy wins over any other occurrence.
     static func queueDeduplicationPlan<Key: Hashable>(keys: [Key], current: Int) -> Set<Int> {
         guard keys.count > 1, (0..<keys.count).contains(current) else { return [] }
         var seen: Set<Key> = [keys[current]]

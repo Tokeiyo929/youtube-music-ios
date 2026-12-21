@@ -274,7 +274,6 @@ final class MusicPlayerModel {
     }
 
     var repeatMode: RepeatMode = .all
-    private(set) var isShuffle = false
     private(set) var isRadioOn = false
     /// Source of the last batch added to this queue by autoplay.
     private(set) var radioSeedTitle: String?
@@ -348,15 +347,15 @@ final class MusicPlayerModel {
 
     private var libraryFirstIndex: [String: Int] = [:]
 
+    private var playbackQueue = PlaybackQueue([.bilibiliSample], at: 0)
     private(set) var queueRevision = 0
-    // The shuffle order points to queue positions so identical tracks retain separate slots.
-    private var shuffledOrder: [Int]?
     @ObservationIgnored private var persistedQueueID: String?
-    // Each occurrence gets its own identity, including repeated copies of one track.
-    private var queueRows = (tracks: [DemoTrack.bilibiliSample], ids: [UUID()])
-    var queue: [DemoTrack] { queueRows.tracks }
-    var queueRowIDs: [UUID] { queueRows.ids }
-    private(set) var queueIndex = 0
+
+    var queue: [DemoTrack] { playbackQueue.tracks }
+    var queueRowIDs: [UUID] { playbackQueue.ids }
+    var playbackOrder: QueueOrder { playbackQueue.order }
+    var isShuffle: Bool { playbackOrder.isShuffle }
+    var queueIndex: Int { playbackOrder.current }
     var currentQueueRowID: UUID { queueRowIDs[queueIndex] }
     private(set) var playCounts: [String: Int] = [:]
     var elapsedSeconds: Double { progress * duration }
@@ -488,7 +487,6 @@ final class MusicPlayerModel {
         radioSeedTitle = LocalRadioStore.seedTitle()
         queueOrigin = LocalQueueStore.origin()
         repeatMode = LocalPlaybackModeStore.repeatMode()
-        isShuffle = LocalPlaybackModeStore.isShuffleOn()
         if let savedVolume = LocalVolumeStore.volume() {
             volume = Float(savedVolume)
             // feat 265: 回读即定上次可闻音量; 持久态为 0 时保持 1.0 兜底。
@@ -511,16 +509,10 @@ final class MusicPlayerModel {
         let oldTracks = (restored?.tracks ?? []).filter { !savedIDs.contains($0.mediaID) }
         let initial = DemoTrack.mergingCatalog(oldTracks, into: loaded, addingNewTracks: true)
         setLibrary(initial.isEmpty ? [.bilibiliSample] : initial, persist: !oldTracks.isEmpty)
-        if let restored {
-            queueRows = (restored.tracks, restored.tracks.map { _ in UUID() })
-            queueIndex = restored.index
-            persistedQueueID = restored.id
-            if isShuffle { shuffledOrder = restored.shuffledOrder }
-        }
-        if isShuffle && shuffledOrder == nil {
-            shuffledOrder = makeShuffleOrder(startingAt: queueIndex)
-            if restored != nil { persistShuffleOrder() }
-        }
+        playbackQueue = PlaybackQueue(restored?.tracks ?? [.bilibiliSample], at: restored?.index ?? 0,
+                                      shuffle: LocalPlaybackModeStore.isShuffleOn(), order: restored?.shuffledOrder)
+        persistedQueueID = restored?.id
+        if let restored, isShuffle && restored.shuffledOrder == nil { persistShuffleOrder() }
         refreshCacheStats()
         prepareTrack(queue[queueIndex])
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
@@ -1086,10 +1078,6 @@ final class MusicPlayerModel {
 
     // MARK: Queue navigation (shuffle / repeat / previous / next)
 
-    var playbackOrder: QueueOrder {
-        QueueOrder(count: queue.count, current: queueIndex, shuffled: shuffledOrder)
-    }
-
     var canSkipForward: Bool { playbackOrder.manualNext(repeatMode) != nil }
 
     func skipForward() async {
@@ -1159,7 +1147,7 @@ final class MusicPlayerModel {
         showAppendToast("链接已复制")
     }
 
-    var queuePlaybackOrder: [Int] { shuffledOrder ?? Array(queue.indices) }
+    var queuePlaybackOrder: [Int] { playbackOrder.indices }
 
     func queuePositions(_ indices: [Int]) -> [(index: Int, id: UUID)] {
         let ids = queueRowIDs
@@ -1175,11 +1163,6 @@ final class MusicPlayerModel {
         } else {
             await play(at: index)
         }
-    }
-
-    private func makeShuffleOrder(startingAt index: Int) -> [Int] {
-        guard queue.indices.contains(index) else { return Array(queue.indices).shuffled() }
-        return [index] + queue.indices.filter { $0 != index }.shuffled()
     }
 
     func moveQueue(from source: IndexSet, to destination: Int) {
@@ -1199,46 +1182,36 @@ final class MusicPlayerModel {
     }
 
 
-    private func applyQueueOrder(_ order: [Int]) {
+    private func applyQueueOrder(_ order: [Int], undoMessage: String? = nil) {
         guard order != queuePlaybackOrder else { return }
-        if isShuffle {
-            shuffledOrder = order
-            queueRevision += 1
-            queueUndoSnapshot = nil
+        let snapshot = undoMessage.map { queueSnapshot($0) }
+        playbackQueue.reorder(order)
+        queueChanged(undo: snapshot, orderOnly: isShuffle)
+    }
+
+    private func replaceQueue(with rows: [DemoTrack], at index: Int, shuffle: Bool? = nil, order: [Int]? = nil) {
+        playbackQueue = PlaybackQueue(rows, at: index, shuffle: shuffle ?? isShuffle, order: order)
+        queueChanged()
+    }
+
+    private func queueChanged(undo: QueueUndo? = nil, orderOnly: Bool = false) {
+        queueRevision += 1
+        queueUndoSnapshot = undo
+        if orderOnly {
             persistShuffleOrder()
         } else {
-            keepQueueRows(order)
+            persistQueue()
+            syncNextTrackCommand()
         }
-    }
-
-    private func keepQueueRows(_ indices: [Int]) {
-        guard let current = indices.firstIndex(of: queueIndex) else { return }
-        let survivingOrder = shuffledOrder.map { order in
-            let newPositions = Dictionary(uniqueKeysWithValues: indices.enumerated().map { ($1, $0) })
-            return order.compactMap { newPositions[$0] }
-        }
-        replaceQueue(with: indices.map { queue[$0] }, at: current, shuffled: survivingOrder,
-                     ids: indices.map { queueRowIDs[$0] })
-    }
-
-    private func replaceQueue(with rows: [DemoTrack], at index: Int, shuffled: [Int]? = nil, ids: [UUID]? = nil) {
-        guard !rows.isEmpty else { return }
-        queueRows = (rows, ids ?? rows.map { _ in UUID() })
-        queueIndex = rows.indices.contains(index) ? index : 0
-        shuffledOrder = isShuffle ? (shuffled ?? makeShuffleOrder(startingAt: queueIndex)) : nil
-        queueRevision += 1
-        queueUndoSnapshot = nil
-        persistQueue()
-        syncNextTrackCommand()
     }
 
     private func persistQueue() {
-        persistedQueueID = LocalQueueStore.save(tracks: queue, index: queueIndex, shuffledOrder: shuffledOrder)
+        persistedQueueID = LocalQueueStore.save(tracks: queue, index: queueIndex, shuffledOrder: playbackOrder.shuffled)
     }
 
     private func persistShuffleOrder() {
         if let persistedQueueID {
-            LocalQueueStore.saveOrder(shuffledOrder, id: persistedQueueID)
+            LocalQueueStore.saveOrder(playbackOrder.shuffled, id: persistedQueueID)
         } else {
             persistQueue()
         }
@@ -1247,7 +1220,7 @@ final class MusicPlayerModel {
 
     private func selectQueueIndex(_ index: Int) {
         guard queueIndex != index || persistedQueueID == nil else { return }
-        queueIndex = index
+        playbackQueue.select(index)
         if let persistedQueueID {
             LocalQueueStore.saveIndex(index, id: persistedQueueID)
         } else {
@@ -1260,7 +1233,7 @@ final class MusicPlayerModel {
         let upcoming = Set(playbackOrder.upcoming)
         guard !upcoming.isEmpty else { return }
         trimQueue(keeping: queue.indices.filter { !upcoming.contains($0) },
-                  message: "已清除 \(upcoming.count) 首待播曲目", undoable: true)
+                  message: "已清除 \(upcoming.count) 首待播曲目")
     }
 
     @discardableResult
@@ -1268,7 +1241,7 @@ final class MusicPlayerModel {
         let played = Set(playbackOrder.played)
         guard !played.isEmpty else { return nil }
         let message = "已移出 \(played.count) 首已播曲目"
-        trimQueue(keeping: queue.indices.filter { !played.contains($0) }, message: message, undoable: true)
+        trimQueue(keeping: queue.indices.filter { !played.contains($0) }, message: message)
         return message
     }
 
@@ -1284,11 +1257,9 @@ final class MusicPlayerModel {
     }
 
     func toggleShuffle() {
-        isShuffle.toggle()
-        shuffledOrder = isShuffle ? makeShuffleOrder(startingAt: queueIndex) : nil
-        queueRevision += 1
+        playbackQueue.toggleShuffle()
         LocalPlaybackModeStore.save(shuffle: isShuffle)
-        persistShuffleOrder()
+        queueChanged(orderOnly: true)
         note("shuffle \(isShuffle ? "on" : "off")")
     }
 
@@ -1371,11 +1342,8 @@ final class MusicPlayerModel {
         guard rows.indices.contains(index) else { return }
         let keepPlaying = keepCurrentItem && !queue.isEmpty && track.mediaID == rows[index].mediaID
         pendingPlayback = nil
-        if shuffle != isShuffle {
-            isShuffle = shuffle
-            LocalPlaybackModeStore.save(shuffle: shuffle)
-        }
-        replaceQueue(with: rows, at: index, shuffled: order)
+        if shuffle != isShuffle { LocalPlaybackModeStore.save(shuffle: shuffle) }
+        replaceQueue(with: rows, at: index, shuffle: shuffle, order: order)
         radioLoad?.task.cancel()
         radioLoad = nil
         setRadioSeed(nil)
@@ -1964,19 +1932,8 @@ final class MusicPlayerModel {
 
     private func insertQueueRows(_ rows: [DemoTrack], next: Bool = false, selectInserted: Bool = false) {
         guard !rows.isEmpty else { return }
-        let index = next ? (PlaybackState.insertNextPosition(count: queue.count, playing: queueIndex) ?? queue.count)
-                         : queue.count
-        let updatedOrder = shuffledOrder.map { order in
-            var shifted = order.map { $0 < index ? $0 : $0 + rows.count }
-            let position = next ? (order.firstIndex(of: queueIndex).map { $0 + 1 } ?? order.count) : order.count
-            shifted.insert(contentsOf: index..<(index + rows.count), at: position)
-            return shifted
-        }
-        var updatedRows = queue
-        updatedRows.insert(contentsOf: rows, at: index)
-        var ids = queueRowIDs
-        ids.insert(contentsOf: rows.map { _ in UUID() }, at: index)
-        replaceQueue(with: updatedRows, at: selectInserted ? index : queueIndex, shuffled: updatedOrder, ids: ids)
+        playbackQueue.insert(rows, next: next, selectInserted: selectInserted)
+        queueChanged()
     }
 
     func appendToQueue(_ rows: [DemoTrack], next: Bool = false) {
@@ -2762,7 +2719,7 @@ final class MusicPlayerModel {
     func removeQueue(at index: Int) {
         guard queue.indices.contains(index), index != queueIndex,
               let survivors = PlaybackState.removed(count: queue.count, playing: queueIndex, target: index) else { return }
-        trimQueue(keeping: survivors, message: PlaybackState.removalToast(title: queue[index].title), undoable: true)
+        trimQueue(keeping: survivors, message: PlaybackState.removalToast(title: queue[index].title))
     }
 
     func removeLibraryTracksFromQueue(_ tracks: [DemoTrack]) {
@@ -2778,111 +2735,41 @@ final class MusicPlayerModel {
             note("在播行不可移出")
             return
         }
-        // feat 204: batch removal joins the 41/52 undo contract — the playing
-        // row is excluded above, so the snapshot's trackSelection guard stays
-        // valid and the removal pill offers restore. Dedupe (63) stays
-        // undo-free on purpose: re-running it on a restored queue is lossless.
-        trimQueue(keeping: survivors, message: PlaybackState.batchRemovalToast(count: removable.count), undoable: true)
+        trimQueue(keeping: survivors, message: PlaybackState.batchRemovalToast(count: removable.count))
     }
 
-    /// feat 206: the queue multiselect's 下一首播放 pill — the selected
-    /// rows (relative order intact) jump right after the playing row in
-    /// playback-order space, so a shuffle queue moves the same rows without
-    /// touching the rows themselves. Joins the 41/52 undo contract like
-    /// 204's batch removal: one pre-state snapshot re-installed after the
-    /// reorder (replaceQueue clears the pill inside), so undo restores the
-    /// whole move in one tap.
     func playNextQueueIndices(indices: Set<Int>) {
-        let order = queuePlaybackOrder
-        guard let plan = PlaybackState.queuePlayNextPlan(
-            order: order, playing: queueIndex, selection: indices) else {
-            note("没有可移到下一首的行")
-            return
-        }
-        // A selection already sitting right after the playing row folds to
-        // the same order — surface it instead of re-arming an undo pill.
-        guard plan.order != order else {
-            note("选中行已在下一首")
-            return
-        }
-        let message = PlaybackState.batchPlayNextToast(count: plan.moved)
-        let snapshot = QueueUndo(message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
-                                 shuffledOrder: shuffledOrder, selection: trackSelection)
-        applyQueueOrder(plan.order)
-        queueUndoSnapshot = snapshot
-        note(message)
+        moveSelected(indices, to: .next)
     }
 
-    /// feat 250: the queue multiselect's 移到底部 pill — the selected rows
-    /// (relative order intact) sink to the very end of the queue, the one
-    /// relocate primitive 206 didn't cover (its rows land right after the
-    /// playing row instead). Joins the 41/52 undo contract like 206: one
-    /// pre-state snapshot re-installed after the reorder, so undo restores
-    /// the whole move in one tap.
     func moveQueueIndicesToEnd(indices: Set<Int>) {
-        let order = queuePlaybackOrder
-        guard let plan = PlaybackState.queueBatchMovePlan(
-            order: order, playing: queueIndex, selection: indices) else {
-            note("没有可移到末尾的行")
-            return
-        }
-        // A selection already sitting at the tail folds to the same
-        // order — surface it instead of re-arming an undo pill.
-        guard plan.order != order else {
-            note("选中行已在队列末尾")
-            return
-        }
-        let message = PlaybackState.batchMoveEndToast(count: plan.moved)
-        let snapshot = QueueUndo(message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
-                                 shuffledOrder: shuffledOrder, selection: trackSelection)
-        applyQueueOrder(plan.order)
-        queueUndoSnapshot = snapshot
-        note(message)
+        moveSelected(indices, to: .end)
     }
 
-    /// feat 263: the queue multiselect's 移到顶部 pill — 250's move-to-end
-    /// twin: the selected rows (relative order intact) rise to the very
-    /// front of the queue. Joins the 41/52 undo contract like 250: one
-    /// pre-state snapshot re-installed after the reorder, so undo restores
-    /// the whole move in one tap.
     func moveQueueIndicesToTop(indices: Set<Int>) {
-        let order = queuePlaybackOrder
-        guard let plan = PlaybackState.queueBatchMoveToTopPlan(
-            order: order, playing: queueIndex, selection: indices) else {
-            note("没有可移到顶部的行")
+        moveSelected(indices, to: .top)
+    }
+
+    private func moveSelected(_ indices: Set<Int>, to destination: QueueOrder.Destination) {
+        guard let plan = playbackOrder.move(indices, to: destination) else { return }
+        guard plan.order != queuePlaybackOrder else {
+            showAppendToast(destination.alreadyThere)
             return
         }
-        // A selection already sitting at the head folds to the same
-        // order — surface it instead of re-arming an undo pill.
-        guard plan.order != order else {
-            note("选中行已在队列顶部")
-            return
-        }
-        let message = PlaybackState.batchMoveTopToast(count: plan.moved)
-        let snapshot = QueueUndo(message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
-                                 shuffledOrder: shuffledOrder, selection: trackSelection)
-        applyQueueOrder(plan.order)
-        queueUndoSnapshot = snapshot
+        let message = destination.message(count: plan.moved)
+        applyQueueOrder(plan.order, undoMessage: message)
         note(message)
     }
 
-    /// 63's dedupe (the queue sheet's 去重 button): the pure plan names the
-    /// duplicate rows and the 60 removeQueueIndices funnel does the actual
-    /// removal — cursor remap, playing-row guard, persistence and the 撤销
-    /// contract all stay in one place instead of a second removal path.
-    /// A unique queue (or a single row) notes and returns nil so the button
-    /// still gives feedback through the note chain.
     @discardableResult
     func deduplicateQueue() -> String? {
-        guard !queue.isEmpty else { return nil }
-        let plan = PlaybackState.queueDeduplicationPlan(
-            keys: queue.map(\.mediaID), current: queueIndex)
+        let plan = playbackQueue.duplicateIndices
         guard !plan.isEmpty else {
-            note("队列没有重复曲目")
+            showAppendToast("队列没有重复曲目")
             return nil
         }
         let message = PlaybackState.deduplicationToast(count: plan.count)
-        trimQueue(keeping: queue.indices.filter { !plan.contains($0) }, message: message, undoable: true)
+        trimQueue(keeping: queue.indices.filter { !plan.contains($0) }, message: message)
         return message
     }
 
@@ -3064,10 +2951,7 @@ final class MusicPlayerModel {
 
     struct QueueUndo {
         let message: String
-        fileprivate let rows: [DemoTrack]
-        fileprivate let ids: [UUID]
-        fileprivate let index: Int
-        fileprivate let shuffledOrder: [Int]?
+        fileprivate let queue: PlaybackQueue
         fileprivate let selection: UUID
     }
 
@@ -3091,12 +2975,15 @@ final class MusicPlayerModel {
         return undo
     }
 
-    private func trimQueue(keeping indices: [Int], message: String, undoable: Bool = false) {
-        guard indices.contains(queueIndex), indices.count < queue.count else { return }
-        let snapshot = undoable ? QueueUndo(message: message, rows: queue, ids: queueRowIDs, index: queueIndex,
-                                            shuffledOrder: shuffledOrder, selection: trackSelection) : nil
-        keepQueueRows(indices)
-        queueUndoSnapshot = snapshot
+    private func queueSnapshot(_ message: String) -> QueueUndo {
+        QueueUndo(message: message, queue: playbackQueue, selection: trackSelection)
+    }
+
+    private func trimQueue(keeping indices: [Int], message: String) {
+        guard indices.count < queue.count else { return }
+        let snapshot = queueSnapshot(message)
+        playbackQueue.keep(indices)
+        queueChanged(undo: snapshot)
         note(message)
     }
 
@@ -3105,14 +2992,15 @@ final class MusicPlayerModel {
         guard let keep = PlaybackState.clearedSurvivors(count: queue.count, playing: queueIndex),
               keep.count < queue.count else { return nil }
         let message = PlaybackState.clearQueueToast(removed: queue.count - keep.count)
-        trimQueue(keeping: keep, message: message, undoable: true)
+        trimQueue(keeping: keep, message: message)
         return message
     }
 
     @discardableResult
     func undoQueueChange() -> Bool {
         guard let undo = queueUndoOffer else { return false }
-        replaceQueue(with: undo.rows, at: undo.index, shuffled: undo.shuffledOrder, ids: undo.ids)
+        playbackQueue = undo.queue
+        queueChanged()
         note("queue change undone")
         return true
     }
@@ -3833,7 +3721,7 @@ final class MusicPlayerModel {
         }
 
         radioLoad?.task.cancel()
-        let source = queue[shuffledOrder?.last ?? queue.endIndex - 1]
+        let source = queue[queuePlaybackOrder[queue.count - 1]]
         let id = UUID()
         let task = Task {
             defer { if radioLoad?.id == id { radioLoad = nil } }
@@ -7912,12 +7800,9 @@ extension MusicPlayerModel {
         let probeStart = Date()
         try? await Task.sleep(for: .milliseconds(50))
         print("AUTOTEST sleep probe: \(Int(Date().timeIntervalSince(probeStart) * 1000))ms cancelled=\(Task.isCancelled)")
-        let savedRows = queue
-        let savedIndex = queueIndex
+        let savedQueue = playbackQueue
         let savedTrack = track
         let savedRepeat = repeatMode
-        let savedShuffle = isShuffle
-        let savedShuffleOrder = shuffledOrder
         let savedRadio = isRadioOn
         let savedTally = UserDefaults.standard.object(forKey: LocalPlayCounter.storageKey)
         let savedHistory = UserDefaults.standard.object(forKey: LocalPlayHistory.storageKey)
@@ -7926,8 +7811,8 @@ extension MusicPlayerModel {
         let id = UUID().uuidString
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).m4a")
         defer {
-            isShuffle = savedShuffle
-            replaceQueue(with: savedRows, at: savedIndex, shuffled: savedShuffleOrder)
+            playbackQueue = savedQueue
+            queueChanged()
             prepareTrack(savedTrack)
             repeatMode = savedRepeat
             isRadioOn = savedRadio
@@ -8023,10 +7908,9 @@ extension MusicPlayerModel {
         }
         defer { for seed in cacheSeeds { try? FileManager.default.removeItem(at: seed) } }
         repeatMode = .off
-        isShuffle = false
         isRadioOn = false
         mode = .audio
-        replaceQueue(with: fixture, at: 0)
+        replaceQueue(with: fixture, at: 0, shuffle: false)
         prepareTrack(fixture[0])
         seek(to: 1)
         replaceItem(AVPlayerItem(url: url), for: .audio)

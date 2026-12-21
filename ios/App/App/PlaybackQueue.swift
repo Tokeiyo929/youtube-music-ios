@@ -1,0 +1,140 @@
+import Foundation
+
+/// One ID per occurrence. A queue edit keeps the playing occurrence, even when
+/// other rows have the same BV and CID.
+struct PlaybackQueue {
+    private(set) var tracks: [DemoTrack]
+    private(set) var ids: [UUID]
+    private(set) var order: QueueOrder
+
+    init(_ tracks: [DemoTrack], at index: Int, shuffle: Bool = false, order: [Int]? = nil) {
+        self.tracks = tracks
+        ids = tracks.map { _ in UUID() }
+        let shuffled = shuffle ? (order ?? Self.randomOrder(tracks.indices, startingAt: index)) : nil
+        self.order = QueueOrder(count: tracks.count, current: index, shuffled: shuffled)
+    }
+
+    private static func randomOrder(_ indices: Range<Int>, startingAt index: Int) -> [Int] {
+        [index] + indices.filter { $0 != index }.shuffled()
+    }
+
+    mutating func select(_ index: Int) {
+        order.select(index)
+    }
+
+    mutating func toggleShuffle() {
+        let shuffled = order.isShuffle ? nil : Self.randomOrder(tracks.indices, startingAt: order.current)
+        order = QueueOrder(count: tracks.count, current: order.current, shuffled: shuffled)
+    }
+
+    mutating func reorder(_ indices: [Int]) {
+        if order.isShuffle {
+            order = QueueOrder(count: tracks.count, current: order.current, shuffled: indices)
+        } else {
+            keep(indices)
+        }
+    }
+
+    mutating func keep(_ indices: [Int]) {
+        let current = indices.firstIndex(of: order.current)!
+        let shuffled = order.shuffled.map { previous in
+            var positions = [Int?](repeating: nil, count: tracks.count)
+            for (offset, index) in indices.enumerated() { positions[index] = offset }
+            return previous.compactMap { positions[$0] }
+        }
+        tracks = indices.map { tracks[$0] }
+        ids = indices.map { ids[$0] }
+        order = QueueOrder(count: tracks.count, current: current, shuffled: shuffled)
+    }
+
+    mutating func insert(_ rows: [DemoTrack], next: Bool, selectInserted: Bool) {
+        let index = next ? PlaybackState.insertNextPosition(count: tracks.count, playing: order.current) ?? tracks.count : tracks.count
+        let current = selectInserted ? index : order.current
+        let shuffled = order.shuffled.map { previous in
+            var shifted = previous.map { $0 < index ? $0 : $0 + rows.count }
+            shifted.insert(contentsOf: index..<(index + rows.count), at: next ? order.position + 1 : previous.count)
+            return shifted
+        }
+        tracks.insert(contentsOf: rows, at: index)
+        ids.insert(contentsOf: rows.map { _ in UUID() }, at: index)
+        order = QueueOrder(count: tracks.count, current: current, shuffled: shuffled)
+    }
+
+    var duplicateIndices: Set<Int> {
+        let keys = order.indices.map { tracks[$0].mediaID }
+        let positions = PlaybackState.queueDeduplicationPlan(keys: keys, current: order.position)
+        return Set(positions.map { order.indices[$0] })
+    }
+}
+
+/// Playback positions follow the visible queue. Only the resulting row index
+/// may be used to access tracks or select an AVPlayer item.
+struct QueueOrder {
+    let indices: [Int]
+    let isShuffle: Bool
+    private(set) var position: Int
+
+    init(count: Int, current: Int, shuffled: [Int]?) {
+        indices = shuffled ?? Array(0..<count)
+        isShuffle = shuffled != nil
+        position = shuffled?.firstIndex(of: current) ?? current
+    }
+
+    var current: Int { indices[position] }
+    var shuffled: [Int]? { isShuffle ? indices : nil }
+    private var count: Int { indices.count }
+    private func row(at offset: Int) -> Int { indices[offset] }
+
+    mutating func select(_ index: Int) {
+        position = isShuffle ? indices.firstIndex(of: index)! : index
+    }
+
+    var played: [Int] { Array(indices.prefix(position)) }
+    var upcomingCount: Int { count - position - 1 }
+    var upcoming: [Int] { Array(indices.dropFirst(position + 1)) }
+
+    enum Destination {
+        case top, next, end
+
+        var alreadyThere: String {
+            switch self {
+            case .top: "选中行已在队列顶部"
+            case .next: "选中行已在下一首"
+            case .end: "选中行已在队列末尾"
+            }
+        }
+
+        func message(count: Int) -> String {
+            switch self {
+            case .top: PlaybackState.batchMoveTopToast(count: count)
+            case .next: PlaybackState.batchPlayNextToast(count: count)
+            case .end: PlaybackState.batchMoveEndToast(count: count)
+            }
+        }
+    }
+
+    func move(_ selection: Set<Int>, to destination: Destination) -> (order: [Int], moved: Int)? {
+        switch destination {
+        case .top: PlaybackState.queueBatchMoveToTopPlan(order: indices, playing: current, selection: selection)
+        case .next: PlaybackState.queuePlayNextPlan(order: indices, playing: current, selection: selection)
+        case .end: PlaybackState.queueBatchMovePlan(order: indices, playing: current, selection: selection)
+        }
+    }
+
+    func automaticNext(_ mode: RepeatMode) -> Int? {
+        PlaybackState.repeatAdvance(mode: mode, index: position, count: count).map(row(at:))
+    }
+
+    func manualNext(_ mode: RepeatMode) -> Int? {
+        PlaybackState.manualSkipAdvance(mode: mode, index: position, count: count).map(row(at:))
+    }
+
+    func previous(_ mode: RepeatMode) -> Int? {
+        if position > 0 { return row(at: position - 1) }
+        return mode != .off && count > 1 ? row(at: count - 1) : nil
+    }
+
+    func nextAfterFailure(_ failures: Int) -> Int? {
+        PlaybackState.failureAdvance(index: position, count: count, consecutiveFailures: failures).map(row(at:))
+    }
+}
