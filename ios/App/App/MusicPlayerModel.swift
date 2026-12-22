@@ -3676,7 +3676,7 @@ final class MusicPlayerModel {
 
     private let audioCache = AudioCache()
     private var precacheTask: Task<Void, Never>?
-    private var smartQueue: [DemoTrack] = []
+    private(set) var smartQueue: [DemoTrack] = []
     // feat 275 下载队列暂停旗, 住类体——extension 不容存储属性(272/273 慢性红链判例)
     private var downloadQueuePaused = false
 
@@ -4525,6 +4525,8 @@ final class MusicPlayerModel {
                 guard likedBvids.contains(item.bvid), !audioCache.contains(item) else { continue }
                 if await downloadAudio(for: item) == false {
                     recordDownloadFailure(item)
+                } else {
+                    clearDownloadRetryState(for: item)
                 }
                 if !smartQueue.isEmpty { try? await Task.sleep(for: .seconds(2)) }
             }
@@ -4612,14 +4614,66 @@ final class MusicPlayerModel {
 
     private static let downloadFailureLimit = 20
 
+    /// feat 351 自动重试: 每 mediaID 的尝试计数, 落账即 +1, 下载成功或手动
+    /// 重试归零; 上限内的失败由纯函数门排一次延迟自动回队。
+    private(set) var downloadRetryAttempts: [DemoTrack.MediaID: Int] = [:]
+
+    /// feat 351 自动重试: 用户手动摘出/清空的 mediaID, 自动重试不再与其
+    /// 争抢; 手动重试回队时解除。
+    private var downloadRetryDismissed: Set<DemoTrack.MediaID> = []
+
     /// 失败落账: 同条目重失败置顶刷新最新位, 超上限从最旧裁掉。不动队列/缓存。
+    /// feat 351 落账即计入自动重试: 未超上限、未被用户摘出且属喜欢的行
+    /// 排一次延迟自动回队 (经智能队列继承暂停/Wi-Fi 门), 超上限留待手动。
     private func recordDownloadFailure(_ track: DemoTrack) {
         downloadFailures.removeAll { $0.mediaID == track.mediaID }
         downloadFailures.insert(track, at: 0)
         if downloadFailures.count > MusicPlayerModel.downloadFailureLimit {
             downloadFailures.removeLast(downloadFailures.count - MusicPlayerModel.downloadFailureLimit)
         }
-        note("download failure recorded \(track.title)")
+        let id = track.mediaID
+        let attempts = (downloadRetryAttempts[id] ?? 0) + 1
+        downloadRetryAttempts[id] = attempts
+        if StreamCache.downloadAutoRetryPlan(
+            attempts: attempts,
+            dismissed: downloadRetryDismissed.contains(id),
+            liked: likedBvids.contains(track.bvid),
+            maxAttempts: StreamCache.downloadAutoRetryMaxAttempts) {
+            let delay = StreamCache.downloadAutoRetryDelay(
+                attempt: attempts, base: StreamCache.downloadAutoRetryBaseDelay)
+            note("download failure recorded, auto retry #\(attempts) in \(Int(delay))s \(track.title)")
+            scheduleDownloadAutoRetry(for: track, id: id, after: delay)
+        } else {
+            note("download failure recorded \(track.title)")
+        }
+    }
+
+    /// feat 351 自动重试延迟任务: 醒来后重读最新账面——延迟期内被摘出/
+    /// 清账/已在队列的行不再争抢; 下载门未开 (智能关/等待 Wi-Fi/离线) 时
+    /// 留在账面等门开后的下一次真实失败或手动重试, 与手动重试同门。
+    private func scheduleDownloadAutoRetry(for track: DemoTrack, id: DemoTrack.MediaID,
+                                           after delay: TimeInterval) {
+        Task {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            guard !downloadRetryDismissed.contains(id),
+                  downloadFailures.contains(where: { $0.mediaID == id }),
+                  !smartQueue.contains(where: { $0.mediaID == id }) else { return }
+            guard smartDownloadsAllowed else {
+                note("download auto retry held, downloads unavailable \(track.title)")
+                return
+            }
+            smartQueue.append(track)
+            note("download auto retry enqueued \(track.title)")
+            startSmartDownloadsIfAllowed()
+        }
+    }
+
+    /// feat 351 下载成功即清账: 失败清单行摘出 + 自动重试计数归零, 下次
+    /// 失败从头计。排水腿与批下载两条成功路径共用。
+    private func clearDownloadRetryState(for track: DemoTrack) {
+        downloadFailures.removeAll { $0.mediaID == track.mediaID }
+        downloadRetryAttempts[track.mediaID] = nil
     }
 
     /// 单条重试: 左滑重新排队入口, 全量重试路径的同门单条版。
@@ -4642,6 +4696,12 @@ final class MusicPlayerModel {
         let queued = plan.compactMap { targets[$0] }.filter { $0.cid != 0 }
         if !queued.isEmpty {
             smartQueue.append(contentsOf: queued)
+            // feat 351 手动重试即接管: 回队行解除摘出并归零计数, 后续失败
+            // 从头计自动重试; 计数挂账的行摘出失败清单。
+            for row in queued {
+                downloadRetryDismissed.remove(row.mediaID)
+                downloadRetryAttempts[row.mediaID] = nil
+            }
             startSmartDownloadsIfAllowed()
             note("download retry enqueued \(queued.count)")
         }
@@ -4657,6 +4717,8 @@ final class MusicPlayerModel {
         downloadFailures.removeAll { $0.mediaID == track.mediaID }
         note("download failure dismissed \(track.title)")
         guard !removed.isEmpty else { return }
+        // feat 351 手动摘出即封锁自动重试, 行下次真实失败仍会重新落账。
+        downloadRetryDismissed.formUnion(removed.map(\.mediaID))
         downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.downloadFailureUndoMessage(
                 count: removed.count, title: track.title),
@@ -4674,6 +4736,8 @@ final class MusicPlayerModel {
         downloadFailures.removeAll()
         note("download failures cleared (\(count))")
         guard !snapshot.isEmpty else { return }
+        // feat 351 清账即全量封锁自动重试, 与单条摘出同族。
+        downloadRetryDismissed.formUnion(snapshot.map(\.mediaID))
         downloadQueueClearUndo.snapshot = DownloadQueueClearUndo(
             message: PlaybackState.downloadFailureUndoMessage(
                 count: count, title: nil),
@@ -4697,6 +4761,27 @@ final class MusicPlayerModel {
     /// 空集幂等收尾还原 (liked 会话级内存态)。
     func smokeSeedLikedBvids(_ bvids: [String]) {
         likedBvids = Set(bvids)
+    }
+
+    /// 烟测种子: 走真实落账路径 (计数+排程) 但由探针直呼, 免造真实下载
+    /// 失败; 行用种子 bvid "0" 永不挂载成功, 级联自然走到上限。
+    func smokeRecordDownloadFailure(_ track: DemoTrack) {
+        recordDownloadFailure(track)
+    }
+
+    /// 烟测注路: 直写网络姿态三态, 免等 NWPathMonitor 首报 (默认读作
+    /// 离线, 自动重试门会被首帧 race 卡住)。
+    func smokeSetPathState(expensive: Bool, constrained: Bool, available: Bool) {
+        pathIsExpensive = expensive
+        pathIsConstrained = constrained
+        pathIsAvailable = available
+    }
+
+    /// 烟测种子: 清空自动重试账面 (尝试计数+摘出集), 失败清单另走
+    /// smokeSeedDownloadFailures; 已排程任务醒后重读账面自愈, 无需取消。
+    func smokeResetDownloadRetryState() {
+        downloadRetryAttempts = [:]
+        downloadRetryDismissed = []
     }
     #endif
 
@@ -4724,6 +4809,8 @@ final class MusicPlayerModel {
                 attempted.append(row)
                 if await downloadAudio(for: row) == false {
                     recordDownloadFailure(row)
+                } else {
+                    clearDownloadRetryState(for: row)
                 }
             }
             guard !Task.isCancelled, generation == audioCache.generation else { return }

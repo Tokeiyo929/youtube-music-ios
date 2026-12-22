@@ -200,6 +200,8 @@ struct CorePlaybackTests {
         smartDownloadPlanChecks()
         downloadQueueResumeChecks()
         downloadRetryPlanChecks()
+        downloadAutoRetryPlanChecks()
+        downloadAutoRetryDelayChecks()
         downloadNotifyBodyChecks()
         orphanCacheBvidsChecks()
         lyricsSearchChecks()
@@ -3023,6 +3025,61 @@ struct CorePlaybackTests {
         precondition(
             StreamCache.downloadRetryPlan(failed: ["B1", "B2"], busy: ["B1", "B2"]) == [],
             "a fully-busy failure list plans nothing"
+        )
+    }
+
+    /// feat 351 自动重试门逐规则钉: 上限内(counting 2 恰在门上是契约本身)
+    /// 且未摘出且属喜欢才排; 摘出与未喜欢各自单独拦。Pure 函数逐参数面。
+    static func downloadAutoRetryPlanChecks() {
+        precondition(
+            StreamCache.downloadAutoRetryPlan(
+                attempts: 1, dismissed: false, liked: true, maxAttempts: 2),
+            "the first failure schedules an auto retry"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryPlan(
+                attempts: 2, dismissed: false, liked: true, maxAttempts: 2),
+            "the max-attempts boundary still schedules the last auto retry"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryPlan(
+                attempts: 3, dismissed: false, liked: true, maxAttempts: 2) == false,
+            "beyond the cap the row waits for a manual retry"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryPlan(
+                attempts: 1, dismissed: true, liked: true, maxAttempts: 2) == false,
+            "a user-dismissed row never auto-requeues"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryPlan(
+                attempts: 1, dismissed: false, liked: false, maxAttempts: 2) == false,
+            "unliked rows never auto-requeue (feat 221 liked-only)"
+        )
+    }
+
+    /// feat 351 指数退避曲线钉: 第 n 次等 base * 2^(n-1), 首试恰等 base,
+    /// 非法 0 次钳回 base; 烟测缩小 base 倍率关系不变形。
+    static func downloadAutoRetryDelayChecks() {
+        precondition(
+            StreamCache.downloadAutoRetryDelay(attempt: 1, base: 5) == 5,
+            "the first failure waits exactly the base delay"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryDelay(attempt: 2, base: 5) == 10,
+            "the second attempt doubles the delay"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryDelay(attempt: 3, base: 5) == 20,
+            "the third attempt doubles again"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryDelay(attempt: 0, base: 5) == 5,
+            "a nonsensical attempt count clamps to the base delay"
+        )
+        precondition(
+            StreamCache.downloadAutoRetryDelay(attempt: 2, base: 0.5) == 1.0,
+            "a smoke-scaled base keeps the doubling ratio"
         )
     }
 

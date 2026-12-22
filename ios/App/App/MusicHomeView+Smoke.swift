@@ -1597,6 +1597,9 @@ extension MusicHomeView {
             // 350 搜索查询面持久化窗: 摘 349 链尾 finishSmoke 后在此接棒。
             print("HARNESS searchFacePersistProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchFacePersistProbe() }
+            // 351 智能下载失败自动重试窗: 摘 350 链尾 finishSmoke 后在此接棒。
+            print("HARNESS downloadAutoRetryProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runDownloadAutoRetryProbe() }
         })
     }
 
@@ -14363,7 +14366,105 @@ extension MusicHomeView {
         player.note("search face probe done restored")
         print("HARNESS searchFacePersistProbe: restored, finishing smoke"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "350-search-face-restored")
-        // 终点: 350 承接链尾, finishSmoke 单点兜底随本窗 (349 移交至此)。
+        // finishSmoke 单点兜底移交 351-download-auto-retry (284 判例链尾归属)。
+    }
+
+    /// 351-download-auto-retry (feat 351 智能下载失败自动重试) 尾窗: 350 承
+    /// 接链尾, finishSmoke 单点兜底移交本窗。免挂流账面窗: 探针直呼
+    /// smokeRecordDownloadFailure 走真实落账路径 (计数+排程), 种 bvid "0"/
+    /// cid 0 行永不挂载、不造真网络腿。拍1 自动回队——暂停旗门住真排水,
+    /// 失败 1s 后自动进队列 (attempts=1→queue=1 同名同值双证); 拍2 去重+
+    /// 计数——同行再失败 attempts=2、排程醒后队列已有行不重复回队
+    /// (queue 仍 1); 拍3 门关挂起——账面清零转离线, 失败排程醒后
+    /// smartDownloadsAllowed=false 挂起 (attempts=1 但 queue=0, 与拍1 的
+    /// attempts=1→queue=1 成对照); 还原净零。
+    private func runDownloadAutoRetryProbe() async {
+        print("HARNESS downloadAutoRetryProbe: waiting for 350 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("350-search-face-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 失败清单/队列/重试账面归零, 暂停旗门住真排水腿。
+        player.smokeSeedDownloadFailures([])
+        player.smokeSeedDownloadQueue([])
+        player.smokeResetDownloadRetryState()
+        player.setDownloadQueuePaused(true)
+        // 探针提速: 基准延迟 5s→1s, 用完还原; 喜欢集快照+种 "0" 过 plan 门。
+        let likedBefore = player.likedBvids
+        player.smokeSeedLikedBvids(["0"])
+        StreamCache.downloadAutoRetryBaseDelay = 1
+        let base = DemoTrack.bilibiliSample
+        let row = DemoTrack(
+            title: "autoretry0",
+            artist: "AutoRetry",
+            artworkURL: base.artworkURL,
+            lyrics: base.lyrics,
+            bilibiliURL: base.bilibiliURL,
+            bvid: "0", cid: 0,
+            duration: base.duration,
+            version: base.version,
+            lyricsTranslation: base.lyricsTranslation)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+
+        // 拍1: 自动回队——失败落账 attempts=1, 1s 排程醒后自动进队列
+        // (暂停旗让排水不启动, 只验账面与队列增长)。
+        player.smokeRecordDownloadFailure(row)
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let enqOK = player.downloadQueue.count == 1
+            && player.downloadRetryAttempts[row.mediaID] == 1
+            && player.downloadFailures.count == 1
+        print("HARNESS downloadAutoRetryProbe probe: enq queue=\(player.downloadQueue.count) attempts=\(String(describing: player.downloadRetryAttempts[row.mediaID])) ok=\(enqOK), writing marker"); fflush(stdout)
+        player.note("download auto retry enq ok=" + String(enqOK))
+        TestHarness.writeMarker(mode: "smoke", name: "351-download-auto-retry")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("351-download-auto-retry") { cont.resume() }
+        }
+
+        // 拍2: 同行再失败——attempts=2 排程 2s, 醒后队列已有行不重复回队
+        // (去重守卫), queue 仍 1。
+        player.smokeRecordDownloadFailure(row)
+        try? await Task.sleep(nanoseconds: 3_500_000_000)
+        let dedupOK = player.downloadQueue.count == 1
+            && player.downloadRetryAttempts[row.mediaID] == 2
+        print("HARNESS downloadAutoRetryProbe probe: dedup queue=\(player.downloadQueue.count) attempts=\(String(describing: player.downloadRetryAttempts[row.mediaID])) ok=\(dedupOK), writing marker"); fflush(stdout)
+        player.note("download auto retry dedup ok=" + String(dedupOK))
+        TestHarness.writeMarker(mode: "smoke", name: "351-download-auto-retry-2")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("351-download-auto-retry-2") { cont.resume() }
+        }
+
+        // 拍3: 门关挂起——队列清空+账面清零+转离线, 失败排程醒后
+        // smartDownloadsAllowed=false 挂起: attempts=1 但 queue=0。
+        player.smokeSeedDownloadQueue([])
+        player.setDownloadQueuePaused(true)
+        player.smokeResetDownloadRetryState()
+        player.smokeSetPathState(expensive: false, constrained: false, available: false)
+        player.smokeRecordDownloadFailure(row)
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        let heldOK = player.downloadQueue.count == 0
+            && player.downloadRetryAttempts[row.mediaID] == 1
+            && player.downloadFailures.count == 1
+        print("HARNESS downloadAutoRetryProbe probe: held queue=\(player.downloadQueue.count) attempts=\(String(describing: player.downloadRetryAttempts[row.mediaID])) ok=\(heldOK), writing marker"); fflush(stdout)
+        player.note("download auto retry held ok=" + String(heldOK))
+        TestHarness.writeMarker(mode: "smoke", name: "351-download-auto-retry-3")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("351-download-auto-retry-3") { cont.resume() }
+        }
+
+        // 还原净零: 网络姿态回默认, 账面/清单/队列空集收尾, 喜欢集归还,
+        // 基准延迟回 5s。本窗零 UI 腿无需关页。收窗 → -restored marker +
+        // 链尾 finishSmoke 单点 (350 移交至此)。
+        player.smokeSetPathState(expensive: false, constrained: false, available: true)
+        player.smokeSeedDownloadFailures([])
+        player.smokeSeedDownloadQueue([])
+        player.smokeResetDownloadRetryState()
+        player.smokeSeedLikedBvids(Array(likedBefore))
+        StreamCache.downloadAutoRetryBaseDelay = 5
+        let restored = player.downloadFailures.isEmpty && player.downloadQueue.isEmpty
+            && player.downloadRetryAttempts.isEmpty
+        print("HARNESS downloadAutoRetryProbe: restored ok=\(restored) expected=true"); fflush(stdout)
+        player.note("download auto retry probe restored ok=\(restored)")
+        TestHarness.writeMarker(mode: "smoke", name: "351-download-auto-retry-restored")
+        // 终点: 351 承接链尾, finishSmoke 单点兜底随本窗 (350 移交至此)。
         TestHarness.finishSmoke()
     }
 

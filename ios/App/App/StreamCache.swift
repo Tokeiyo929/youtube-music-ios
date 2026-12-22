@@ -109,6 +109,31 @@ enum StreamCache {
         return order
     }
 
+    /// feat 351 自动重试的纯函数门: 单条失败是否值得排一次自动回队。尝试
+    /// 计数在上限内、未被用户摘出、且行属喜欢的歌曲(feat 221 liked-only)
+    /// 三门全过才排; 非喜欢的行自动回队只会把垃圾停进队列, 与手动重试的
+    /// 停进行为一致。Pure so the core test layer pins the auto-retry surface.
+    static func downloadAutoRetryPlan(attempts: Int, dismissed: Bool, liked: Bool,
+                                      maxAttempts: Int) -> Bool {
+        attempts <= maxAttempts && !dismissed && liked
+    }
+
+    /// feat 351 自动重试延迟: 指数退避, 第 n 次尝试等 base * 2^(n-1) 秒。
+    /// n=1 即首次失败等 base; n=2 等 2*base, 逐级拉长。Pure so the core
+    /// test layer pins the backoff curve.
+    static func downloadAutoRetryDelay(attempt: Int, base: TimeInterval) -> TimeInterval {
+        let exponent = max(0, attempt - 1)
+        return base * pow(2, Double(exponent))
+    }
+
+    /// feat 351 自动重试上限: 每条目最多 2 次自动回队, 之后留待手动重试,
+    /// 防死循环刷网络。
+    static let downloadAutoRetryMaxAttempts = 2
+
+    /// feat 351 自动重试基准延迟(秒): 首试 5s, 指数退避逐级翻倍; 烟测
+    /// 探针临时调小加速级联, 用完还原。
+    static var downloadAutoRetryBaseDelay: TimeInterval = 5
+
     /// feat 222 下载完成通知文案: 批下载收尾的人话 body, 与前台 toast 同一
     /// 真源——通知与 toast 不会漂移成两套措辞。零完成(失败面)返回 nil 留给
     /// 调用侧, 成功与部分成功面由纯函数出文案: 单行全成带题名, 多行全成
