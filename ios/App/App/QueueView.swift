@@ -144,6 +144,14 @@ struct QueueView: View {
                 ScrollViewReader { proxy in
                     queueList(selectable: selectable)
                         .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
+                        // feat 352: 开队即定位当前行—— LyricsView 同款 appear
+                        // 滚动 (269), 但 List 首帧行未布好时 scrollTo 会空转,
+                        // 等 150ms 再定位。animated:false 直接落位, 不做从
+                        // 顶部滑到当前行的动画。search/select 模式由 guard 拦。
+                        .task {
+                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            scrollToCurrent(proxy, animated: false)
+                        }
                         .onChange(of: player.currentQueueRowID) { _, id in
                             selection.remove(id)
                             if mode == .reorder { mode = .browse }
@@ -214,9 +222,13 @@ struct QueueView: View {
         }
     }
 
-    private func scrollToCurrent(_ proxy: ScrollViewProxy) {
+    private func scrollToCurrent(_ proxy: ScrollViewProxy, animated: Bool = true) {
         guard mode == .browse, !player.queue.isEmpty else { return }
-        withAnimation(reduceMotion ? nil : .default) {
+        if animated {
+            withAnimation(reduceMotion ? nil : .default) {
+                proxy.scrollTo(Anchor.current, anchor: .top)
+            }
+        } else {
             proxy.scrollTo(Anchor.current, anchor: .top)
         }
     }

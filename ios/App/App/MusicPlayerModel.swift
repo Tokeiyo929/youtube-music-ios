@@ -5592,6 +5592,38 @@ final class MusicPlayerModel {
         print("HARNESS queue dup seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
+    /// Test-only queue seeding for 352-queue-open-locate: a count-row queue
+    /// with the cursor parked on playingIndex so the current row sits deep
+    /// enough that the queue sheet's on-open locate is observable — without
+    /// it the sheet renders from the top and row 0 shows first. Rows carry
+    /// distinct cids (base.cid + i * 100, the harnessSeedQueue shape) and
+    /// ASCII titles (swiftui-cjk-minimumscalefactor drops CJK glyphs in
+    /// compressed chips); the mount-free contract sets track + timeline at
+    /// the cursor like harnessSeedIpadPane, never mounting a stream.
+    func harnessSeedLongQueue(count: Int, playingIndex: Int) {
+        let base = DemoTrack.bilibiliSample
+        let rows = (0..<max(1, count)).map { i -> DemoTrack in
+            DemoTrack(
+                title: "row\(i)",
+                artist: base.artist,
+                artworkURL: base.artworkURL,
+                lyrics: base.lyrics,
+                bilibiliURL: base.bilibiliURL,
+                bvid: base.bvid,
+                cid: base.cid + UInt64(i * 100),
+                duration: base.duration,
+                version: base.version,
+                lyricsTranslation: base.lyricsTranslation
+            )
+        }
+        let cursor = max(0, min(playingIndex, rows.count - 1))
+        replaceQueue(with: rows, at: cursor)
+        seedFixtureLibrary()
+        track = rows[cursor]
+        resetTimeline(for: rows[cursor])
+        print("HARNESS long queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
+    }
+
     /// Test-only queue seeding for 62-shuffle-all: plants six rows sharing
     /// the bilibiliSample's real cid — the exact identity 03-lyrics mounts
     /// successfully — so playLibraryShuffled's takeover play(at: 0) walks

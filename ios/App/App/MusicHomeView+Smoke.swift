@@ -1600,6 +1600,9 @@ extension MusicHomeView {
             // 351 智能下载失败自动重试窗: 摘 350 链尾 finishSmoke 后在此接棒。
             print("HARNESS downloadAutoRetryProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDownloadAutoRetryProbe() }
+            // 352 打开队列自动定位当前曲目窗: 摘 351 链尾 finishSmoke 后在此接棒。
+            print("HARNESS queueOpenLocateProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runQueueOpenLocateProbe() }
         })
     }
 
@@ -14464,7 +14467,55 @@ extension MusicHomeView {
         print("HARNESS downloadAutoRetryProbe: restored ok=\(restored) expected=true"); fflush(stdout)
         player.note("download auto retry probe restored ok=\(restored)")
         TestHarness.writeMarker(mode: "smoke", name: "351-download-auto-retry-restored")
-        // 终点: 351 承接链尾, finishSmoke 单点兜底随本窗 (350 移交至此)。
+        // 链尾移交 352: finishSmoke 单点兜底由 352-queue-open-locate 承接
+        // (摘调用不是写注释)。
+    }
+
+    /// 352-queue-open-locate (feat 352 打开队列自动定位当前曲目) 尾窗:
+    /// 351 承接链尾。UI 腿单拍——快照 (harnessSnapshotQueue) 后
+    /// harnessSeedLongQueue(count:12, playingIndex:8) 种 12 行免挂流长队
+    /// (游标停在 row8), 开队列 sheet: 无定位时 sheet 从顶渲染 row0 先见,
+    /// on-open locate (QueueView .task 等 150ms 落位) 应把当前行带到视口
+    /// (row8 高亮在首屏顶)。png 证据 = sheet 首屏顶行是 row8; note 链记
+    /// count/cursor (滚动位置 model 无法读数, 表面即判据)。还原净零: 收
+    /// sheet + harnessRestoreQueue (52 契约) → -restored marker →
+    /// finishSmoke 单点 (351 移交至此)。本体无网络腿 (免挂流契约)。
+    private func runQueueOpenLocateProbe() async {
+        // Two-gate handoff (263 同款): the +3s dispatch fires while 351
+        // still holds its ack, so gate on 351's restored marker — ack would
+        // resume both windows at the same instant.
+        print("HARNESS queueOpenLocateProbe: waiting for 351 restored marker"); fflush(stdout)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForMarker("351-download-auto-retry-restored", retries: 7200) { cont.resume() }
+        }
+        // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训); 随机
+        // 态残留防御 (264 同款)——isShuffle 跨窗持久, 拨关让播放序在种子
+        // 原序空间, png 行序可读。
+        player.isQueuePresented = false
+        if player.isShuffle { player.toggleShuffle() }
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let preState = player.harnessSnapshotQueue()
+        player.harnessSeedLongQueue(count: 12, playingIndex: 8)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        player.isQueuePresented = true
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        print("HARNESS queueOpenLocateProbe probe: open queue=\(player.queue.count) expected=12 cursor=\(player.queueIndex) expected=8, writing marker"); fflush(stdout)
+        player.note("queue open locate rows=\(player.queue.count) cursor=\(player.queueIndex)")
+        TestHarness.writeMarker(mode: "smoke", name: "352-queue-open-locate")
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            TestHarness.waitForAck("352-queue-open-locate") { cont.resume() }
+        }
+
+        // 还原净零: 关 sheet → harnessRestoreQueue 写回预态 (52 契约)。
+        // 收窗 → -restored marker + 链尾 finishSmoke 单点 (351 移交至此)。
+        player.isQueuePresented = false
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        print("HARNESS queueOpenLocateProbe: restored rows=\(player.queue.count) expected=\((preState.rows as? [DemoTrack])?.count ?? -1)"); fflush(stdout)
+        player.note("queue open locate probe restored")
+        TestHarness.writeMarker(mode: "smoke", name: "352-queue-open-locate-restored")
+        // 终点: 352 承接链尾, finishSmoke 单点兜底随本窗 (351 移交至此)。
         TestHarness.finishSmoke()
     }
 
