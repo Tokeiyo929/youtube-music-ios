@@ -534,7 +534,28 @@ struct PlayerPreferencesView: View {
 /// BiliDirectClient.wbiKeyWithRefresh 已消费同一响应的 data 节点，这里
 /// 把身份面展示出来。三形状优雅降级：已登录（头像+昵称+UID）、未登录
 /// （引导粘贴 SESSDATA）、挑战或网络失败（可重试空态）。
+struct MusicSyncSection: View {
+    @Environment(MusicCloud.self) private var cloud
+
+    var body: some View {
+        Section {
+            Toggle("自动同步到 Neon", isOn: Binding(get: { cloud.enabled }, set: { cloud.setEnabled($0) }))
+            if cloud.enabled {
+                if let uid = cloud.owner, cloud.linked {
+                    LabeledContent("同步账号", value: uid)
+                }
+                Text(cloud.status).font(.footnote).foregroundStyle(.secondary)
+                Button("立即同步", systemImage: "arrow.clockwise") { cloud.sync() }
+                    .disabled(cloud.busy)
+            }
+        } header: { Text("云同步") } footer: {
+            Text("按 B 站账号分别保存曲库、歌单、喜欢、历史、队列和设置。首次连接会合并本机数据。")
+        }
+    }
+}
+
 struct AccountView: View {
+    @Environment(MusicCloud.self) private var cloud
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var account: BiliNavAccount?
@@ -573,10 +594,8 @@ struct AccountView: View {
                             Text("凭据可能已失效，登录后解锁的功能（CC 字幕/收藏/点赞）暂时不可用。")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
-                            Button {
-                                player.isQRLoginPresented = true
-                            } label: {
-                                Label("扫码重新登录", systemImage: "qrcode")
+                            if cloud.linked {
+                                Text("请先退出当前账号，再重新扫码。").font(.footnote)
                             }
                         }
                     } else {
@@ -605,11 +624,10 @@ struct AccountView: View {
                 } label: {
                     Label("刷新身份", systemImage: "arrow.clockwise")
                 }
-                // feat 177: 人点入口和 smoke probe 走同一条旗驱动推进。
-                Button {
-                    player.isQRLoginPresented = true
-                } label: {
-                    Label("扫码登录", systemImage: "qrcode")
+                if !cloud.linked || !hasCredential {
+                    Button { player.isQRLoginPresented = true } label: {
+                        Label("扫码登录", systemImage: "qrcode")
+                    }
                 }
                 // feat 252: 退出登录——清两键+落旗 (装机种子门), 账号行由
                 // refresh() 重读翻面。凭据不存在时按钮无意义, 不呈现。
@@ -623,6 +641,7 @@ struct AccountView: View {
             } footer: {
                 Text("未登录也能浏览，扫码登录后解锁 CC 字幕、评论点赞与收藏。")
             }
+            MusicSyncSection()
             }
             .navigationTitle("账号")
             .navigationBarTitleDisplayMode(.inline)
@@ -655,7 +674,7 @@ struct AccountView: View {
             set: { if !$0 { player.cancelBiliSignOut() } }
         )) {
             Button(PlaybackState.SignOutPrompt.actionLabel(), role: .destructive) {
-                player.confirmBiliSignOut()
+                cloud.signOut()
                 Task { await refresh() }
             }
             Button("取消", role: .cancel) {}
@@ -683,6 +702,7 @@ struct AccountView: View {
 /// (凭据已在 qrPoll 落库, 返回账号页 onChange 自动重读身份)。全程
 /// 免签名端点, 轮询是读操作, 无扫描就只是等待+失效重生成。
 struct BiliQRLoginView: View {
+    @Environment(MusicCloud.self) private var cloud
     @Environment(MusicPlayerModel.self) private var player
     @State private var qrImage: UIImage?
     @State private var status = "正在获取二维码…"
@@ -708,7 +728,7 @@ struct BiliQRLoginView: View {
             } header: {
                 Text("哔哩哔哩")
             } footer: {
-                Text("用手机 B 站客户端扫码即可登录，凭据只保存在本机。二维码约 3 分钟失效，失效后会自动刷新。")
+                Text("用 B 站客户端扫码。启用云同步后，服务端会使用登录会话向 B 站验证身份，不保存登录凭据。二维码约 3 分钟后自动刷新。")
             }
             Section {
                 LabeledContent("状态", value: status)
@@ -747,7 +767,8 @@ struct BiliQRLoginView: View {
                     switch state.phase {
                     case .confirmed:
                         confirmed = true
-                        status = "登录成功，返回账号页即可看到新身份。"
+                        cloud.signedIn()
+                        status = "登录成功，返回账号页可查看同步状态。"
                     case .expired:
                         status = "二维码已失效，重新生成…"
                     case .scanned:

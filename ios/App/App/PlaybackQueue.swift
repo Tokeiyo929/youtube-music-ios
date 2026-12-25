@@ -22,6 +22,17 @@ struct PlaybackQueue {
         order.select(index)
     }
 
+    /// Advancing within a video keeps the queue row, shuffle order and cursor.
+    mutating func continueVideo(with part: DemoTrack) -> Bool {
+        guard !tracks.isEmpty else { return false }
+        let current = tracks[order.current]
+        guard current.continuesVideo == true, current.bvid == part.bvid,
+              part.hasPlaybackSource, part.cid != current.cid else { return false }
+        tracks[order.current] = part
+        tracks[order.current].continuesVideo = true
+        return true
+    }
+
     mutating func toggleShuffle() {
         let shuffled = order.isShuffle ? nil : Self.randomOrder(tracks.indices, startingAt: order.current)
         order = QueueOrder(count: tracks.count, current: order.current, shuffled: shuffled)

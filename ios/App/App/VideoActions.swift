@@ -118,7 +118,14 @@ extension MusicPlayerModel {
         if bvid == track.bvid, let existing = playingArchive?.pages, !existing.isEmpty {
             pages = existing
         } else {
-            pages = try await BiliDirectClient.shared.pageList(bvid: bvid)
+            let client = BiliDirectClient.shared
+            if let list = try? await client.pageList(bvid: bvid), !list.isEmpty {
+                pages = list
+            } else {
+                try Task.checkCancellation()
+                pages = try await client.view(bvid: bvid).pages
+                guard !pages.isEmpty else { throw BiliDirectError.badPageListResponse }
+            }
         }
         return MusicService.PlayingArchive(detail: nil, pages: pages).pages
     }
@@ -163,6 +170,10 @@ extension MusicPlayerModel {
                 if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
                     await playTracks(sheet.tracks(using: self), startingAt: index,
                                     keepCurrentItem: true, origin: sheet.title, startAt: link?.startAt)
+                } else if link == nil, let last = recentParts[item.bvid],
+                          let index = pages.firstIndex(where: { $0.cid == last }) {
+                    await playTracks(sheet.tracks(using: self), startingAt: index,
+                                     keepCurrentItem: true, origin: sheet.title)
                 } else if let showPages {
                     showPages(sheet)
                 } else {
@@ -171,7 +182,9 @@ extension MusicPlayerModel {
             case .enqueue(let next):
                 appendToQueue(sheet.tracks(using: self), next: next)
             case .save(let save):
-                save(sheet.tracks(using: self))
+                let parts = sheet.tracks(using: self)
+                let selected = parts.first { $0.cid == recentParts[item.bvid] } ?? parts.first
+                if let selected { save([selected]) }
             case .download:
                 downloadTracks(sheet.tracks(using: self))
             }
@@ -229,7 +242,11 @@ struct PagesSheetData: Hashable {
     }
 
     @MainActor func tracks(using player: MusicPlayerModel) -> [DemoTrack] {
-        player.playlistTracks(entries)
+        player.playlistTracks(entries).map { part in
+            var row = part
+            row.videoTitle = title
+            return row
+        }
     }
 }
 

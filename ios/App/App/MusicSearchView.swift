@@ -1411,7 +1411,7 @@ private struct RemoteTrackRow: View {
     private var subtitle: String {
         var parts = [PlaybackState.clockText(Double(item.durationSeconds))]
         if showsAuthor && !item.author.isEmpty { parts.insert(item.author, at: 0) }
-        if let partCount, partCount > 1 { parts.insert("\(partCount) 首", at: 0) }
+        if let partCount, partCount > 1 { parts.insert("\(partCount) 个分 P", at: 0) }
         if showsPlayCount { parts.append("\(BiliVideoDetail.countText(item.play))播放") }
         return parts.joined(separator: " · ")
     }
@@ -1467,7 +1467,7 @@ private struct RemoteTrackRow: View {
             }
             .buttonStyle(.plain)
             .disabled(isWaiting)
-            .accessibilityHint((partCount ?? 0) > 1 ? "打开分 P 播放列表" : (isCurrent && player.isPlaying ? "暂停" : "播放"))
+            .accessibilityHint((partCount ?? 0) > 1 ? (player.recentParts[item.bvid] == nil ? "打开分 P 播放列表" : "从上次播放的分 P 开始") : (isCurrent && player.isPlaying ? "暂停" : "播放"))
             .contextMenu {
                 menu(isCurrent: isCurrent, isQueued: isQueued)
             }

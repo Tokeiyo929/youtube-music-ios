@@ -155,7 +155,7 @@ private struct SaveToPlaylistSheet: View {
 
     private func isChecked(_ name: String) -> Bool {
         if case .toggle(let item) = request.mode {
-            return player.isInPlaylist(name, trackID: item.mediaID)
+            return player.isInPlaylist(name, bvid: item.bvid)
         }
         return target == name
     }

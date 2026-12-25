@@ -10,7 +10,17 @@ final class LikeSync {
     private var changesDuringRefresh: Set<String>?
     private var refreshID = UUID()
 
+    private var cancelled = false
+
+    func cancel() {
+        cancelled = true
+        refreshID = UUID()
+        order.removeAll()
+        desired.removeAll()
+    }
+
     private var enabled: Bool {
+        guard !cancelled else { return false }
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         return !args.contains("-autoSmoke") && !args.contains("-autoTest")
@@ -37,6 +47,7 @@ final class LikeSync {
         while let id = order.popLast() {
             guard let liked = desired[id] else { continue }
             let result = try? await BiliDirectClient.shared.likeVideo(bvid: id, like: liked)
+            guard !cancelled else { return }
             // A tap during the request supersedes its receipt. Send only the final state.
             if desired[id] != liked {
                 order.append(id)

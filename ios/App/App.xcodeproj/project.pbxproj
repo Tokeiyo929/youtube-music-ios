@@ -35,6 +35,9 @@
 		AA00001200000000000000AAB /* TestHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001200000000000000AAA /* TestHarness.swift */; };
 		AA00003000000000000000AAB /* PlaybackState.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00003000000000000000AAA /* PlaybackState.swift */; };
 		4CF109AA4958455382B0FA12 /* PlaybackQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CF109AA4958455382B0FA11 /* PlaybackQueue.swift */; };
+		D27CD9BC574B48F3BE9D0F32 /* MusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27CD9BC574B48F3BE9D0F31 /* MusicLibrary.swift */; };
+		D27CD9BC574B48F3BE9D0F42 /* MusicCloudState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27CD9BC574B48F3BE9D0F41 /* MusicCloudState.swift */; };
+		D27CD9BC574B48F3BE9D0F52 /* MusicCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27CD9BC574B48F3BE9D0F51 /* MusicCloud.swift */; };
 		AA00004000000000000000AAB /* BilibiliStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAA /* BilibiliStream.swift */; };
 		AA00004000000000000000AAF /* BiliDirect.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00004000000000000000AAE /* BiliDirect.swift */; };
 		AA00005000000000000000AAB /* StreamProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00005000000000000000AAA /* StreamProxy.swift */; };
@@ -115,6 +118,9 @@
 		AA00001200000000000000AAA /* TestHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestHarness.swift; sourceTree = "<group>"; };
 		AA00003000000000000000AAA /* PlaybackState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackState.swift; sourceTree = "<group>"; };
 		4CF109AA4958455382B0FA11 /* PlaybackQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackQueue.swift; sourceTree = "<group>"; };
+		D27CD9BC574B48F3BE9D0F31 /* MusicLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicLibrary.swift; sourceTree = "<group>"; };
+		D27CD9BC574B48F3BE9D0F41 /* MusicCloudState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicCloudState.swift; sourceTree = "<group>"; };
+		D27CD9BC574B48F3BE9D0F51 /* MusicCloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicCloud.swift; sourceTree = "<group>"; };
 		AA00004000000000000000AAA /* BilibiliStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BilibiliStream.swift; sourceTree = "<group>"; };
 		AA00004000000000000000AAE /* BiliDirect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiliDirect.swift; sourceTree = "<group>"; };
 		AA00005000000000000000AAA /* StreamProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamProxy.swift; sourceTree = "<group>"; };
@@ -213,6 +219,9 @@
 				AA00001200000000000000AAA /* TestHarness.swift */,
 				AA00003000000000000000AAA /* PlaybackState.swift */,
 				4CF109AA4958455382B0FA11 /* PlaybackQueue.swift */,
+				D27CD9BC574B48F3BE9D0F31 /* MusicLibrary.swift */,
+				D27CD9BC574B48F3BE9D0F41 /* MusicCloudState.swift */,
+				D27CD9BC574B48F3BE9D0F51 /* MusicCloud.swift */,
 				AA00004000000000000000AAA /* BilibiliStream.swift */,
 				AA00004000000000000000AAE /* BiliDirect.swift */,
 				AA00005000000000000000AAA /* StreamProxy.swift */,
@@ -368,6 +377,9 @@
 				AA00001200000000000000AAB /* TestHarness.swift in Sources */,
 				AA00003000000000000000AAB /* PlaybackState.swift in Sources */,
 				4CF109AA4958455382B0FA12 /* PlaybackQueue.swift in Sources */,
+				D27CD9BC574B48F3BE9D0F32 /* MusicLibrary.swift in Sources */,
+				D27CD9BC574B48F3BE9D0F42 /* MusicCloudState.swift in Sources */,
+				D27CD9BC574B48F3BE9D0F52 /* MusicCloud.swift in Sources */,
 				AA00004000000000000000AAB /* BilibiliStream.swift in Sources */,
 				AA00004000000000000000AAF /* BiliDirect.swift in Sources */,
 				AA00005000000000000000AAB /* StreamProxy.swift in Sources */,

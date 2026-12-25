@@ -16,31 +16,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Bake B站 credentials from secrets
-        if: ${{ !inputs.ipa_only }}
-        env:
-          BILI_SESSDATA: ${{ secrets.BILI_SESSDATA }}
-          BILI_JCT: ${{ secrets.BILI_JCT }}
-        run: |
-          python3 - <<'PY'
-          import os, pathlib
-          p = pathlib.Path("ios/App/App/CatalogModels.swift")
-          s = p.read_text(encoding="utf-8")
-          def lit(v):
-              return v.replace("\\", "\\\\").replace('"', '\\"')
-          s = s.replace("__BILI_BAKED_SESSDATA__", lit(os.environ.get("BILI_SESSDATA", "").strip()))
-          s = s.replace("__BILI_BAKED_JCT__", lit(os.environ.get("BILI_JCT", "").strip()))
-          if "__BILI_BAKED_SESSDATA__" in s or "__BILI_BAKED_JCT__" in s:
-              raise SystemExit("credential placeholder survived baking")
-          p.write_text(s, encoding="utf-8")
-          print("baked credentials present:", bool(os.environ.get("BILI_SESSDATA", "").strip()))
-          PY
       - name: Core playback self test
         if: ${{ !inputs.ipa_only }}
         timeout-minutes: 5
         run: |
           mkdir -p build
-          swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/PlaybackQueue.swift ios/App/App/ArtworkColor.swift ios/App/App/BilibiliStream.swift ios/App/App/BiliDirect.swift ios/App/App/StreamProxy.swift ios/App/App/Lyrics.swift ios/App/App/NetEaseLyrics.swift ios/App/App/CatalogModels.swift ios/App/App/StreamCache.swift -o build/core-playback-tests
+          swiftc -DDEBUG tests/CorePlaybackTests.swift ios/App/App/PlaybackState.swift ios/App/App/PlaybackQueue.swift ios/App/App/MusicLibrary.swift ios/App/App/MusicCloudState.swift ios/App/App/ArtworkColor.swift ios/App/App/BilibiliStream.swift ios/App/App/BiliDirect.swift ios/App/App/StreamProxy.swift ios/App/App/Lyrics.swift ios/App/App/NetEaseLyrics.swift ios/App/App/CatalogModels.swift ios/App/App/StreamCache.swift -o build/core-playback-tests
           ./build/core-playback-tests -autoTest
       - name: Build device app
         working-directory: ios/App
@@ -109,6 +90,6 @@ jobs:
           if-no-files-found: ignore
       - name: Publish IPA release
         if: github.ref == 'refs/heads/master' && !inputs.ipa_only
-        run: gh release create "ipa-${{ github.run_number }}" youtube-music-unsigned.ipa --title "YouTube Music IPA build ${{ github.run_number }}" --notes "Unsigned IPA and simulator smoke evidence"
+        run: gh release create "ipa-${{ github.run_number }}" youtube-music-unsigned.ipa --target "$GITHUB_SHA" --title "YouTube Music IPA build ${{ github.run_number }}" --notes "Unsigned IPA and simulator smoke evidence"
         env:
           GH_TOKEN: ${{ github.token }}

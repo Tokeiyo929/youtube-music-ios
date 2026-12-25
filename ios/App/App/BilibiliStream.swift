@@ -73,42 +73,45 @@ enum BilibiliStreamResolver {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data), payload.code == 0 else { return nil }
         let body = payload.data
         if let dash = body?.dash {
-            // Only id-carrying entries become menu tiers; real DASH payloads
-            // always spell the qn id, but hand-rolled fixtures may not.
-            let tiers = (dash.video ?? []).compactMap { media -> BilibiliStream.Tier? in
-                guard let id = media.id, id > 0 else { return nil }
-                return BilibiliStream.Tier(id: id, url: primaryURL(media), backups: backupURLs(from: media))
+            func pick(_ entries: [Payload.Media]?, preferred: Int?) -> (BilibiliStream.Tier?, [BilibiliStream.Tier]) {
+                let usable = (entries ?? []).compactMap { entry -> BilibiliStream.Tier? in
+                    let urls = candidates(entry)
+                    guard let first = urls.first else { return nil }
+                    return .init(id: entry.id ?? 0, url: first, backups: Array(urls.dropFirst()))
+                }
+                let tiers = usable.filter { $0.id > 0 }
+                return (pickTier(tiers, preferred: preferred) ?? usable.first, tiers)
             }
-            let chosen = pickTier(tiers, preferred: preferredVideoID)
-            let audioTiers = (dash.audio ?? []).compactMap { media -> BilibiliStream.Tier? in
-                guard let id = media.id, id > 0 else { return nil }
-                return BilibiliStream.Tier(id: id, url: primaryURL(media), backups: backupURLs(from: media))
-            }
-            let chosenAudio = pickTier(audioTiers, preferred: preferredAudioID)
-
-            // An id-less first entry (fixture payloads) still resolves as
-            // video/audio, it just stays out of the tier menus.
-            let fallbackVideo = dash.video?.first
-            let videoURL = chosen?.url ?? fallbackVideo.flatMap(primaryURL)
-            let videoBackups = chosen?.backups ?? backupURLs(from: fallbackVideo)
-            let fallbackAudio = dash.audio?.first
-            let audioURL = chosenAudio?.url ?? fallbackAudio.flatMap(primaryURL)
-            if audioURL != nil || videoURL != nil {
-                return BilibiliStream(
-                    audioURL: audioURL,
-                    videoURL: videoURL,
-                    audioBackups: chosenAudio?.backups ?? backupURLs(from: fallbackAudio),
-                    videoBackups: videoBackups,
-                    qualityID: chosen?.id,
-                    videoTiers: tiers,
-                    audioQualityID: chosenAudio?.id,
-                    audioTiers: audioTiers
-                )
+            let (picture, videoTiers) = pick(dash.video, preferred: preferredVideoID)
+            let (sound, audioTiers) = pick(dash.audio, preferred: preferredAudioID)
+            if sound != nil || (picture != nil && body?.durl?.isEmpty != false) {
+                return BilibiliStream(audioURL: sound?.url, videoURL: picture?.url,
+                                      audioBackups: sound?.backups ?? [], videoBackups: picture?.backups ?? [],
+                                      qualityID: picture.flatMap { $0.id > 0 ? $0.id : nil }, videoTiers: videoTiers,
+                                      audioQualityID: sound.flatMap { $0.id > 0 ? $0.id : nil }, audioTiers: audioTiers)
             }
         }
-        guard let entry = body?.durl?.first, let url = entry.url.flatMap(URL.init(string:)) else { return nil }
-        let backups = (entry.backup_url ?? []).compactMap(URL.init(string:))
+        guard let entry = body?.durl?.first else { return nil }
+        let urls = candidates(entry)
+        guard let url = urls.first else { return nil }
+        let backups = Array(urls.dropFirst())
         return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups, qualityID: body?.quality)
+    }
+
+    /// The API may repeat the primary in both spellings of the backup list.
+    /// Preserve the signed path and query, even when upgrading an HTTP CDN link for ATS.
+    private static func candidates(_ media: Payload.Media) -> [URL] {
+        let primary = [media.baseUrl, media.base_url, media.url].compactMap { $0 }
+        let all = primary + (media.backupUrl ?? []) + (media.backup_url ?? [])
+        var seen = Set<URL>()
+        return all.compactMap { raw in
+            var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.hasPrefix("//") { value = "https:" + value }
+            if value.hasPrefix("http://") { value = "https://" + String(value.dropFirst(7)) }
+            guard let url = URL(string: value), url.scheme == "https", url.host?.isEmpty == false,
+                  url.user == nil, url.password == nil, seen.insert(url).inserted else { return nil }
+            return url
+        }
     }
 
     /// The 数据节省 audio bias: the cheapest tier in the label ladder.
@@ -158,15 +161,6 @@ enum BilibiliStreamResolver {
         case 16: return "360P"
         default: return "\(id)"
         }
-    }
-
-    /// Dash payloads spell backups both as backupUrl and backup_url.
-    private static func backupURLs(from media: Payload.Media?) -> [URL] {
-        ((media?.backupUrl ?? []) + (media?.backup_url ?? [])).compactMap(URL.init(string:))
-    }
-
-    private static func primaryURL(_ media: Payload.Media) -> URL? {
-        (media.baseUrl ?? media.base_url).flatMap(URL.init(string:))
     }
 
     private struct Payload: Decodable {

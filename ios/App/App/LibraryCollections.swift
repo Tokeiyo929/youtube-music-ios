@@ -266,7 +266,7 @@ private struct LocalHistoryList: View {
     private func historyRow(_ bvid: String, title: String?, cover: String?) -> some View {
         let cid = player.recentParts[bvid]
         let checked = $selection.membership(of: bvid)
-        if let song = player.libraryTrack(bvid: bvid, cid: cid) {
+        if let song = player.historyTrack(bvid: bvid) {
             let interaction: QueueRow.Interaction = isSelecting
                 ? .select(checked: checked.wrappedValue, toggle: { checked.wrappedValue.toggle() })
                 : .collection(onTap: videoLookup.cancel)
@@ -450,7 +450,7 @@ struct SavedTracksPage: View {
         let title = track?.title ?? LocalLikeStore.title(for: bvid)
         let item = BiliSearchItem(bvid: bvid, title: title, author: track?.artist ?? "",
                                   durationSeconds: 0, pic: track?.artworkURL, play: 0)
-        let current = track.map { player.track.mediaID == $0.mediaID } ?? (player.track.bvid == bvid)
+        let current = player.track.bvid == bvid
         let checked = $selection.membership(of: bvid)
         return CollectionTrackRow(lookup: videoLookup, item: item, track: track, isCurrent: current,
                                   selection: isSelecting ? checked : nil,
@@ -614,7 +614,7 @@ struct FavImportPage: View {
                         Label("从账号收藏夹选择", systemImage: "folder.badge.person.crop")
                     }
                 } footer: {
-                    Text("绑定后，收藏夹里的歌曲会保存到同名歌单。多分 P 视频按顺序加入，新增内容会自动同步。")
+                    Text("绑定后，收藏夹里的歌曲会保存到同名歌单。每个视频只加入一次，新增内容会自动同步。")
                 }
                 .disabled(busy)
 

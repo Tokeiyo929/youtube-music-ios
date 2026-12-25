@@ -1257,15 +1257,8 @@ enum BiliFav {
     }
 
     static func pendingVideos(_ videos: [Video], existing: [String]) -> [Video] {
-        let counts = Set(existing).compactMap { PlaylistTrackReference($0) }
-            .reduce(into: [String: Int]()) { $0[$1.bvid, default: 0] += 1 }
-        var seen = Set<String>()
-        return videos.filter { video in
-            let id = video.item.bvid
-            guard seen.insert(id).inserted else { return false }
-            guard let count = counts[id], let total = video.pageCount else { return true }
-            return count < total
-        }
+        var seen = Set(existing.map(PlaylistTrackReference.videoID))
+        return videos.filter { seen.insert($0.item.bvid).inserted }
     }
 
     static func decodeMedias(_ data: Data) -> (items: [Video], total: Int)? {
@@ -2009,6 +2002,59 @@ final class BiliDirectClient {
         return data
     }
 
+    /// Only the API request carries the account cookie. Signed CDN addresses
+    /// expire, so reconnects must not reuse a cached playurl response.
+    @MainActor
+    func playbackStream(bvid: String, cid: UInt64, video: Bool, videoQuality: Int?, audioQuality: Int?,
+                        progressiveFirst: Bool, progressiveOnly: Bool = false,
+                        note: (String) -> Void) async -> BilibiliStream? {
+        let formats = progressiveOnly ? [true] : [progressiveFirst, !progressiveFirst]
+        var transient: Bool?
+        for index in 0...formats.count {
+            let progressive: Bool
+            if index < formats.count {
+                progressive = formats[index]
+            } else {
+                guard let retry = transient, !Task.isCancelled else { return nil }
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
+                progressive = retry
+            }
+            let url = progressive ? BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid)
+                                  : BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid)
+            guard let url, !Task.isCancelled else { return nil }
+            var req = request(url: url, referer: "https://www.bilibili.com/", cookie: playbackCookie())
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.httpShouldHandleCookies = false
+            req.timeoutInterval = 5
+            let format = progressive ? "MP4" : "DASH"
+            do {
+                let (data, response) = try await session.data(for: req)
+                guard !Task.isCancelled else { return nil }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 200,
+                   let stream = BilibiliStreamResolver.resolve(data, preferredVideoID: videoQuality, preferredAudioID: audioQuality),
+                   stream.audioURL != nil, !video || stream.videoURL != nil, !progressive || stream.isMuxed {
+                    note("playurl " + format + " ready")
+                    return stream
+                }
+                let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                let code = body?["code"] as? Int
+                note("playurl " + format + " http=\(status) code=\(code.map(String.init) ?? "?")")
+                if status == 429 || status == 412 || code == -412 { return nil }
+                if transient == nil, status == 408 || (500...599).contains(status) { transient = progressive }
+            } catch {
+                guard !Task.isCancelled else { return nil }
+                let code = (error as? URLError)?.code
+                note("playurl " + format + " transport=\((error as NSError).code)")
+                if code == .notConnectedToInternet || code == .cancelled { return nil }
+                if transient == nil, code == .timedOut || code == .networkConnectionLost || code == .cannotConnectToHost {
+                    transient = progressive
+                }
+            }
+        }
+        return nil
+    }
+
     /// pagelist(bvid) 取第一个分 P 的 cid。搜索结果不带 cid，这是
     /// 入队播放前唯一缺的键。
     func firstCID(bvid: String) async throws -> UInt64 {
@@ -2041,7 +2087,7 @@ final class BiliDirectClient {
 
     func subtitleEntries(bvid: String, cid cidIn: UInt64) async throws -> [SubtitleEntry] {
         let cid = cidIn != 0 ? cidIn : try await firstCID(bvid: bvid)
-        let cookie = subtitleCookie()
+        let cookie = playbackCookie()
         let key = try? await wbiKeyWithRefresh()
         if let key {
             var params = ["bvid": bvid, "cid": String(cid)]
@@ -2093,7 +2139,7 @@ final class BiliDirectClient {
     /// feat 100: CC 字幕的登录墙腿 — 未登录 player/v2 回 need_login_subtitle
     /// 且 subtitles 恒空(实测+yt-dlp 互证), 已填 SESSDATA 时把 cookie 拼上
     /// (buvid 保底)。nil 退回 request 的默认 buvidCookie, 与未填行为一致。
-    private func subtitleCookie() -> String? {
+    private func playbackCookie() -> String? {
         guard let sessdata = BiliSessdataKey.value() else { return nil }
         return "\(buvidCookie); SESSDATA=\(sessdata)"
     }
@@ -2351,7 +2397,7 @@ final class BiliDirectClient {
     func navInfo() async throws -> BiliNavAccount {
         let url = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
         let (data, _) = try await fetch(
-            request(url: url, referer: "https://www.bilibili.com/", cookie: subtitleCookie())
+            request(url: url, referer: "https://www.bilibili.com/", cookie: playbackCookie())
         )
         if let info = BiliNavAccount.decode(data) {
             return info
@@ -2404,8 +2450,10 @@ final class BiliDirectClient {
               let jct = named["bili_jct"], !jct.isEmpty else {
             throw BiliDirectError.qrCookiesMissing
         }
+        try Task.checkCancellation()
         BiliSessdataKey.save(sessdata)
         BiliJctKey.save(jct)
+        UserDefaults.standard.set(true, forKey: "music.confirmedQR")
         return state
     }
 
@@ -2418,13 +2466,13 @@ final class BiliDirectClient {
     /// cursor 接口 support_mode [2,3]）。2026-12-18 起未登录的 main 也
     /// 降级成 code:0+热评 3 行+is_end:true（all_count 仍报全量，footer
     /// 直接收工）——wbi 签名与 UA 都不救，唯一解锁是登录 cookie，已填
-    /// SESSDATA 时拼上（subtitleCookie 同款，nil 时保持未填行为）。
+    /// SESSDATA 时拼上（playbackCookie 同款，nil 时保持未填行为）。
     func comments(bvid: String, cursor: Int, mode: Int = 3) async throws -> BiliCommentPage {
         guard let aid = BiliIDConverter.aid(from: bvid) else {
             throw BiliDirectError.badBvid
         }
         let url = URL(string: "https://api.bilibili.com/x/v2/reply/main?jsonp=jsonp&type=1&oid=\(aid)&mode=\(mode)&next=\(cursor)")!
-        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/", cookie: subtitleCookie()))
+        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/", cookie: playbackCookie()))
         guard let page = BiliCommentPage.decode(data) else {
             // 与 SEARCH/VIEW 同款证据：解不开时把响应头 600 字节打到
             // stdout，WAF HTML 中间页、-412 拒绝体在 CI 控制台一眼可辨。

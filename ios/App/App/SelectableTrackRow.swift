@@ -13,15 +13,15 @@ struct SelectableTrackRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let track: DemoTrack
     let tracks: [DemoTrack]
-    @Binding var selection: Set<DemoTrack.MediaID>
+    @Binding var selection: Set<String>
     let isSelecting: Bool
     var isReordering = false
     var playlist: String?
     var dismissKeyboard: () -> Void = {}
     let enterSelection: () -> Void
 
-    private var current: Bool { player.track.mediaID == track.mediaID }
-    private var checked: Bool { selection.contains(track.mediaID) }
+    private var current: Bool { player.track.bvid == track.bvid }
+    private var checked: Bool { selection.contains(track.bvid) }
 
     var body: some View {
         HStack(spacing: 4) {
@@ -29,14 +29,14 @@ struct SelectableTrackRow: View {
                 label
             } else if isSelecting {
                 Button {
-                    if !selection.insert(track.mediaID).inserted { selection.remove(track.mediaID) }
+                    if !selection.insert(track.bvid).inserted { selection.remove(track.bvid) }
                 } label: { label }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(checked ? .isSelected : [])
             } else {
                 Button {
                     dismissKeyboard()
-                    if let index = tracks.firstIndex(where: { $0.mediaID == track.mediaID }) {
+                    if let index = tracks.firstIndex(where: { $0.bvid == track.bvid }) {
                         Task { await player.selectListRow(at: index, in: tracks, origin: playlist) }
                     }
                 } label: { label }
@@ -50,7 +50,7 @@ struct SelectableTrackRow: View {
                     TrackMenuActions(track: track)
                     if let playlist {
                         Button(role: .destructive) {
-                            player.removePlaylistTracks(name: playlist, ids: [track.mediaID])
+                            player.removePlaylistTracks(name: playlist, ids: [track.bvid])
                         } label: {
                             Label("从歌单移除", systemImage: "minus.circle")
                         }
@@ -68,7 +68,7 @@ struct SelectableTrackRow: View {
 
     private func select() {
         dismissKeyboard()
-        selection = [track.mediaID]
+        selection = [track.bvid]
         enterSelection()
     }
 
@@ -111,8 +111,8 @@ struct SelectableTrackRow: View {
 struct TrackSelectionBar<Extra: View>: View {
     @Environment(MusicPlayerModel.self) private var player
     let tracks: [DemoTrack]
-    let visibleIDs: Set<DemoTrack.MediaID>
-    @Binding var selection: Set<DemoTrack.MediaID>
+    let visibleIDs: Set<String>
+    @Binding var selection: Set<String>
     let origin: String?
     let onFinish: () -> Void
     @ViewBuilder var extra: ([DemoTrack]) -> Extra
@@ -130,7 +130,7 @@ struct TrackSelectionBar<Extra: View>: View {
             }
             .disabled(visibleIDs.isEmpty)
             Menu {
-                let chosen = tracks.filter { checked.contains($0.mediaID) }
+                let chosen = tracks.filter { checked.contains($0.bvid) }
                 Button {
                     Task { await player.playTracks(chosen, origin: origin) }
                     onFinish()

@@ -258,7 +258,7 @@ struct HomeFeedView: View {
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(Color.primary)
                                     .lineLimit(1)
-                                Text("\(playlist.bvids.count) 首")
+                                Text("\(PlaylistTrackReference.videoKeys(playlist.bvids).count) 首")
                                     .font(.caption)
                                     .foregroundStyle(Color.secondary)
                             }

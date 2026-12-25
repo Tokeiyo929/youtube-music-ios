@@ -337,10 +337,8 @@ final class MusicPlayerModel {
     /// feat 305 下载完成通知开关 (LocalDownloadNotifyStore 持久化, 默认开)。
     /// DownloadNotifier.post 静态门读同一存储, 模型态只承载设置面呈现。
     private(set) var isDownloadNotifyOn = LocalDownloadNotifyStore.isOn()
-    private(set) var libraryTracks: [DemoTrack] = []
-    @ObservationIgnored private var libraryOffsets: [DemoTrack.MediaID: Int] = [:]
-
-    private var libraryFirstIndex: [String: Int] = [:]
+    private var library = MusicLibrary()
+    var libraryTracks: [DemoTrack] { library.songs }
 
     private var playbackQueue = PlaybackQueue([.bilibiliSample], at: 0)
     private(set) var queueRevision = 0
@@ -413,6 +411,7 @@ final class MusicPlayerModel {
     let videoPlayer: AVPlayer
     private let musicService = MusicService()
     private var archiveSnapshot: (bvid: String, archive: MusicService.PlayingArchive)?
+    @ObservationIgnored private var archiveRequest: (bvid: String, task: Task<MusicService.PlayingArchive?, Never>)?
 
     var playingArchive: MusicService.PlayingArchive? {
         guard archiveSnapshot?.bvid == track.bvid else { return nil }
@@ -422,16 +421,35 @@ final class MusicPlayerModel {
     func loadPlayingArchive(bvid: String) async {
         guard !Task.isCancelled, bvid == track.bvid else { return }
         if let archive = playingArchive, !archive.pages.isEmpty { return }
-        guard let archive = await musicService.loadPlayingArchive(for: track),
-              !Task.isCancelled, bvid == track.bvid else { return }
+        let request: Task<MusicService.PlayingArchive?, Never>
+        if let pending = archiveRequest, pending.bvid == bvid {
+            request = pending.task
+        } else {
+            archiveRequest?.task.cancel()
+            request = Task { [musicService, track] in await musicService.loadPlayingArchive(for: track) }
+            archiveRequest = (bvid, request)
+        }
+        let archive = await request.value
+        guard archiveRequest?.task == request else { return }
+        archiveRequest = nil
+        guard let archive, bvid == track.bvid else { return }
         archiveSnapshot = (bvid, archive)
+        if archive.pages.count > 1, let title = archive.detail?.title, !title.isEmpty {
+            var current = track
+            current.videoTitle = title
+            rememberTracks([current])
+        }
     }
+
     private var watchers: Set<AnyCancellable> = []
     private struct MountedStream {
         let intent: StreamIntent
         let stream: BilibiliStream
         var backups: [URL]
+        let refreshed: Bool
     }
+
+    @ObservationIgnored private var bufferingDeadline: Task<Void, Never>?
 
     @ObservationIgnored private var itemWatchers: [PlaybackMode: Set<AnyCancellable>] = [:]
     // Only a user-initiated switch may return to the previously playable mode.
@@ -456,6 +474,7 @@ final class MusicPlayerModel {
     }
     private var seekRequest: SeekRequest?
     private var countedSelection: UUID?
+    private var profileActive = true
 
     init() {
         let restored = LocalQueueStore.load()
@@ -583,6 +602,13 @@ final class MusicPlayerModel {
     /// 退出后烘焙种子被旗门静默, 重新持有凭据只能走 save 非空路径。
     func signOutBiliCredentials() {
         let hadAny = BiliCredentialsSignOut.perform()
+        for cookie in HTTPCookieStorage.shared.cookies ?? [] {
+            let domain = cookie.domain.lowercased()
+            if (domain == "bilibili.com" || domain.hasSuffix(".bilibili.com")),
+               ["SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid"].contains(cookie.name) {
+                HTTPCookieStorage.shared.deleteCookie(cookie)
+            }
+        }
         // feat 333: 登出同时清自评判定的 mid 会话缓存, 防换号后把
         // 别人评论误判成自评（删除菜单出但远端拒绝）。
         BiliDirectClient.shared.invalidateAccountMidCache()
@@ -743,6 +769,7 @@ final class MusicPlayerModel {
         }
         player.currentItem?.cancelPendingSeeks()
         player.replaceCurrentItem(with: item)
+        if player === activePlayer { updateBuffering() }
         guard let item else {
             mountedStreams[slot] = nil
             previousSources[slot] = nil
@@ -792,8 +819,10 @@ final class MusicPlayerModel {
     private func handleItemFailure(_ item: AVPlayerItem, for slot: PlaybackMode) {
         let player = slot == .audio ? audioPlayer : videoPlayer
         // Status and failed-to-end can both fire, including after a retry.
-        guard item === player.currentItem else { return }
+        guard profileActive, item === player.currentItem else { return }
+        if slot == mode { capturePlaybackPosition() }
         if slot == .audio, recoverCachedAudio(item) { return }
+        let exhausted = mountedStreams[slot]
         if let next = mountedStreams[slot]?.backups.first {
             mountedStreams[slot]?.backups.removeFirst()
             note("switching to backup CDN")
@@ -811,6 +840,13 @@ final class MusicPlayerModel {
         // A newer quality request may still provide a replacement.
         if streamLoad != nil {
             updateBuffering()
+            return
+        }
+        // The signed URLs may have expired while paused or during a network change.
+        // Refresh once, preferring the other format without changing the queue or count.
+        if let exhausted, !exhausted.refreshed, isPlaying, pathIsAvailable {
+            note("refreshing exhausted stream")
+            requestStreams(force: true, replacingMuxed: exhausted.stream.isMuxed)
             return
         }
         failPlayback()
@@ -959,6 +995,17 @@ final class MusicPlayerModel {
 
     private func updateBuffering() {
         isBuffering = isPlaying && !isResolveFailed && activePlayer.timeControlStatus != .playing
+        bufferingDeadline?.cancel()
+        bufferingDeadline = nil
+        guard isBuffering, let item = activePlayer.currentItem, mountedStreams[mode] != nil else { return }
+        let slot = mode
+        bufferingDeadline = Task { [weak self, weak item] in
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            guard let self, let item, self.profileActive, self.isPlaying, self.mode == slot,
+                  item === self.activePlayer.currentItem, self.activePlayer.timeControlStatus != .playing else { return }
+            self.note("stream buffering timeout")
+            self.handleItemFailure(item, for: slot)
+        }
     }
 
     private func cancelStreamLoad() {
@@ -975,7 +1022,8 @@ final class MusicPlayerModel {
     }
 
     @discardableResult
-    private func requestStreams(force: Bool = false) -> Task<Void, Never>? {
+    private func requestStreams(force: Bool = false, replacingMuxed: Bool? = nil) -> Task<Void, Never>? {
+        guard profileActive else { return nil }
         suppressVideoIfNeeded()
         let audioQuality = streamAudioQuality
         let intent = StreamIntent(selection: trackSelection, mode: mode,
@@ -1001,16 +1049,16 @@ final class MusicPlayerModel {
                     updateBuffering()
                 }
             }
-            await loadStreams(for: target, intent: intent, id: id)
+            await loadStreams(for: target, intent: intent, id: id, replacingMuxed: replacingMuxed)
         }
         streamLoad = (id, intent, task)
         return task
     }
 
-    private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID) async {
+    private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID, replacingMuxed: Bool?) async {
         let source = await musicService.preparePlayback(
             for: target, video: intent.mode == .video, videoQuality: intent.videoQuality,
-            audioQuality: intent.audioQuality
+            audioQuality: intent.audioQuality, replacingMuxed: replacingMuxed
         ) { [weak self] message in
             guard self?.streamLoad?.id == id else { return }
             self?.note(message)
@@ -1035,7 +1083,8 @@ final class MusicPlayerModel {
         if let current = activePlayer.currentItem, current.status == .readyToPlay {
             previousSources[mode] = (current.asset, mountedStreams[mode])
         }
-        mountedStreams[mode] = MountedStream(intent: intent, stream: source.stream, backups: source.backups)
+        mountedStreams[mode] = MountedStream(intent: intent, stream: source.stream, backups: source.backups,
+                                             refreshed: replacingMuxed != nil)
         isResolveFailed = false
         replaceItem(source.item, for: mode)
         updateNowPlaying()
@@ -1064,6 +1113,7 @@ final class MusicPlayerModel {
     }
 
     func toggleCurrentTrack() {
+        guard profileActive else { return }
         beginPlaybackCommand()
         if isPlaying {
             pausePlayback()
@@ -1089,6 +1139,7 @@ final class MusicPlayerModel {
             capturePlaybackPosition()
         }
         playbackState.pause(resumeOn: trigger)
+        bufferingDeadline?.cancel()
         playbackClock.stop()
         isBuffering = false
         trackFade = .steady
@@ -1244,10 +1295,12 @@ final class MusicPlayerModel {
     }
 
     private func persistQueue() {
+        guard profileActive else { return }
         persistedQueueID = LocalQueueStore.save(tracks: queue, index: queueIndex, shuffledOrder: playbackOrder.shuffled)
     }
 
     private func persistShuffleOrder() {
+        guard profileActive else { return }
         if let persistedQueueID {
             LocalQueueStore.saveOrder(playbackOrder.shuffled, id: persistedQueueID)
         } else {
@@ -1332,8 +1385,13 @@ final class MusicPlayerModel {
             likedOnly: likedOnly,
             sort: sort,
             downloadedOnly: downloadedOnly,
-            isDownloaded: { index in audioCache.contains(libraryTracks[index]) }
+            isDownloaded: { index in downloadedSong(at: index) != nil }
         )
+    }
+
+    func downloadedSong(at index: Int) -> DemoTrack? {
+        let bvid = libraryTracks[index].bvid
+        return library.downloadedSong(bvid, cached: audioCache.cachedParts(for: bvid))
     }
 
     func playLibrary(indices: [Int], startingAt index: Int? = nil, shuffle: Bool? = nil) async {
@@ -1345,21 +1403,22 @@ final class MusicPlayerModel {
 
     /// Keep the current transport and queue order when tapping within the active list.
     func selectListRow(at index: Int, in rows: [DemoTrack], origin: String? = nil) async {
-        let sameQueue = queue.elementsEqual(rows) { $0.mediaID == $1.mediaID }
-        let current = sameQueue ? index == queueIndex : rows[index].mediaID == track.mediaID
-        if current {
-            toggleCurrentTrack()
-        } else if sameQueue && origin == queueOrigin {
-            await play(at: index)
+        guard rows.indices.contains(index) else { return }
+        let sameQueue = origin == queueOrigin && queue.elementsEqual(rows) {
+            $0.mediaID == $1.mediaID && $0.continuesVideo == $1.continuesVideo
+        }
+        if sameQueue {
+            if index == queueIndex { toggleCurrentTrack() }
+            else { await play(at: index) }
         } else {
-            await playTracks(rows, startingAt: index, origin: origin)
+            await playTracks(rows, startingAt: index, keepCurrentItem: true, origin: origin)
         }
     }
 
     func playLibraryTrack(_ track: DemoTrack) async {
-        if !queue.isEmpty, self.track.mediaID == track.mediaID {
+        if !queue.isEmpty, self.track.mediaID == track.mediaID, self.track.continuesVideo == track.continuesVideo {
             toggleCurrentTrack()
-        } else if let index = queue.firstIndex(where: { $0.mediaID == track.mediaID }) {
+        } else if let index = queue.firstIndex(where: { $0.mediaID == track.mediaID && $0.continuesVideo == track.continuesVideo }) {
             await play(at: index)
         } else {
             insertQueueRows([track], selectInserted: true)
@@ -1379,6 +1438,7 @@ final class MusicPlayerModel {
         let index = requested ?? order?.first ?? 0
         guard rows.indices.contains(index) else { return }
         let keepPlaying = keepCurrentItem && !queue.isEmpty && track.mediaID == rows[index].mediaID
+            && track.continuesVideo == rows[index].continuesVideo
         beginPlaybackCommand()
         if shuffle != isShuffle { LocalPlaybackModeStore.save(shuffle: shuffle) }
         replaceQueue(with: rows, at: index, shuffle: shuffle, order: order)
@@ -1400,7 +1460,7 @@ final class MusicPlayerModel {
 
     @discardableResult
     private func startTrack(at index: Int, startAt seconds: Double? = nil, fadeIn: Bool = false) -> Task<Void, Never>? {
-        guard queue.indices.contains(index) else { return nil }
+        guard profileActive, queue.indices.contains(index) else { return nil }
         #if DEBUG
         harnessAdvanceLog.append("start:\(queue[index].bvid)-\(queue[index].cid)")
         if harnessAdvanceLog.count > 256 { harnessAdvanceLog.removeFirst(harnessAdvanceLog.count - 256) }
@@ -1514,13 +1574,13 @@ final class MusicPlayerModel {
         playlists = LocalPlaylistStore.playlists()
     }
 
-    func isInPlaylist(_ name: String, trackID: DemoTrack.MediaID) -> Bool {
-        playlistKeys(name).contains { playlistMediaID($0) == trackID }
+    func isInPlaylist(_ name: String, bvid: String) -> Bool {
+        playlistKeys(name).contains { PlaylistTrackReference.videoID($0) == bvid }
     }
 
     func togglePlaylist(_ name: String, item: DemoTrack) {
-        if isInPlaylist(name, trackID: item.mediaID) {
-            removePlaylistTracks(name: name, ids: [item.mediaID])
+        if isInPlaylist(name, bvid: item.bvid) {
+            removePlaylistTracks(name: name, ids: [item.bvid])
         } else {
             addTracksToPlaylist(name, tracks: [item])
         }
@@ -1534,7 +1594,7 @@ final class MusicPlayerModel {
         addTracksToPlaylist(trimmed, tracks: [item])
     }
 
-    /// feat 136 合集存为歌单：合集/分 P 整条曲目一次性落成新歌单。重名
+    /// feat 136 合集存为歌单：每个视频只加入一次。重名
     /// 走 uniqueName 挪到 "标题 (n)"，绝不并进既有表——save-as-new 的
     /// 语义是建新表，不是往同名旧表尾部追加。空名/空曲目不动。
     @discardableResult
@@ -1558,11 +1618,12 @@ final class MusicPlayerModel {
 
     @discardableResult
     func addTracksToPlaylist(_ name: String, tracks: [DemoTrack]) -> Int {
+        guard profileActive else { return 0 }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !tracks.isEmpty, playlists.contains(where: { $0.name == trimmed }) else { return 0 }
         rememberTracks(tracks)
-        let keys = tracks.map(\.mediaID.key)
-        let added = LocalPlaylistStore.append(bvids: keys, name: trimmed, identity: playlistIdentity)
+        let keys = tracks.map(\.bvid)
+        let added = LocalPlaylistStore.append(bvids: keys, name: trimmed)
         if added > 0 {
             refreshPlaylists()
             note("added \(added) to \(trimmed)")
@@ -1589,7 +1650,7 @@ final class MusicPlayerModel {
     }
 
     /// feat 130：shelf 单行入单。走 addTracksToPlaylist 同一条入单链
-    /// （rememberTracks/复合 key/镜像刷新全在其中），入成功才从 shelf
+    /// （入库、按视频去重、刷新歌单），入成功才从 shelf
     /// 消失——失败行留在原位可重试。
     func addSuggestionToPlaylist(_ name: String, row: BiliRelatedRow) {
         let added = addTracksToPlaylist(name, tracks: [Self.searchTrack(row.item, cid: row.cid)])
@@ -1678,21 +1739,21 @@ final class MusicPlayerModel {
     }
 
     func reorderPlaylist(name: String, from offsets: IndexSet, to displayedDestination: Int) {
-        let visible = Set(playlistKeys(name).filter { playlistMediaID($0) != nil })
-        LocalPlaylistStore.reorder(name: name, visibleBvids: visible, from: offsets, to: displayedDestination,
-                                   identity: playlistIdentity)
+        let visible = Set(playlistKeys(name).filter { playlistTrack($0) != nil })
+        LocalPlaylistStore.reorder(name: name, visibleBvids: visible, from: offsets, to: displayedDestination)
         refreshPlaylists()
     }
 
     @discardableResult
-    func removePlaylistTracks(name: String, ids: Set<DemoTrack.MediaID>) -> Int {
-        guard let edit = LocalPlaylistStore.remove(ids.map(\.key), from: name, identity: playlistIdentity) else { return 0 }
-        return recordPlaylistEdit(edit, message: PlaybackState.playlistRemoveToast(removed: edit.removedCount))
+    func removePlaylistTracks(name: String, ids: Set<String>) -> Int {
+        guard let edit = LocalPlaylistStore.remove(Array(ids), from: name) else { return 0 }
+        let count = Set(edit.before.map(PlaylistTrackReference.videoID)).intersection(ids).count
+        recordPlaylistEdit(edit, message: PlaybackState.playlistRemoveToast(removed: count))
+        return count
     }
 
     func movePlaylistTracks(_ tracks: [DemoTrack], from source: String, to target: String) {
-        guard let edit = LocalPlaylistStore.remove(tracks.map(\.mediaID.key), from: source, movingTo: target,
-                                                  identity: playlistIdentity) else { return }
+        guard let edit = LocalPlaylistStore.remove(tracks.map(\.mediaID.key), from: source, movingTo: target) else { return }
         recordPlaylistEdit(edit, message: "已移到「\(target)」")
     }
 
@@ -1702,7 +1763,7 @@ final class MusicPlayerModel {
     /// join count for the toast.
     @discardableResult
     func mergePlaylist(from source: String, into target: String, deleteSource: Bool) -> Int {
-        let added = LocalPlaylistStore.merge(from: source, into: target, deleteSource: deleteSource, identity: playlistIdentity)
+        let added = LocalPlaylistStore.merge(from: source, into: target, deleteSource: deleteSource)
         refreshPlaylists()
         if deleteSource {
             note("merged \(source) into \(target) (+\(added)), source removed")
@@ -1714,7 +1775,7 @@ final class MusicPlayerModel {
 
     @discardableResult
     func deduplicatePlaylist(_ name: String) -> Int {
-        guard let edit = LocalPlaylistStore.deduplicate(name, identity: playlistIdentity) else { return 0 }
+        guard let edit = LocalPlaylistStore.deduplicate(name) else { return 0 }
         return recordPlaylistEdit(edit, message: PlaybackState.playlistDedupeToast(removed: edit.removedCount))
     }
 
@@ -1991,32 +2052,18 @@ final class MusicPlayerModel {
         playlists.first(where: { $0.name == name })?.bvids ?? []
     }
 
-    private func playlistMediaID(_ key: String) -> DemoTrack.MediaID? {
-        guard let reference = PlaylistTrackReference(key) else { return nil }
-        if let cid = reference.cid { return DemoTrack.MediaID(bvid: reference.bvid, cid: cid) }
-        return libraryTrack(bvid: reference.bvid)?.mediaID
-    }
-
-    private func playlistIdentity(_ key: String) -> String {
-        guard let id = playlistMediaID(key) else { return key }
-        return id.key
-    }
-
     private func playlistTrack(_ key: String) -> DemoTrack? {
-        guard let id = playlistMediaID(key) else { return nil }
-        if let track = libraryTrack(bvid: id.bvid, cid: id.cid) { return track }
-        guard id.cid != 0 else { return nil }
-        let item = BiliSearchItem(bvid: id.bvid, title: "\(id.bvid) · \(id.cid)", author: "",
+        guard let ref = PlaylistTrackReference(key) else { return nil }
+        if let song = libraryTrack(bvid: ref.bvid), song.hasPlaybackSource || ref.cid == nil { return song }
+        // A backup may carry a CID even before this device has seen the video.
+        guard let cid = ref.cid else { return nil }
+        let item = BiliSearchItem(bvid: ref.bvid, title: ref.bvid, author: "",
                                   durationSeconds: 0, pic: nil, play: 0)
-        return Self.searchTrack(item, cid: id.cid)
+        return Self.searchTrack(item, cid: cid).asVideo
     }
 
-    private func playlistEntries(_ keys: [String]) -> [(key: String, track: DemoTrack)] {
-        var seen = Set<DemoTrack.MediaID>()
-        return keys.compactMap { key in
-            guard let track = playlistTrack(key), seen.insert(track.mediaID).inserted else { return nil }
-            return (key: key, track: track)
-        }
+    private func playlistEntries(_ keys: [String]) -> [DemoTrack] {
+        PlaylistTrackReference.videoKeys(keys).compactMap(playlistTrack)
     }
 
     func playlistTracks(_ entries: [BiliPlaylistEntry]) -> [DemoTrack] {
@@ -2024,7 +2071,7 @@ final class MusicPlayerModel {
     }
 
     func playlistTracks(name: String) -> [DemoTrack] {
-        playlistEntries(playlistKeys(name)).map(\.track)
+        playlistEntries(playlistKeys(name))
     }
 
     /// The season page's 复制链接 (feat 159): the outbound deep link
@@ -2050,9 +2097,8 @@ final class MusicPlayerModel {
     func playlistM3UFiles() -> [URL] {
         var urls: [URL] = []
         for entry in playlists where !entry.bvids.isEmpty {
-            let rows = playlistEntries(entry.bvids).map { entry -> (title: String, artist: String, duration: Double, url: String) in
-                let track = entry.track
-                let url = PlaylistTrackReference(entry.key)?.exportURL(track.bilibiliURL) ?? track.bilibiliURL.absoluteString
+            let rows = playlistEntries(entry.bvids).map { track -> (title: String, artist: String, duration: Double, url: String) in
+                let url = PlaylistTrackReference(bvid: track.bvid, cid: track.cid).exportURL(track.bilibiliURL)
                 return (track.title, track.artist, track.duration, url)
             }
             let text = PlaybackState.playlistM3U(name: entry.name, rows: rows)
@@ -2091,14 +2137,17 @@ final class MusicPlayerModel {
             return nil
         }
         let wanted = PlaybackState.m3uTrackKeys(text: text)
-        let matched = wanted.filter { playlistTrack($0) != nil }
+        var seen = Set<String>()
+        let matched = wanted.filter { key in
+            playlistTrack(key) != nil && seen.insert(PlaylistTrackReference.videoID(key)).inserted
+        }
         guard !matched.isEmpty else {
             note("m3u import \(name): 0 of \(wanted.count) in catalog")
             return nil
         }
         let skipped = wanted.count - matched.count
         if !playlists.contains(where: { $0.name == name }) { LocalPlaylistStore.create(name) }
-        let joined = LocalPlaylistStore.append(bvids: matched, name: name, identity: playlistIdentity)
+        let joined = LocalPlaylistStore.append(bvids: matched, name: name)
         refreshPlaylists()
         note("m3u import \(name): +\(joined) of \(matched.count), \(skipped) skipped")
         return (matched.count, skipped, joined)
@@ -2108,7 +2157,7 @@ final class MusicPlayerModel {
     func playPlaylistGroup(_ group: String) async {
         let wanted = PlaybackState.playlistGroupBvids(
             playlists: playlists, groups: playlistGroups, group: group)
-        await playTracks(playlistEntries(wanted).map(\.track))
+        await playTracks(playlistEntries(wanted))
     }
 
     /// The group header's 加入队列: the same flatten lines up at the
@@ -2116,7 +2165,7 @@ final class MusicPlayerModel {
     func appendPlaylistGroup(_ group: String) async {
         let wanted = PlaybackState.playlistGroupBvids(
             playlists: playlists, groups: playlistGroups, group: group)
-        let rows = playlistEntries(wanted).map(\.track)
+        let rows = playlistEntries(wanted)
         guard !rows.isEmpty else {
             note("group \(group) empty in catalog")
             return
@@ -2144,21 +2193,22 @@ final class MusicPlayerModel {
         favImportStatus = "正在获取收藏夹…"
         defer { favImportStatus = nil }
         let name = await BiliDirectClient.shared.favFolderTitle(fid: fid)
+        guard profileActive, !Task.isCancelled else { return nil }
         let title = (name ?? "收藏夹 \(fid)").trimmingCharacters(in: .whitespacesAndNewlines)
         let videos = await fetchFavorites(fid: fid, binding: true)
-        guard !videos.isEmpty else { return nil }
+        guard profileActive, !Task.isCancelled, !videos.isEmpty else { return nil }
         favImportStatus = "正在读取分 P…"
         let added = await applyFavImport(items: videos, folderTitle: title)
-        guard !Task.isCancelled, playlists.contains(where: { $0.name == title }) else { return nil }
+        guard profileActive, !Task.isCancelled, playlists.contains(where: { $0.name == title }) else { return nil }
         recordFavSubscription(fid: fid, title: title)
         return "已绑定《\(title)》，本次新增 \(added) 首"
     }
 
     @discardableResult
     func applyFavImport(items: [BiliFav.Video], folderTitle: String, subscription: String? = nil) async -> Int {
-        let pending = BiliFav.pendingVideos(items, existing: playlistKeys(folderTitle).map(playlistIdentity))
+        let pending = BiliFav.pendingVideos(items, existing: playlistKeys(folderTitle))
         let tracks = await favoriteTracks(pending)
-        guard !Task.isCancelled else { return 0 }
+        guard profileActive, !Task.isCancelled else { return 0 }
         if let subscription {
             guard favSubscription(for: folderTitle)?.fid == subscription,
                   playlists.contains(where: { $0.name == folderTitle }) else { return 0 }
@@ -2193,13 +2243,14 @@ final class MusicPlayerModel {
         var addedTotal = 0
         var syncedCount = 0
         for binding in bindings {
+            guard profileActive, !Task.isCancelled else { return nil }
             guard LocalPlaylistStore.playlists().contains(where: { $0.name == binding.playlistName }) else {
                 LocalFavSubStore.remove(binding.fid)
                 note("fav sync stale binding \(binding.fid) → \(binding.playlistName)")
                 continue
             }
             let fetched = await fetchFavorites(fid: binding.fid, binding: false)
-            guard !Task.isCancelled else { return nil }
+            guard profileActive, !Task.isCancelled else { return nil }
             guard !fetched.isEmpty, favSubscription(for: binding.playlistName)?.fid == binding.fid else { continue }
             addedTotal += await applyFavImport(items: fetched, folderTitle: binding.playlistName,
                                                 subscription: binding.fid)
@@ -2259,7 +2310,7 @@ final class MusicPlayerModel {
         let tracks = libraryTracks
         let snapshot = SpotlightCatalog.Snapshot(
             tracks: tracks,
-            playlists: playlists.map { ($0.name, $0.bvids.count) },
+            playlists: playlists.map { ($0.name, PlaylistTrackReference.videoKeys($0.bvids).count) },
             likedCount: likedBvids.count
         )
         SpotlightIndexer.indexCatalog(SpotlightCatalog.entries(snapshot))
@@ -2388,7 +2439,8 @@ final class MusicPlayerModel {
             }
             if pages.count > 1 {
                 let playlist = PagesSheetData(item: item, pages: pages)
-                await playTracks(playlist.tracks(using: self), startingAt: 0,
+                let start = pages.firstIndex { $0.cid == recentParts[item.bvid] } ?? 0
+                await playTracks(playlist.tracks(using: self), startingAt: start,
                                  keepCurrentItem: true, origin: playlist.title, startAt: startAt)
                 return
             }
@@ -2538,71 +2590,52 @@ final class MusicPlayerModel {
     /// store stays the source of truth across launches. The inline default
     /// keeps init's early self-calls legal before the load line.
     private(set) var recentBvids: [String] = []
-    private(set) var recentParts = LocalPlayHistory.partSnapshots()
+    private(set) var recentParts = LocalPlayHistory.partSnapshots() {
+        didSet {
+            for id in Set(oldValue.keys).union(recentParts.keys) where oldValue[id] != recentParts[id] {
+                library.prefer(recentParts[id], for: id)
+            }
+        }
+    }
     /// bvid→末次播放时间戳镜像,久未听的点赞 shelf 按陈旧度排序用;
     /// 刷新点与 recentBvids 严格同位,两条镜像永不脱节。
     private(set) var lastPlayedTable: [String: Double] = [:]
 
     func historyTrack(bvid: String) -> DemoTrack? {
-        libraryTrack(bvid: bvid, cid: recentParts[bvid])
+        libraryTrack(bvid: bvid)
     }
 
 
     // MARK: Catalog refresh (Up Next pull to refresh)
 
     private func setLibrary(_ rows: [DemoTrack], persist: Bool = true) {
-        libraryTracks = rows
-        libraryOffsets = Dictionary(rows.enumerated().map { ($0.element.mediaID, $0.offset) },
-                                    uniquingKeysWith: { first, _ in first })
-        libraryFirstIndex = Dictionary(rows.enumerated().map { ($0.element.bvid, $0.offset) },
-                                       uniquingKeysWith: { first, _ in first })
+        library = MusicLibrary()
+        library.remember(rows, recent: recentParts)
         if persist { persistLibrary() }
     }
 
     private func persistLibrary() {
+        guard profileActive else { return }
         #if DEBUG
         guard libraryBeforeFixture == nil else { return }
         #endif
-        LocalLibraryStore.save(libraryTracks)
+        LocalLibraryStore.save(library.parts)
     }
 
     private func rememberTracks(_ rows: [DemoTrack]) {
-        var tracks = libraryTracks
-        var changed = false
-        for item in rows {
-            if let index = libraryOffsets[item.mediaID] {
-                if tracks[index].bilibiliURL != item.bilibiliURL, TrackLink.page(in: item.bilibiliURL) != nil {
-                    tracks[index].bilibiliURL = item.bilibiliURL
-                    changed = true
-                }
-                continue
-            }
-            let index = tracks.count
-            libraryOffsets[item.mediaID] = index
-            if libraryFirstIndex[item.bvid] == nil { libraryFirstIndex[item.bvid] = index }
-            tracks.append(item)
-            changed = true
-        }
-        guard changed else { return }
-        libraryTracks = tracks
-        persistLibrary()
-    }
-
-    func libraryIndex(bvid: String, cid: UInt64? = nil) -> Int? {
-        guard let cid else { return libraryFirstIndex[bvid] }
-        return libraryOffsets[DemoTrack.MediaID(bvid: bvid, cid: cid)]
+        guard profileActive else { return }
+        if library.remember(rows, recent: recentParts) { persistLibrary() }
     }
 
     func libraryTrack(bvid: String, cid: UInt64? = nil) -> DemoTrack? {
-        let tracks = libraryTracks
-        return libraryIndex(bvid: bvid, cid: cid).map { tracks[$0] }
+        library.track(bvid, cid: cid)
     }
 
     func libraryIndices(for bvids: [String]) -> [Int] {
         var seen: Set<String> = []
         return bvids.compactMap { bvid in
             guard seen.insert(bvid).inserted else { return nil }
-            return libraryIndex(bvid: bvid)
+            return library.index(of: bvid)
         }
     }
 
@@ -2620,8 +2653,8 @@ final class MusicPlayerModel {
     }
 
     func removeLibraryTracksFromQueue(_ tracks: [DemoTrack]) {
-        let ids = Set(tracks.map(\.mediaID))
-        let matches = queue.indices.filter { ids.contains(queue[$0].mediaID) }
+        let ids = Set(tracks.map(\.bvid))
+        let matches = queue.indices.filter { ids.contains(queue[$0].bvid) }
         removeQueueIndices(indices: Set(matches))
     }
 
@@ -2875,9 +2908,7 @@ final class MusicPlayerModel {
         LocalPlayHistory.restore(undo.rows)
         recentBvids = LocalPlayHistory.recentBvids()
         lastPlayedTable = LocalPlayHistory.all()
-        for row in undo.rows where recentParts[row.bvid] == nil {
-            if let cid = row.cid, cid > 0 { recentParts[row.bvid] = cid }
-        }
+        recentParts = LocalPlayHistory.partSnapshots()
         historyUndo.snapshot = nil
         note("history removal undone")
         return true
@@ -3047,16 +3078,19 @@ final class MusicPlayerModel {
     /// track, not just the playing one (YouTube Music's Up Next row menu).
     /// Same store, same Smart Downloads bump as the playing-row button.
     func toggleLike(bvid: String, item: DemoTrack? = nil, title: String? = nil) {
-        let target = item ?? (bvid == track.bvid ? track : historyTrack(bvid: bvid))
-            ?? libraryTrack(bvid: bvid) ?? queue.first { $0.bvid == bvid }
-        let liked = LocalLikeStore.toggle(bvid, title: title ?? target?.title)
+        let target = item ?? (bvid == track.bvid ? track : libraryTrack(bvid: bvid))
+            ?? queue.first { $0.bvid == bvid }
+        let liked = LocalLikeStore.toggle(bvid, title: title ?? target?.videoTitle ?? target?.title)
         likedBvids = LocalLikeStore.liked()
         // 同单赞路径的①指令账目卫生：本地取消即摘账目。
         if !liked { LocalLikeStore.dropSynced(bvid) }
         note("like \(liked ? "on" : "off")")
         syncFeedbackActive()
         likeSync.enqueue([bvid], liked: liked)
-        if liked, let target { smartDownloadLiked([target]) }
+        if liked, let target {
+            rememberTracks([target])
+            smartDownloadLiked([target])
+        }
         if !liked { smartQueue.removeAll { $0.bvid == bvid } }
     }
 
@@ -3066,7 +3100,7 @@ final class MusicPlayerModel {
         applyBatchLikePlan(plan, rows: plan.compactMap { historyTrack(bvid: $0) })
     }
 
-    /// feat 245 歌单多选批量点赞: 调用侧按 mediaID 过滤出行后进同一
+    /// feat 245 歌单多选批量点赞: 调用侧按 BVID 过滤出行后进同一
     /// only-add 管线 (batchLikePlan 剔已赞+去重), 与 72/205 同尾段。
     func likeTrackRows(_ rows: [DemoTrack]) {
         let plan = PlaybackState.batchLikePlan(bvids: rows.map(\.bvid),
@@ -3091,14 +3125,16 @@ final class MusicPlayerModel {
         }
         let selected = Dictionary(rows.map { ($0.bvid, $0) }, uniquingKeysWith: { first, _ in first })
         LocalLikeStore.add(plan.map { bvid in
-            (bvid, selected[bvid]?.title ?? libraryTrack(bvid: bvid)?.title)
+            (bvid, selected[bvid]?.videoTitle ?? selected[bvid]?.title ?? libraryTrack(bvid: bvid)?.title)
         })
         likedBvids = LocalLikeStore.liked()
         let likeToast = PlaybackState.batchLikeToast(count: plan.count)
         note(likeToast)
         showAppendToast(likeToast)
         syncFeedbackActive()
-        smartDownloadLiked(plan.compactMap { selected[$0] }, showReceipt: false)
+        let likedTracks = plan.compactMap { selected[$0] }
+        rememberTracks(likedTracks)
+        smartDownloadLiked(likedTracks, showReceipt: false)
         likeSync.enqueue(plan, liked: true)
     }
 
@@ -3176,8 +3212,10 @@ final class MusicPlayerModel {
         if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
         #endif
         Task {
+            guard profileActive else { return }
             let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add, folderFid: folderFid))
                           ?? .rejected(reason: "网络失败")
+            guard profileActive else { return }
             note("bilibili fav \(outcome) fid=\(folderFid ?? "default")")
             // feat 222 拒单带腿归属：三 case 全列穷尽（新 case 编译器逼改），
             // rejected 的 toast 换成人话 reason（风控挑战/服务端 code=N/
@@ -3201,99 +3239,78 @@ final class MusicPlayerModel {
 
 
     private func recordAudiblePlay() {
-        guard isPlaying, activePlayer.currentItem != nil else { return }
+        guard profileActive, isPlaying, activePlayer.currentItem != nil else { return }
         if consecutiveResolveFailures != 0 { consecutiveResolveFailures = 0 }
         guard countedSelection != trackSelection else { return }
         countedSelection = trackSelection
         let bvid = track.bvid
+        // Also fetch the part order when only the mini player is mounted.
+        if track.continuesVideo == true && pathIsAvailable {
+            Task { await loadPlayingArchive(bvid: bvid) }
+        }
         playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
         let playedAt = Date()
         LocalPlayHistory.record(bvid: bvid, cid: track.cid, at: playedAt, title: track.title, pic: track.artworkURL.absoluteString)
         lastPlayedTable[bvid] = playedAt.timeIntervalSince1970
-        if track.cid > 0 { recentParts[bvid] = track.cid }
+        if track.cid > 0, recentParts[bvid] != track.cid { recentParts[bvid] = track.cid }
         if recentBvids.first != bvid {
             recentBvids.removeAll { $0 == bvid }
             recentBvids.insert(bvid, at: 0)
         }
-        schedulePlayCountSync()
     }
 
-    @ObservationIgnored private var delayedPlayCountSync: Task<Void, Never>?
-    @ObservationIgnored private var playCountUpload: (id: UUID, task: Task<Bool, Never>)?
-    @ObservationIgnored private var uploadedPlayCounts: [String: Int] = [:]
-    @ObservationIgnored private var playCountToken: String?
-
-    func schedulePlayCountSync() {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
-        #endif
-        guard CloudBackupKey.isDevicePlaySyncEnabled, CloudBackupKey.token() != nil,
-              delayedPlayCountSync == nil else { return }
-        delayedPlayCountSync = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            guard let self else { return }
-            let succeeded = await self.syncDevicePlayCounts()
-            self.delayedPlayCountSync = nil
-            if succeeded, !self.unsyncedPlayCounts.isEmpty {
-                self.schedulePlayCountSync()
-            }
-        }
+    func resumeAfterSync(from previous: MusicPlayerModel) {
+        guard previous.track.mediaID == track.mediaID else { return }
+        if previous.countedSelection == previous.trackSelection { countedSelection = trackSelection }
+        let position = previous.livePlaybackSeconds
+        if position > 0 { seek(to: position) }
+        if previous.isPlaying { toggleCurrentTrack() }
     }
 
-    @discardableResult
-    func syncDevicePlayCounts(refresh: Bool = false) async -> Bool {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return false }
-        #endif
-        guard CloudBackupKey.isDevicePlaySyncEnabled, let token = CloudBackupKey.token() else { return false }
-        if playCountToken != token {
-            playCountUpload?.task.cancel()
-            playCountUpload = nil
-            playCountToken = token
-            uploadedPlayCounts.removeAll()
+    /// Release account-bound work before rebuilding the view tree from a restored profile.
+    func stopForProfileChange() {
+        profileActive = false
+        bufferingDeadline?.cancel()
+        beginPlaybackCommand()
+        networkMonitor.cancel()
+        archiveRequest?.task.cancel()
+        cancelStreamLoad()
+        cancelRadioLoad()
+        stopSmartDownloads()
+        audioCache.cancelPendingWork()
+        likeSync.cancel()
+        sleepTicker?.invalidate()
+        artworkLoad?.cancel()
+        watchers.removeAll()
+        itemWatchers.removeAll()
+        if let token = interruptionToken { NotificationCenter.default.removeObserver(token) }
+        if let token = routeChangeToken { NotificationCenter.default.removeObserver(token) }
+        playbackClock.stop()
+        audioPlayer.pause()
+        videoPlayer.pause()
+        let center = MPRemoteCommandCenter.shared()
+        let commands: [MPRemoteCommand] = [center.playCommand, center.pauseCommand, center.changePlaybackPositionCommand,
+                                           center.nextTrackCommand, center.previousTrackCommand, center.likeCommand]
+        for command in commands {
+            command.removeTarget(nil)
         }
-        if let upload = playCountUpload {
-            let succeeded = await upload.task.value
-            guard refresh else { return succeeded }
-            guard !Task.isCancelled, CloudBackupKey.token() == token,
-                  CloudBackupKey.isDevicePlaySyncEnabled else { return false }
-            if let newer = playCountUpload { return await newer.task.value }
-        }
-
-        let id = UUID()
-        let task = Task {
-            defer { if playCountUpload?.id == id { playCountUpload = nil } }
-            if refresh, let remote = await musicService.fetchPlayCounts(token: token) {
-                guard canUploadCounts(token: token) else { return false }
-                // A server value is a receipt only for the exact matching device count.
-                uploadedPlayCounts = playCounts.filter { remote[$0.key] == $0.value }
-            }
-            return await uploadPlayCounts(token: token)
-        }
-        playCountUpload = (id, task)
-        return await task.value
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+        AppDelegate.isLandscapeAllowed = false
     }
 
-    private var unsyncedPlayCounts: [(key: String, value: Int)] {
-        LocalPlayCounter.pendingUploads(local: playCounts, acknowledged: uploadedPlayCounts)
-    }
-
-    private func canUploadCounts(token: String) -> Bool {
-        !Task.isCancelled && CloudBackupKey.isDevicePlaySyncEnabled && CloudBackupKey.token() == token
-    }
-
-    private func uploadPlayCounts(token: String) async -> Bool {
-        guard canUploadCounts(token: token) else { return false }
-        let pending = unsyncedPlayCounts
-        for start in stride(from: 0, to: pending.count, by: 200) {
-            let batch = Array(pending[start..<min(start + 200, pending.count)])
-            guard await musicService.syncPlayCounts(batch, token: token),
-                  canUploadCounts(token: token) else { return false }
-            for (id, count) in batch { uploadedPlayCounts[id] = count }
+    private func followingPart() -> DemoTrack? {
+        guard let pages = playingArchive?.pages,
+              let index = pages.firstIndex(where: { $0.cid == track.cid }) else {
+            return library.nextPart(after: track)
         }
-        return true
+        guard index + 1 < pages.count else { return nil }
+        let page = pages[index + 1]
+        let item = BiliSearchItem(bvid: track.bvid, title: page.title.isEmpty ? "P\(page.page)" : page.title,
+                                  author: track.artist, durationSeconds: page.seconds, pic: track.artworkURL, play: 0)
+        var next = searchTrack(item, cid: page.cid, page: page.page)
+        next.videoTitle = playingArchive?.detail?.title ?? track.videoTitle ?? track.title
+        return next
     }
 
     private func handleTrackEnd() {
@@ -3301,6 +3318,13 @@ final class MusicPlayerModel {
         let fadeIn = trackFade == .falling
         pausePlayback(atEnd: true)
         countedSelection = nil
+        if sleepTimer != .afterTrack, repeatMode != .one, track.continuesVideo == true,
+           let part = followingPart(), pathIsAvailable || audioCache.contains(part),
+           playbackQueue.continueVideo(with: part) {
+            queueChanged()
+            startTrack(at: queueIndex, fadeIn: fadeIn)
+            return
+        }
         advanceAfterTrack(fadeIn: fadeIn, allowRadio: isRadioOn)
     }
 
@@ -4213,8 +4237,7 @@ final class MusicPlayerModel {
     /// 确认执行：先摘闸再清零 (284 判例: confirm 先摘闸, 弹窗随 isPresented
     /// 消失, 真清理随后)。清空本体 (LocalPlayCounter.clearAll) 返回快照,
     /// 非空才挂撤销条——空表清零无内容可撤, pill 不亮 (家族门退化为快照
-    /// 非空)。uploadedPlayCounts 回执保持不动: 快照值==旧回执时不重传;
-    /// 窗口内上传若改写了回执, 撤销合并后 diff 也会重新补传。
+    /// 非空)。下一轮同步会上传重置或撤销后的结果。
     func confirmStatsReset() {
         guard pendingStatsReset else { return }
         pendingStatsReset = false
@@ -4259,7 +4282,7 @@ final class MusicPlayerModel {
     /// 曲库 ∪ 歌单 ∪ 点赞 ∪ 队列 ∪ 历史。缓存文件不在其中即孤儿（被移出
     /// 歌单的行、清过的历史、曲库外下载残留），按 bvid 级判定。
     private func cacheKeepBvids() -> Set<String> {
-        var kept = Set(libraryFirstIndex.keys)
+        var kept = Set(libraryTracks.map(\.bvid))
         kept.formUnion(likedBvids)
         kept.formUnion(recentBvids)
         kept.formUnion(lastPlayedTable.keys)
@@ -4516,6 +4539,7 @@ final class MusicPlayerModel {
     }
 
     private func startSmartDownloadsIfAllowed() {
+        guard profileActive else { return }
         guard precacheTask == nil, !smartQueue.isEmpty, smartDownloadsAllowed, !downloadQueuePaused else { return }
         precacheTask = Task {
             defer { if !Task.isCancelled { precacheTask = nil } }
@@ -4656,7 +4680,7 @@ final class MusicPlayerModel {
         Task {
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            guard !downloadRetryDismissed.contains(id),
+            guard profileActive, !downloadRetryDismissed.contains(id),
                   downloadFailures.contains(where: { $0.mediaID == id }),
                   !smartQueue.contains(where: { $0.mediaID == id }) else { return }
             guard smartDownloadsAllowed else {
@@ -4793,6 +4817,7 @@ final class MusicPlayerModel {
             completion()
             return
         }
+        rememberTracks(rows)
         let generation = audioCache.generation
         Task {
             defer { completion() }
@@ -4857,7 +4882,7 @@ final class MusicPlayerModel {
     /// never wipe newer local edits either. Returns a one-line outcome.
     @discardableResult
     func importPlaylistBackup(_ text: String) -> PlaylistBackup.ImportOutcome? {
-        guard let outcome = PlaylistBackup.importJSON(text, identity: playlistIdentity) else { return nil }
+        guard let outcome = PlaylistBackup.importJSON(text) else { return nil }
         refreshPlaylists()
         return outcome
     }
@@ -5064,6 +5089,7 @@ final class MusicPlayerModel {
     func smokePauseForResume(_ trigger: PlaybackState.ResumeTrigger) {
         playbackState.play()
         playbackState.pause(resumeOn: trigger)
+        bufferingDeadline?.cancel()
     }
 
     /// Newest-first diagnostics lines shown on the player screen; keeps a
@@ -5165,7 +5191,7 @@ final class MusicPlayerModel {
             version: base.version,
             lyricsTranslation: base.lyricsTranslation
         )
-        setLibrary(libraryTracks + [fixture], persist: false)
+        setLibrary(library.parts + [fixture], persist: false)
         print("HARNESS queue add seed: library=\(libraryTracks.count) fixture=\(fixture.bvid)"); fflush(stdout)
     }
 
@@ -5736,7 +5762,7 @@ final class MusicPlayerModel {
                 ))
             }
         }
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = library.parts }
         setLibrary(rows, persist: false)
         print("HARNESS library letters seed: rows=\(rows.count)"); fflush(stdout)
     }
@@ -5781,7 +5807,7 @@ final class MusicPlayerModel {
     /// captured), reinstates the cursor, and re-mounts the sounding track's
     /// timeline snapshot without a play call.
     private func seedFixtureLibrary() {
-        if libraryBeforeFixture == nil { libraryBeforeFixture = libraryTracks }
+        if libraryBeforeFixture == nil { libraryBeforeFixture = library.parts }
         setLibrary(queue, persist: false)
     }
 
@@ -6325,7 +6351,7 @@ final class MusicPlayerModel {
             version: base.version,
             lyricsTranslation: base.lyricsTranslation
         )
-        if smartLibraryBefore == nil { smartLibraryBefore = libraryTracks }
+        if smartLibraryBefore == nil { smartLibraryBefore = library.parts }
         setLibrary(smartLibraryBefore! + [row], persist: false)
         if !isSmartDownloadsOn { isSmartDownloadsOn = true }
         print("HARNESS smart downloads seeded"); fflush(stdout)
@@ -6411,7 +6437,7 @@ final class MusicPlayerModel {
                 lyricsTranslation: base.lyricsTranslation
             )
         }
-        if libDlLibraryBefore == nil { libDlLibraryBefore = libraryTracks }
+        if libDlLibraryBefore == nil { libDlLibraryBefore = library.parts }
         let rows = [probeRow("BV1FT30LbD0"), probeRow("BV1FT30LbD1")]
         setLibrary(libDlLibraryBefore! + rows, persist: false)
         let url = StreamCache.fileURL(for: "BV1FT30LbD0", cid: 0, kind: "audio")
@@ -7127,6 +7153,7 @@ extension MusicPlayerModel {
     }
 
     private func updateNowPlaying() {
+        guard profileActive else { return }
         let elapsed = isPlaying ? livePlaybackSeconds : elapsedSeconds
         let rate = nowPlayingRate
         var info: [String: Any] = [

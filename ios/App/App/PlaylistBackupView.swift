@@ -14,10 +14,6 @@ struct PlaylistBackupView: View {
     }
 
     @Environment(MusicPlayerModel.self) private var player
-    @AppStorage(CloudBackupKey.devicePlaySyncKey) private var syncPlaybackOnThisDevice = true
-    @State private var cloudToken = CloudBackupKey.token() ?? ""
-    @State private var cloudStatus: String?
-    @State private var cloudBusy = false
     @State private var importKind = ImportKind.backup
     @State private var isImporting = false
     @State private var importStatus: String?
@@ -27,12 +23,7 @@ struct PlaylistBackupView: View {
     var body: some View {
         Form {
             localFiles
-            playCountSync
-            if let cloudStatus {
-                Text(cloudStatus)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            MusicSyncSection()
         }
         .navigationTitle("歌单备份")
         .navigationBarTitleDisplayMode(.inline)
@@ -77,56 +68,10 @@ struct PlaylistBackupView: View {
         }
     }
 
-    private var playCountSync: some View {
-        Section("本机播放次数") {
-            SecureField("同步口令", text: $cloudToken)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .disabled(cloudBusy)
-                .onChange(of: cloudToken) { _, newValue in
-                    // 口令只在开关联动/手动同步时落盘曾导致「默认开启却从未写过键」:
-                    // token() 恒 nil,schedulePlayCountSync 每次播放都静默 no-op。
-                    guard !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                    guard saveCloudToken() else { return }
-                    player.schedulePlayCountSync()
-                }
-            Toggle("同步此设备的播放次数", isOn: $syncPlaybackOnThisDevice)
-                .onChange(of: syncPlaybackOnThisDevice) { _, enabled in
-                    guard enabled else { return }
-                    guard saveCloudToken() else {
-                        syncPlaybackOnThisDevice = false
-                        return
-                    }
-                    player.schedulePlayCountSync()
-                }
-            Button("立即同步播放次数", systemImage: "arrow.clockwise") {
-                guard !cloudBusy, saveCloudToken() else { return }
-                cloudBusy = true
-                cloudStatus = "同步中…"
-                Task {
-                    defer { cloudBusy = false }
-                    let synced = await player.syncDevicePlayCounts(refresh: true)
-                    cloudStatus = synced ? "已同步本机播放次数" : "同步时出现问题，请稍后重试"
-                }
-            }
-            .disabled(!syncPlaybackOnThisDevice || cloudBusy)
-        }
-    }
-
-    private func saveCloudToken() -> Bool {
-        let trimmed = cloudToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            cloudStatus = "请填写同步口令"
-            return false
-        }
-        CloudBackupKey.save(trimmed)
-        return true
-    }
-
     private func updateExports() {
         backupURL = nil
         m3uURLs = player.playlistM3UFiles()
-        guard let text = PlaylistBackup.exportJSON() else { return }
+        guard let text = PlaylistBackup.exportJSON(playbackCID: { player.libraryTrack(bvid: $0)?.cid }) else { return }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bilibili-music-playlists.json")
         do {
             try Data(text.utf8).write(to: url, options: .atomic)

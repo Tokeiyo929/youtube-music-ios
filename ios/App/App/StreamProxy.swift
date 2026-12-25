@@ -26,7 +26,7 @@ final class StreamProxyServer {
     /// on akamaized). Anything else is refused so the proxy stays a helper for
     /// this app only.
     private static let allowedHostSuffixes = [
-        "bilivideo.com", "bilibili.com", "akamaized.net", "hdslb.com",
+        "bilivideo.com", "bilivideo.cn", "bilibili.com", "akamaized.net", "hdslb.com",
     ]
 
     /// Hop-by-hop headers a relay must not forward; everything else from the
@@ -46,7 +46,8 @@ final class StreamProxyServer {
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForRequest = 8
+        configuration.httpCookieStorage = nil
         configuration.timeoutIntervalForResource = 600
         return URLSession(configuration: configuration)
     }()
@@ -74,7 +75,7 @@ final class StreamProxyServer {
     func start() async {
         spawnIfNeeded()
         for _ in 0..<40 {
-            if baseURL != nil { return }
+            if Task.isCancelled || baseURL != nil { return }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
     }
@@ -82,7 +83,9 @@ final class StreamProxyServer {
     private func spawnIfNeeded() {
         queue.sync {
             guard listener == nil else { return }
-            guard let listener = try? NWListener(using: .tcp, on: .any) else { return }
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+            guard let listener = try? NWListener(using: parameters) else { return }
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self, let listener else { return }
                 switch state {
@@ -148,6 +151,8 @@ final class StreamProxyServer {
         let method = String(requestLine[0])
 
         var outbound = URLRequest(url: target)
+        outbound.httpMethod = method
+        outbound.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         for (key, value) in Self.injectedHeaders { outbound.setValue(value, forHTTPHeaderField: key) }
         if let range = headers["range"] { outbound.setValue(range, forHTTPHeaderField: "Range") }
 
@@ -183,11 +188,17 @@ final class StreamProxyServer {
     private func resolvedTarget(_ rawPath: String) -> URL? {
         guard let marker = rawPath.range(of: "target=") else { return nil }
         guard let encoded = String(rawPath[marker.upperBound...]).removingPercentEncoding,
-              let url = URL(string: encoded), let host = url.host else { return nil }
-        guard url.scheme == "https" || url.scheme == "http" else { return nil }
-        let loopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
-        guard loopback || Self.allowedHostSuffixes.contains(where: { host.hasSuffix($0) }) else { return nil }
+              let url = URL(string: encoded), Self.permits(url) else { return nil }
         return url
+    }
+
+    static func permits(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        #if DEBUG
+        if url.scheme == "http", host == "127.0.0.1" { return true }
+        #endif
+        guard url.scheme == "https", url.user == nil, url.password == nil else { return false }
+        return allowedHostSuffixes.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     // MARK: - Response plumbing

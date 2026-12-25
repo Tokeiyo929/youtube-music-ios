@@ -6,6 +6,7 @@ struct CorePlaybackTests {
     static func main() async throws {
         playStateChecks()
         streamResolverChecks()
+        await playbackStreamChecks()
         try await proxyChecks()
         lyricParserChecks()
         repeatDecisionChecks()
@@ -18,6 +19,7 @@ struct CorePlaybackTests {
         playlistSortChecks()
         playlistSearchChecks()
         playlistPickerSearchChecks()
+        videoLibraryChecks()
         libraryRowsChecks()
         artistSongRowsChecks()
         libraryVisibleIndicesChecks()
@@ -98,7 +100,7 @@ struct CorePlaybackTests {
         localPlayCounterChecks()
         statsResetChecks()
         signOutPromptChecks()
-        playCountPullChecks()
+        try accountStateChecks()
         localLikeStoreChecks()
         likeUpsertingChecks()
         likeOrderChecks()
@@ -534,27 +536,62 @@ struct CorePlaybackTests {
         precondition(PlaybackState.SignOutPrompt.actionLabel() == "退出登录", "the confirm key matches the menu wording")
     }
 
-    static func playCountPullChecks() {
-        let local = ["BV1d6Et6WE8E": 3, "BV11113zgENH": 7, "local:file": 2]
-        let remote = ["BV1d6Et6WE8E": 5, "BV11113zgENH": 7, "BV1FT30Orph0": 4]
-        let pending = LocalPlayCounter.pendingUploads(local: local, acknowledged: remote)
-        precondition(pending.count == 1 && pending[0].key == "BV1d6Et6WE8E" && pending[0].value == 3,
-                     "only the differing device count is sent, even if the server value is higher")
-        precondition(LocalPlayCounter.pendingUploads(local: [:], acknowledged: remote).isEmpty,
-                     "a new device never imports another device's plays")
-        precondition(LocalPlayCounter.pendingUploads(local: local, acknowledged: [:]).count == 2,
-                     "local file identifiers are not video IDs")
-
-        // decode: Int and int8-as-string both accepted; junk dropped.
-        let payload = #"{"items":[{"video_id":"BV1d6Et6WE8E","play_count":9}, "# +
-            #"{"video_id":"BV11113zgENH","play_count":"4"}, "# +
-            #"{"video_id":"BV1FT30Orphan0","play_count":0}, "# +
-            #"{"video_id":"not-a-bv","play_count":8}, "# +
-            #"{"video_id":"BV1xyz45678"}],"total":2}"#
-        let decoded = LocalPlayCounter.remoteCounts(from: Data(payload.utf8))
-        precondition(decoded == ["BV1d6Et6WE8E": 9, "BV11113zgENH": 4],
-                     "only positive BV rows survive the decode")
-        precondition(LocalPlayCounter.remoteCounts(from: Data("not json".utf8)) == nil, "garbage is unreadable, not zero")
+    static func accountStateChecks() throws {
+        let suite = "coretest.account.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let song = DemoTrack.bilibiliSample
+        let video = song.bvid
+        defaults.set("private", forKey: BiliSessdataKey.storageKey)
+        defaults.set("private", forKey: BiliJctKey.storageKey)
+        defaults.set("private", forKey: "playlist_cloud_backup_token")
+        defaults.set([video: 3], forKey: LocalPlayCounter.storageKey)
+        defaults.set(["A": [video]], forKey: LocalPlaylistStore.storageKey)
+        LocalPlayHistory.record(bvid: video, cid: song.cid, defaults: defaults)
+        LocalSearchHistory.save(["query"], defaults: defaults)
+        LocalTrackVideoStore.save([[video, "Video"]], defaults: defaults)
+        _ = LocalQueueStore.save(tracks: [song.asVideo], index: 0, shuffledOrder: [0], defaults: defaults)
+        let snapshot = try MusicCloudState.capture(tracks: [song], defaults: defaults)
+        let bytes = try MusicCloudState.data(snapshot)
+        precondition(!String(decoding: bytes, as: UTF8.self).contains("private"))
+        let remote = try JSONSerialization.jsonObject(with: bytes) as! MusicCloudState.Object
+        let restored = try MusicCloudState.tracks(in: remote)
+        precondition(restored.first?.mediaID == song.mediaID)
+        try MusicCloudState.restore([:], defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults) == nil)
+        precondition(defaults.string(forKey: BiliSessdataKey.storageKey) == "private")
+        try MusicCloudState.restore(remote, defaults: defaults)
+        precondition(LocalQueueStore.load(defaults: defaults)?.tracks.first?.continuesVideo == true)
+        precondition(LocalTrackVideoStore.pairs(defaults: defaults) == [[video, "Video"]])
+        precondition(LocalSearchHistory.all(defaults: defaults) == ["query"])
+        precondition(LocalPlayHistory.partSnapshots(defaults: defaults)[video] == song.cid)
+        var server = remote
+        server[LocalPlayCounter.storageKey] = [video: 12]
+        server[LocalPlaylistStore.storageKey] = ["A": [video], "B": ["BV11113zgENH"]]
+        var local = remote
+        local[LocalPlaylistStore.storageKey] = ["A": [video, "BV1FT30Orph0"]]
+        let merged = try MusicCloudState.merged(local: local, remote: server, base: remote)
+        try MusicCloudState.restore(merged, defaults: defaults)
+        precondition(LocalPlayCounter.count(for: video, defaults: defaults) == 12)
+        precondition(LocalPlaylistStore.contains(bvid: "BV1FT30Orph0", name: "A", defaults: defaults))
+        precondition(LocalPlaylistStore.contains(bvid: "BV11113zgENH", name: "B", defaults: defaults))
+        // Concurrent edits preserve both additions, and a removed video stays removed even
+        // if the other device kept an older reference to a specific part of that video.
+        var other = remote
+        other[LocalPlaylistStore.storageKey] = ["A": [video + "#cid=42", "BV11113zgENH"]]
+        local[LocalPlaylistStore.storageKey] = ["A": ["BV1FT30Orph0"]]
+        let concurrent = try MusicCloudState.merged(local: local, remote: other, base: remote)
+        let lists = concurrent[LocalPlaylistStore.storageKey] as? [String: [String]]
+        precondition(lists?["A"] == ["BV1FT30Orph0", "BV11113zgENH"])
+        let first = try MusicCloudState.merged(local: local, remote: other, base: [:])
+        let firstLists = first[LocalPlaylistStore.storageKey] as? [String: [String]]
+        precondition(firstLists?["A"] == ["BV1FT30Orph0", video + "#cid=42", "BV11113zgENH"])
+        let deleted = try MusicCloudState.merged(local: server, remote: remote, base: server)
+        precondition(MusicCloudState.equal(deleted, remote))
+        do {
+            try MusicCloudState.restore([BiliSessdataKey.storageKey: "bad"], defaults: defaults)
+            preconditionFailure("credentials cannot be restored from a cloud snapshot")
+        } catch MusicCloudState.Failure.invalid {}
     }
 
     /// Local like set: toggling flips the state and persists it, per-track,
@@ -928,6 +965,48 @@ struct CorePlaybackTests {
         precondition(shared.count == 2 && shared[0].index == 0 && shared[1].index == 1, "an artist match keeps both rows in order")
         precondition(PlaybackState.playlistFiltered(rows, query: "  晴天  ").count == 1, "whitespace around the query is trimmed")
         precondition(PlaybackState.playlistFiltered(rows, query: "不存在的歌").count == 0, "no match yields no rows")
+    }
+
+    /// Library rows use the video ID, while cache and queue entries retain the exact part.
+    static func videoLibraryChecks() {
+        func part(_ video: String, _ page: Int) -> DemoTrack {
+            let base = DemoTrack.bilibiliSample
+            var row = DemoTrack(title: "P\(page)", artist: base.artist, artworkURL: base.artworkURL,
+                                lyrics: [], bilibiliURL: TrackLink.url(for: video, page: page),
+                                bvid: video, cid: UInt64(page), duration: 30, version: "", lyricsTranslation: [])
+            row.videoTitle = "Video \(video)"
+            return row
+        }
+        let a1 = part("BV1", 1), a2 = part("BV1", 2), a3 = part("BV1", 3), b = part("BV2", 1)
+        var library = MusicLibrary()
+        library.remember([a1, b, a2, a1, a3], recent: ["BV1": 2])
+        precondition(library.songs.map(\.bvid) == ["BV1", "BV2"])
+        precondition(library.songs[0].title == "Video BV1" && library.songs[0].cid == 2)
+        precondition(library.track("BV1", cid: 1)?.title == "P1" && library.parts.count == 4)
+        precondition(library.track("BV1", cid: 99) == nil)
+        precondition(library.nextPart(after: library.songs[0])?.cid == 3)
+        precondition(library.nextPart(after: a3) == nil)
+        precondition(library.downloadedSong("BV1", cached: [1, 2])?.cid == 2)
+        precondition(library.downloadedSong("BV1", cached: [3])?.cid == 3)
+        precondition(library.downloadedSong("BV1", cached: [99]) == nil)
+        precondition(!library.remember([a1, a2], recent: ["BV1": 2]))
+        var queue = PlaybackQueue(library.songs, at: 0, shuffle: true, order: [1, 0])
+        let ids = queue.ids
+        precondition(!queue.continueVideo(with: b))
+        precondition(queue.continueVideo(with: a3))
+        precondition(queue.ids == ids && queue.order.indices == [1, 0] && queue.order.current == 0)
+        precondition(queue.tracks[0].cid == 3 && library.songs[0].cid == 2)
+        let data = try! JSONEncoder().encode(queue.tracks)
+        let restored = try! JSONDecoder().decode([DemoTrack].self, from: data)
+        precondition(restored[0].continuesVideo == true && restored[0].cid == 3)
+        var explicit = PlaybackQueue([a2, a1], at: 0)
+        precondition(!explicit.continueVideo(with: a3) && explicit.tracks[0].cid == 2)
+        library.prefer(3, for: "BV1")
+        precondition(library.track("BV1")?.cid == 3)
+        library.prefer(nil, for: "BV1")
+        precondition(library.track("BV1")?.cid == 1)
+        library.prefer(999, for: "BV1")
+        precondition(library.track("BV1")?.cid == 1)
     }
 
     /// The Songs library sheet (Library → Songs): the same query filter as
@@ -2006,13 +2085,13 @@ struct CorePlaybackTests {
         let original = ["A": parts, "B": [parts[1]]]
         defaults.set(original, forKey: LocalPlaylistStore.storageKey)
         let move = LocalPlaylistStore.remove(Array(parts.reversed()), from: "A", movingTo: "B", defaults: defaults)!
-        precondition(move.after.isEmpty && move.destination?.after == [parts[1], parts[2], parts[0]])
+        precondition(move.after.isEmpty && move.destination?.after == [parts[1]])
         precondition(LocalPlaylistStore.restoreRows(move, defaults: defaults))
         precondition(defaults.object(forKey: LocalPlaylistStore.storageKey) as? [String: [String]] == original)
         let second = LocalPlaylistStore.remove([parts[2]], from: "A", movingTo: "B", defaults: defaults)!
         LocalPlaylistStore.append(bvids: ["new"], name: "B", defaults: defaults)
         precondition(!LocalPlaylistStore.restoreRows(second, defaults: defaults))
-        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == Array(parts.prefix(2)))
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids.isEmpty == true)
         precondition(PlaybackState.playlistRemoveToast(removed: 3) == "已从歌单移除 3 首", "the playlist removal toast names the site")
     }
 
@@ -6204,36 +6283,35 @@ struct CorePlaybackTests {
         let secondPart = PlaylistTrackReference(bvid: "BV123", cid: 401).key
         LocalPlaylistStore.create("分 P", defaults: defaults)
         let added = LocalPlaylistStore.append(bvids: [firstPart, secondPart, firstPart], name: "分 P", defaults: defaults)
-        precondition(added == 2, "both parts are distinct and the repeated part is skipped")
-        LocalPlaylistStore.reorder(name: "分 P", visibleBvids: [firstPart, secondPart],
-                                   from: IndexSet(integer: 1), to: 0, defaults: defaults)
+        precondition(added == 1, "a video occupies one playlist row")
+        precondition(LocalPlaylistStore.contains(bvid: secondPart, name: "分 P", defaults: defaults))
+        precondition(LocalPlaylistStore.append(bvids: ["BV123"], name: "分 P", defaults: defaults) == 0)
         let partsBackup = PlaylistBackup.exportJSON(defaults: defaults)!
         LocalPlaylistStore.delete("分 P", defaults: defaults)
         _ = PlaylistBackup.importJSON(partsBackup, defaults: defaults)
         let restoredParts = LocalPlaylistStore.playlists(defaults: defaults).first { $0.name == "分 P" }?.bvids
-        precondition(restoredParts == [secondPart, firstPart], "restoring a playlist keeps part identities and order")
-        precondition(PlaylistTrackReference("BV123")?.cid == nil, "old video-only entries still decode")
-        precondition(PlaylistTrackReference(secondPart)?.cid == 401, "a saved part resolves its exact CID")
+        precondition(restoredParts == [firstPart], "the first legacy CID remains a playback hint")
+        precondition(PlaylistTrackReference("BV123")?.cid == nil)
+        precondition(PlaylistTrackReference(secondPart)?.cid == 401)
         LocalPlaylistStore.remove([secondPart], from: "分 P", defaults: defaults)
-        precondition(LocalPlaylistStore.contains(bvid: firstPart, name: "分 P", defaults: defaults),
-                     "removing one part preserves the other")
+        precondition(!LocalPlaylistStore.contains(bvid: firstPart, name: "分 P", defaults: defaults))
+        LocalPlaylistStore.append(bvids: ["BV123"], name: "分 P", defaults: defaults)
+        let portable = PlaylistBackup.exportJSON(defaults: defaults, playbackCID: { $0 == "BV123" ? 401 : nil })!
+        precondition(portable.contains(secondPart))
+        let legacy = #"{"version":1,"playlists":[{"name":"Old","bvids":["BV123","BV456","BV123#cid=400","BV123#cid=401"]}]}"#
+        let imported = PlaylistBackup.importJSON(legacy, defaults: defaults)
+        precondition(imported?.tracksAdded == 2)
+        precondition(LocalPlaylistStore.playlists(defaults: defaults).first { $0.name == "Old" }?.bvids == [firstPart, "BV456"])
+        precondition(PlaylistBackup.importJSON(legacy, defaults: defaults)?.tracksAdded == 0)
     }
 
-    /// Device-plays sync token (CloudBackupKey): the token reads and
-    /// saves trim with a blank save erasing the key, and the sync flag
-    /// defaults ON unless explicitly written false.
+    /// Existing device opt-outs are respected on upgrade.
     static func cloudBackupChecks() {
         let suite = "coretest.cloudbackup.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-
-        precondition(CloudBackupKey.token(defaults: defaults) == nil, "an unset token reads nil")
-        CloudBackupKey.save("  pass 123  ", defaults: defaults)
-        precondition(CloudBackupKey.token(defaults: defaults) == "pass 123", "the save trims whitespace off both ends")
-        CloudBackupKey.save("   ", defaults: defaults)
-        precondition(CloudBackupKey.token(defaults: defaults) == nil, "a blank save erases the key — a mistyped token never lingers")
 
         // 设备播放次数同步默认开 (记录播放是这个 app 的第一目的):
         // 未写键 = 开; 只有显式写过 false 才关; 显式 true 也读真。
@@ -6529,7 +6607,7 @@ struct CorePlaybackTests {
         }
         let folder = [video("BV1"), video("BV2", count: 2), video("BV1"), video("BV3")]
         let existing = ["BV1#cid=1", "BV2#cid=2"]
-        precondition(BiliFav.pendingVideos(folder, existing: existing).map(\.item.bvid) == ["BV2", "BV3"])
+        precondition(BiliFav.pendingVideos(folder, existing: existing).map(\.item.bvid) == ["BV3"])
         precondition(BiliFav.pendingVideos(folder, existing: []).map(\.item.bvid) == ["BV1", "BV2", "BV3"])
         let full = existing + ["BV2#cid=4", "BV3#cid=3"]
         precondition(BiliFav.pendingVideos(folder, existing: full).isEmpty)
@@ -7290,6 +7368,27 @@ struct CorePlaybackTests {
         precondition(!synced.isPlaying)
     }
 
+    @MainActor
+    static func playbackStreamChecks() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PlaybackFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = BiliDirectClient(session: session)
+        var attempts: [String] = []
+        for (id, expected) in [("BVFallback", 2), ("BVTransient", 3), ("BVDropped", 2), ("BVOffline", 1), ("BVLimited", 1)] {
+            attempts.removeAll()
+            let result = await client.playbackStream(bvid: id, cid: 1, video: false,
+                                                     videoQuality: nil, audioQuality: nil, progressiveFirst: false) {
+                attempts.append($0)
+            }
+            precondition(attempts.count == expected && attempts.first?.contains("DASH") == true)
+            if id == "BVFallback" || id == "BVDropped" {
+                precondition(result?.isMuxed == true && attempts.last?.contains("MP4") == true)
+            } else { precondition(result == nil) }
+        }
+    }
+
     static func streamResolverChecks() {
         // fnval=16 DASH payload: audio and video resolve to the first CDN URLs.
         let dash = #"{"code":0,"message":"OK","data":{"dash":{"audio":[{"baseUrl":"https://upos.example/audio.m4s","base_url":"https://upos.example/audio-fallback.m4s"}],"video":[{"base_url":"https://upos.example/video.m4s"}]}}}"#
@@ -7324,6 +7423,17 @@ struct CorePlaybackTests {
         let durlBackups = BilibiliStreamResolver.resolve(Data(#"{"code":0,"data":{"durl":[{"url":"https://p.primary","backup_url":["https://p.backup"]}]}}"#.utf8))
         precondition(durlBackups?.audioBackups.map(\.absoluteString) == ["https://p.backup"])
         precondition(durlBackups?.videoBackups.map(\.absoluteString) == ["https://p.backup"])
+
+        let missingPrimary = #"{"code":0,"data":{"dash":{"audio":[{"id":30280,"baseUrl":""},{"id":30216,"baseUrl":"bad","backupUrl":["//a.bilivideo.cn/1?sig=%2B%3D","https://b.bilivideo.com/2"],"backup_url":["http://a.bilivideo.cn/1?sig=%2B%3D","https://b.bilivideo.com/2"]}]}}}"#
+        let repaired = BilibiliStreamResolver.resolve(Data(missingPrimary.utf8), preferredAudioID: 30280)
+        precondition(repaired?.audioQualityID == 30216)
+        precondition(repaired?.audioURL?.absoluteString == "https://a.bilivideo.cn/1?sig=%2B%3D")
+        precondition(repaired?.audioBackups.map(\.absoluteString) == ["https://b.bilivideo.com/2"])
+        let mp4 = #"{"code":0,"data":{"durl":[{"url":"","backupUrl":["//cdn.bilivideo.com/main.mp4"]}]}}"#
+        precondition(BilibiliStreamResolver.resolve(Data(mp4.utf8))?.isMuxed == true)
+        precondition(StreamProxyServer.permits(URL(string: "https://a.bilivideo.cn/signed")!))
+        precondition(!StreamProxyServer.permits(URL(string: "https://otherbilivideo.com/signed")!))
+        precondition(!StreamProxyServer.permits(URL(string: "https://a.bilivideo.cn.example/signed")!))
 
         // Quality tier: the DASH video's qn id and the progressive payload's
         // quality field both surface as the label the site shows; neither
@@ -7406,6 +7516,12 @@ struct CorePlaybackTests {
         precondition(http.value(forHTTPHeaderField: "X-Echo-User-Agent")?.hasPrefix("Mozilla/5.0 (iPhone") == true, "browser User-Agent not injected")
         precondition(http.value(forHTTPHeaderField: "X-Echo-Range") == "bytes=1024-", "Range not forwarded")
         precondition(http.value(forHTTPHeaderField: "Accept-Ranges") == "bytes")
+
+        var head = URLRequest(url: via!)
+        head.httpMethod = "HEAD"
+        let (empty, metadata) = try await URLSession.shared.data(for: head)
+        precondition(empty.isEmpty)
+        precondition((metadata as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Echo-Method") == "HEAD")
 
         // Requests without a usable CDN target are refused, not proxied blindly.
         let (_, junkResponse) = try await URLSession.shared.data(from: URL(string: "\(proxyBase.absoluteString)/stream")!)
@@ -8958,6 +9074,32 @@ struct CorePlaybackTests {
 
 /// Minimal HTTP origin for the proxy test: answers GET with a fixed body and
 /// echoes the header values the proxy was supposed to inject.
+private final class PlaybackFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, url.host == "api.bilibili.com", url.path == "/x/player/playurl",
+              let query = url.query else { preconditionFailure("unexpected playback request") }
+        precondition(request.cachePolicy == .reloadIgnoringLocalCacheData)
+        precondition(request.value(forHTTPHeaderField: "Referer") == "https://www.bilibili.com/")
+        precondition(request.value(forHTTPHeaderField: "User-Agent") == BiliDirectClient.browserUA)
+        if query.contains("BVOffline") || (query.contains("BVDropped") && query.contains("fnval=16")) {
+            let code: URLError.Code = query.contains("BVOffline") ? .notConnectedToInternet : .networkConnectionLost
+            client?.urlProtocol(self, didFailWithError: URLError(code))
+            return
+        }
+        let playable = (query.contains("BVFallback") || query.contains("BVDropped")) && query.contains("fnval=0")
+        let status = playable ? 200 : (query.contains("BVLimited") ? 429 : 503)
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let body = playable ? #"{"code":0,"data":{"durl":[{"url":"https://test.bilivideo.cn/a.mp4"}]}}"# : "{}"
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private final class RadioCIDFixture: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -9015,16 +9157,18 @@ final class EchoOriginServer {
                 headers[String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()] =
                     String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
             }
+            let headOnly = head.hasPrefix("HEAD ")
             let body = Data("HELLO-DASH-SEGMENT".utf8)
             var response = "HTTP/1.1 200 OK\r\n"
             response += "Content-Type: application/octet-stream\r\n"
             response += "Content-Length: \(body.count)\r\n"
             response += "Accept-Ranges: bytes\r\n"
+            response += "X-Echo-Method: \(headOnly ? "HEAD" : "GET")\r\n"
             response += "X-Echo-Referer: \(headers["referer"] ?? "MISSING")\r\n"
             response += "X-Echo-User-Agent: \(headers["user-agent"] ?? "MISSING")\r\n"
             response += "X-Echo-Range: \(headers["range"] ?? "MISSING")\r\n"
             response += "Connection: close\r\n\r\n"
-            connection.send(content: Data(response.utf8) + body, completion: .contentProcessed { _ in
+            connection.send(content: Data(response.utf8) + (headOnly ? Data() : body), completion: .contentProcessed { _ in
                 connection.cancel()
             })
         }

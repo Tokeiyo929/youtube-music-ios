@@ -131,6 +131,7 @@ extension View {
 @main
 struct YouTubeMusicApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var cloud = MusicCloud()
     @State private var player = MusicPlayerModel()
     @State private var searchHistory = SearchHistory()
     @Environment(\.scenePhase) private var scenePhase
@@ -149,12 +150,30 @@ struct YouTubeMusicApp: App {
                 // 侧首帧即 fatal (CI 47634739617)。
                 .appColorScheme()
                 .environment(player)
+                .environment(cloud)
                 .environment(searchHistory)
+                .id(ObjectIdentifier(player))
+                .onChange(of: cloud.generation) { _, _ in
+                    let previous = player
+                    player = MusicPlayerModel()
+                    if cloud.sameAccount { player.resumeAfterSync(from: previous) }
+                    searchHistory = SearchHistory()
+                    cloud.player = player
+                    FavSyncBackground.adopt(player: player)
+                    player.refreshSpotlightCatalog()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
+                    cloud.schedule()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .musicLibrarySaved)) { _ in
+                    cloud.schedule()
+                }
                 .task {
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-autoTest") { return }
                     #endif
-                    player.schedulePlayCountSync()
+                    cloud.player = player
+                    cloud.sync()
                     // feat 182: 认领弱引用, 后台处理器靠它驱动同步腿。
                     FavSyncBackground.adopt(player: player)
                     // feat 119 曲库全库索引: refresh at cold start — the
@@ -182,7 +201,7 @@ struct YouTubeMusicApp: App {
                 .task { await player.consumeShortcutQuery() }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        player.schedulePlayCountSync()
+                        cloud.sync()
                         // feat 243: 低电量镜像无通知可订, 前台化重读系统
                         // 真态 (macOS-only 符号编译错实证过)。
                         player.refreshLowPowerMode()
@@ -198,6 +217,7 @@ struct YouTubeMusicApp: App {
                     // feat 182: 进后台补提交下一次后台唤醒请求(注册后的
                     // 每次进后台都要续, 系统不自动重排)。
                     if phase == .background {
+                        cloud.sync(force: false)
                         FavSyncBackground.submitNext()
                     }
                 }

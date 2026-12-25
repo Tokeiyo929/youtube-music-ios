@@ -6,21 +6,25 @@
 
 | 对象 | 使用的标识 | 影响范围 |
 | --- | --- | --- |
-| 视频 | `bvid` | 点赞、本机累计次数、最近一次播放时间 |
-| 曲目 | `(bvid, cid)` | 分 P 歌单、缓存、字幕和音频分析 |
+| 歌曲（整个视频） | `bvid` | 曲库、歌单成员、喜欢、收藏、累计次数和最近播放记录 |
+| 具体分 P | `(bvid, cid)` | 续播位置、指定分 P 播放、缓存、字幕和音频分析 |
 | 队列行 | 独立的 UUID | 同一分 P 重复入队时，移动、移除和多选分别生效 |
 | 本次播放 | `trackSelection` | 换曲后旧请求不能替换新播放源。切换音视频和暂停续播沿用同一次播放 |
 | 播放指令 | `playbackCommand` | 同一首歌上暂停或手动定位也会取消之前的待播请求 |
 
 - App 入口在 [YouTubeMusicApp.swift](../ios/App/App/YouTubeMusicApp.swift)，负责注入播放器、启动曲库加载、接收快捷动作和系统搜索。
 - [MusicPlayerModel.swift](../ios/App/App/MusicPlayerModel.swift) 负责播放队列、音频和视频切换、系统媒体控制。当前 AVPlayerItem 的结束通知交给同一个队列入口处理，排队顺序、循环和播完本曲都在这里裁决。[PlaybackState.swift](../ios/App/App/PlaybackState.swift) 提供纯 Swift 的进度、歌词索引及队列规则。
-- [MusicService.swift](../ios/App/App/MusicService.swift) 按当前模式准备播放源，负责解析地址、组装音视频轨和提供备用地址，也处理本机播放次数同步。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和自动接续共用响应解码，缺少 cid 时才查询视频详情。
+- [MusicService.swift](../ios/App/App/MusicService.swift) 按当前模式准备播放源，负责解析地址、组装音视频轨和提供备用地址。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和自动接续共用响应解码，缺少 cid 时才查询视频详情。
 - [PlaybackClock.swift](../ios/App/App/PlaybackClock.swift) 通过 AVPlayer 的周期和边界回调更新进度、歌词行及 A-B 循环。停播或更换媒体时释放观察者。[PlaybackActivityPublisher.swift](../ios/App/App/PlaybackActivityPublisher.swift) 负责实时活动更新。
+- 取播放地址时沿用 B 站登录会话，跳过过期的接口缓存。每次取址的空闲超时为 5 秒，DASH 和 MP4 均未成功且出现暂时性网络或服务故障时，最多补试一次。离线或收到限流回应时停止本轮取址。媒体请求由本机代理转发，不附带登录凭据。
+- 在线媒体加载出错或连续缓冲 8 秒时，尝试备用线路。所有线路失败且仍在线播放时，刷新一次地址并优先尝试另一种格式。换线沿用原队列、播放进度和计数。暂停、换曲和退出账号会取消缓冲计时。
 - 切换音质时保留原播放源，等新媒体就绪后再释放。加载失败和播放途中失败都按当前媒体对象处理，先尝试备用地址，切换失败时可退回原播放源。已经暂停或离线时，在线源失败不会触发自动切歌。 播放状态只记录本次自动暂停的原因。耳机回连、网络恢复和音频中断结束各自只能恢复一次。手动暂停、睡眠定时器到期、重新播放和切歌都会清除该状态。
 - 视频在进入 Video 模式时挂载。视频播放使用渐进式 MP4，DASH 源将视频轨和音频轨装入同一个 AVPlayerItem。手动切换模式时继承进度和播放状态。新模式加载失败时，若原播放器仍就绪且当前网络策略允许，就切回原模式。进度条和全屏横滑在拖动期间只预览，松手才跳转。换曲或切换播放模式会取消旧手势。点击歌词、链接定位或切换音视频时，保留目标秒数，等当前媒体就绪后先定位再按原状态播放。连续定位只接受最后一次回调。[InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt)
 - 缓冲范围由当前媒体的 `loadedTimeRanges` 变化驱动，暂停时仍会更新。进度条只显示从预览位置或播放头开始的连续区间，诊断页按实际播放位置计算剩余缓冲秒数。
-- 曲库从 B 站搜索、收藏夹和已播放曲目积累，保存在设备上。队列单独落盘，切换歌单、清除已播或移出队列都不会使曲库丢歌。音频缓存命中时可离线播放。
-- AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。自动上报仅包含视频 ID 和累计次数，同一视频的各分 P 共用计数。手动点“立即同步播放次数”时，云端读数只用于跳过已经一致的记录。客户端始终上报本机值，不把其他设备的播放次数写入本地。旧版共享曲库和全局计数已退役。
+- [MusicLibrary.swift](../ios/App/App/MusicLibrary.swift) 按视频提供曲库列表，同时保存已知分 P 的元数据。曲库、喜欢、历史和歌单优先播放上次实际听过的分 P，找不到时使用第一个已知可播放的分 P。「已下载」筛选优先使用已缓存的最近分 P。队列单独落盘，切换歌单、清除已播或移出队列都不会使曲库丢歌。音频缓存命中时可离线播放。
+- AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。同一视频的各分 P 共用计数。
+- [MusicCloud.swift](../ios/App/App/MusicCloud.swift) 在扫码后经 HTTPS 将 SESSDATA 交给 Worker 验证，取得短期会话。Worker 依据 B 站确认的 UID 访问 Neon。旧版用户需重新扫码，曾关闭同步的用户需在“播放设置 → 账号”打开开关。首个验证成功的账号合并本机原有数据。退出时将账号快照保存在本机并切到访客，换号后加载对应的本地快照。
+- [MusicCloudState.swift](../ios/App/App/MusicCloudState.swift) 定义同步字段，涵盖曲库、歌单和封面、喜欢、收藏标记与订阅、播放次数、历史、队列、歌词、音频分析和偏好。登录凭据、设备标识及下载的音视频不进入快照。启动、回到前台、数据变更或点“立即同步”时，客户端读取云端并对照上次同步结果合并，按版本写回。发生版本冲突时重新读取一次。请求超过 8 MiB 时停止上传并在账号页提示。旧共享计数缺少 UID，不自动分配给任何账号。
 - [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[ArtworkGestures.swift](../ios/App/App/ArtworkGestures.swift) 处理封面横滑切歌。音频模式下单击放大、双击点赞。视频模式下双指缩放，纵向滑动按起点调节亮度或音量。[InnerTune Thumbnail.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Thumbnail.kt) · [MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。
 - [Artwork.swift](../ios/App/App/Artwork.swift) 按 URL 合并列表、播放器和锁屏的封面请求，后台解码，按图片内存占用缓存。[ArtworkColor.swift](../ios/App/App/ArtworkColor.swift) 从当前图片取色，播放页、歌词和相关推荐使用同一份结果。新图加载失败时使用默认背景。[Metrolist PlaybackViewModel.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/viewmodels/PlaybackViewModel.kt#L76-L117)
 
@@ -38,11 +42,11 @@
 
 [LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 管理本机历史、喜欢和收藏夹绑定。绑定歌单和收藏视频共用收藏夹选择页，取消选择会结束本次加载。收藏目标在打开时确定。绑定接受纯数字编号、`fid` 和 `media_id` 链接，`mid` 是用户编号。[yt-dlp 收藏夹解析](https://github.com/yt-dlp/yt-dlp/blob/5069ada7332af7fa0f9ac3c770f402489621cbd7/yt_dlp/extractor/bilibili.py#L1623)
 
-首次绑定和订阅同步共用分 P 解析。已知单 P 且有首个 cid 时直接入库，其他待处理视频按分 P 清单展开。最多同时解析四个视频，按收藏夹顺序和 P 序写入，以歌单实际新增曲目数反馈。已有曲目保留原位置。每轮沿用最多五页、每页二十个视频的读取范围。[yt-dlp 分 P 处理](https://github.com/yt-dlp/yt-dlp/blob/5069ada7332af7fa0f9ac3c770f402489621cbd7/yt_dlp/extractor/bilibili.py#L777-L793) · [PiliPlus 首个 cid](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/72422c23d816e7d0b227f43f8917b04a1e2c2dd2/lib/models_new/fav/fav_detail/ugc.dart)
+首次绑定和订阅同步共用分 P 解析。已知单 P 且有首个 cid 时直接入库，其他待处理视频按分 P 清单展开。最多同时解析四个视频，歌单按收藏夹顺序每个视频只加入一次，分 P 信息单独保留在曲库中。同步跳过歌单已有的视频。已有曲目保留原位置。每轮沿用最多五页、每页二十个视频的读取范围。[yt-dlp 分 P 处理](https://github.com/yt-dlp/yt-dlp/blob/5069ada7332af7fa0f9ac3c770f402489621cbd7/yt_dlp/extractor/bilibili.py#L777-L793) · [PiliPlus 首个 cid](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/72422c23d816e7d0b227f43f8917b04a1e2c2dd2/lib/models_new/fav/fav_detail/ugc.dart)
 
 歌单管理和详情由 [PlaylistViews.swift](../ios/App/App/PlaylistViews.swift) 提供。当前页面通过 `playlistPickerHost` 展示加入歌单面板。单曲可以切换所属歌单，多选时在打开面板前就按显示顺序取出曲目，队列重排不影响本次保存。
 
-B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队列。点播从选中的分 P 开始，播放全部按 P 序，随机、加入队列和缓存复用歌单控件。另存歌单、重排、合并、备份和 m3u 导入导出保留分 P 身份。旧版视频 ID 仍可按曲库中的对应曲目播放。[InnerTune OnlinePlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/OnlinePlaylistScreen.kt) · [InnerTune LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
+整条视频作为一行加入播放队列。正常顺序播放时，当前分 P 自然结束后在同一行继续下一 P，直到视频结束再切歌。手动指定的分 P 列表和缓存队列沿用自己的顺序。歌单按 BVID 去重，旧版 `bvid#cid=…` 引用中的 cid 可在本机没有曲库数据时用于播放。旧歌单读取时合并显示，移除视频会移除该视频的全部旧引用，撤销可恢复原顺序。[InnerTune OnlinePlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/OnlinePlaylistScreen.kt) · [InnerTune LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 
 合集和分 P 使用同一套列表。点当前行切换播放或暂停，点其他行保留页面。批量播放、入队、缓存和保存歌单使用当前排序。每集保留自己的视频 ID、cid 和已知页序。分节只记录在整张列表中的位置，同一 BV 下的不同集不会互相覆盖。历史和首页最近播放按视频保留最后播放的 cid，旧记录没有 cid 时沿用曲库中首个匹配项。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
@@ -74,7 +78,7 @@ B 站多分 P 视频以播放列表打开，每一 P 用各自的 cid 进入队�
 
 ## 下载、点赞与历史
 
-[AudioCache.swift](../ios/App/App/AudioCache.swift) 按视频和分 P 管理离线文件，容量清理、列表与播放提示共用一次目录扫描的结果。清空时取消下载和分析，等待中的批量下载在下一首开始前退出。响度和静音检测共用一次后台解码。播放计时器复用当前分 P 的静音区间，测量完成、删除缓存或切换开关后再读取。歌单备份、文件导入导出和本机播放次数同步从歌单管理进入。字幕、评论和收藏共用“播放设置 → 账号”中的扫码登录。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
+[AudioCache.swift](../ios/App/App/AudioCache.swift) 按视频和分 P 管理离线文件，容量清理、列表与播放提示共用一次目录扫描的结果。清空时取消下载和分析，等待中的批量下载在下一首开始前退出。响度和静音检测共用一次后台解码。播放计时器复用当前分 P 的静音区间，测量完成、删除缓存或切换开关后再读取。歌单管理提供本地文件导入导出及账号云同步入口。字幕、评论和收藏共用“播放设置 → 账号”中的扫码登录。[InnerTune StorageSettings.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/StorageSettings.kt) · [BackupAndRestore.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/settings/BackupAndRestore.kt)
 
 手动下载与智能下载均按分 P 去重。点赞触发的智能下载遵循网络偏好，手动下载独立处理。清理孤儿缓存时先解析歌单中的 `bvid#cid=…` 引用。只要曲库、歌单、点赞、历史或队列仍引用该视频，就保留它的所有分 P。清理按实际成功删除的缓存组计数，最后刷新一次目录。
 

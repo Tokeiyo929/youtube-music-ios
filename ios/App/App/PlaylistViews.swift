@@ -711,7 +711,7 @@ struct PlaylistDetailView: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     @State private var isSelecting = false
-    @State private var selection: Set<DemoTrack.MediaID> = []
+    @State private var selection: Set<String> = []
     @Environment(PlaylistPicker.self) private var picker
     @State private var isEditingDescription = false
     @State private var descriptionDraft = ""
@@ -723,7 +723,7 @@ struct PlaylistDetailView: View {
         let visible = needle.isEmpty ? tracks : tracks.filter {
             PlaybackState.searchPasses(scope: .all, title: $0.title, artist: $0.artist, query: needle)
         }
-        let visibleIDs = isSelecting ? Set(visible.map(\.mediaID)) : []
+        let visibleIDs = isSelecting ? Set(visible.map(\.bvid)) : []
         let checked = selection.intersection(visibleIDs)
         List {
             if !isSelecting && !isSearching && !isReordering {
@@ -743,7 +743,7 @@ struct PlaylistDetailView: View {
                 if visible.isEmpty {
                     ContentUnavailableView(query.isEmpty ? "歌单暂无歌曲" : "没有匹配的歌曲", systemImage: "music.note")
                 }
-                ForEach(visible, id: \.mediaID) { item in
+                ForEach(visible, id: \.bvid) { item in
                     SelectableTrackRow(track: item, tracks: tracks, selection: $selection,
                                        isSelecting: isSelecting, isReordering: isReordering, playlist: name,
                                        dismissKeyboard: { searchFocused = false }) {
@@ -855,14 +855,14 @@ struct PlaylistDetailView: View {
         // open from the probe).
         .onChange(of: player.harnessPlaylistBatchNextFire) { _, fire in
             if fire, isSelecting {
-                let chosen = visible.filter { checked.contains($0.mediaID) }
+                let chosen = visible.filter { checked.contains($0.bvid) }
                 player.appendToQueue(chosen, next: true)
                 player.harnessPlaylistBatchNextFire = false
             }
         }
         .onChange(of: player.harnessPlaylistBatchLikeFire) { _, fire in
             if fire, isSelecting {
-                let chosen = visible.filter { checked.contains($0.mediaID) }
+                let chosen = visible.filter { checked.contains($0.bvid) }
                 player.likeTrackRows(chosen)
                 player.harnessPlaylistBatchLikeFire = false
             }
@@ -870,7 +870,7 @@ struct PlaylistDetailView: View {
         .onAppear {
             if player.harnessPlaylistSelectDrill {
                 player.harnessPlaylistSelectDrill = false
-                selection = Set(visible.prefix(2).map(\.mediaID))
+                selection = Set(visible.prefix(2).map(\.bvid))
                 isSelecting = true
                 player.note("select drill armed")
             }
@@ -879,7 +879,7 @@ struct PlaylistDetailView: View {
                 player.harnessPlaylistMoveDrill = false
                 player.harnessPlaylistCopyDrill = false
                 let chosen = Array(visible.prefix(2))
-                selection = Set(chosen.map(\.mediaID))
+                selection = Set(chosen.map(\.bvid))
                 isSelecting = true
                 Task {
                     try? await Task.sleep(for: .milliseconds(900))

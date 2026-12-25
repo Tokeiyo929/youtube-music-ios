@@ -8,16 +8,16 @@ struct LibraryView: View {
     @State private var downloadedOnly = false
     @State private var sort: PlaybackState.LibrarySort = .title
     @State private var isSelecting = false
-    @State private var selection: Set<DemoTrack.MediaID> = []
+    @State private var selection: Set<String> = []
 
     var body: some View {
         let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
                                                    downloadedOnly: downloadedOnly, sort: sort)
-        let tracks = visible.map { player.libraryTracks[$0] }
+        let tracks = visible.compactMap { downloadedOnly ? player.downloadedSong(at: $0) : player.libraryTracks[$0] }
         let showsIndex = sort == .title && query.isEmpty && !isSelecting && tracks.count > 1
         let displayTitles = showsIndex ? tracks.map(\.title) : []
         let letters = PlaybackState.libraryIndexLetters(for: displayTitles)
-        let visibleIDs = isSelecting ? Set(tracks.map(\.mediaID)) : []
+        let visibleIDs = isSelecting ? Set(tracks.map(\.bvid)) : []
         let checked = selection.intersection(visibleIDs)
         NavigationStack {
             ScrollViewReader { proxy in
@@ -29,7 +29,7 @@ struct LibraryView: View {
                     if tracks.isEmpty {
                         ContentUnavailableView("没有符合条件的歌曲", systemImage: "music.note")
                     }
-                    ForEach(tracks, id: \.mediaID) { track in
+                    ForEach(tracks, id: \.bvid) { track in
                         SelectableTrackRow(track: track, tracks: tracks, selection: $selection,
                                            isSelecting: isSelecting) {
                             isSelecting = true
@@ -41,7 +41,7 @@ struct LibraryView: View {
                     // header for the bottom action bar, so the normal
                     // face keeps this header to itself.
                     if !isSelecting {
-                        songControls(visible: visible)
+                        songControls(tracks: tracks)
                     }
                 }
             }
@@ -73,7 +73,7 @@ struct LibraryView: View {
             .onAppear {
                 #if DEBUG
                 if player.harnessLibrarySelectDrill && !isSelecting {
-                    selection = Set(tracks.prefix(2).map(\.mediaID))
+                    selection = Set(tracks.prefix(2).map(\.bvid))
                     isSelecting = true
                 }
                 player.harnessLibraryIndexLettersOut = letters.joined()
@@ -109,7 +109,7 @@ struct LibraryView: View {
             // only-add path the 点赞 button takes (245 同门).
             .onChange(of: player.harnessLibraryLikeFire) { _, fire in
                 if fire, isSelecting {
-                    player.likeTrackRows(tracks.filter { checked.contains($0.mediaID) })
+                    player.likeTrackRows(tracks.filter { checked.contains($0.bvid) })
                     player.harnessLibraryLikeFire = false
                 }
             }
@@ -140,7 +140,7 @@ struct LibraryView: View {
         #if DEBUG
         player.harnessLibraryIndexJumpedTo = titles[anchor]
         #endif
-        withAnimation { proxy.scrollTo(tracks[anchor].mediaID, anchor: .top) }
+        withAnimation { proxy.scrollTo(tracks[anchor].bvid, anchor: .top) }
     }
 
     private var collectionLinks: some View {
@@ -187,7 +187,7 @@ struct LibraryView: View {
         .foregroundStyle(Color.primary)
     }
 
-    private func songControls(visible: [Int]) -> some View {
+    private func songControls(tracks: [DemoTrack]) -> some View {
         HStack {
             Menu {
                 Picker("排序", selection: $sort) {
@@ -205,14 +205,14 @@ struct LibraryView: View {
             .accessibilityLabel("排序和筛选，\(sort.label)")
             Spacer()
             Button {
-                Task { await player.playLibraryShuffled(indices: visible) }
+                Task { await player.playTracks(tracks, shuffle: true, keepCurrentItem: true) }
             } label: {
                 Label("随机播放", systemImage: "shuffle")
                     .labelStyle(.iconOnly)
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("随机播放当前列表")
-            .disabled(visible.isEmpty)
+            .disabled(tracks.isEmpty)
         }
         .buttonStyle(.borderless)
     }

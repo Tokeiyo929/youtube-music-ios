@@ -34,7 +34,10 @@ enum SplitSidebar {
 /// Kept in its own Foundation-only file so the swiftc core test layer can
 /// compile and exercise the decoding logic (see tests/CorePlaybackTests.swift).
 struct DemoTrack: Codable {
-    let title: String
+    var title: String
+    // Optional fields keep existing library and queue snapshots readable.
+    var videoTitle: String?
+    var continuesVideo: Bool?
     let artist: String
     let artworkURL: URL
     let lyrics: [LyricLine]
@@ -102,8 +105,7 @@ struct DemoTrack: Codable {
 
 }
 
-/// Local playback is the only source of increments. Sync compares device
-/// counts with the server without importing plays from other devices.
+/// Per-video totals are synced with the active account.
 enum LocalPlayCounter {
     static let storageKey = "local_play_counts"
 
@@ -131,41 +133,7 @@ enum LocalPlayCounter {
         return tally
     }
 
-    private static func isVideoID(_ id: String) -> Bool {
-        id.hasPrefix("BV") && id.utf8.count == 12 && id.utf8.dropFirst(2).allSatisfy {
-            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
-        }
-    }
-
-    static func pendingUploads(local: [String: Int], acknowledged: [String: Int]) -> [(key: String, value: Int)] {
-        local.filter {
-            $0.value > 0 && acknowledged[$0.key] != $0.value && isVideoID($0.key)
-        }.sorted { $0.key < $1.key }
-    }
-
-    /// PostgreSQL int8 may arrive as a string. A missing response leaves the
-    /// last successful upload receipts intact.
-    static func remoteCounts(from data: Data) -> [String: Int]? {
-        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let items = root["items"] as? [[String: Any]] else { return nil }
-        var tally: [String: Int] = [:]
-        for item in items {
-            guard let bvid = item["video_id"] as? String, isVideoID(bvid) else { continue }
-            let raw = item["play_count"]
-            var value: Int?
-            if let n = raw as? Int { value = n }
-            else if let n = raw as? NSNumber { value = n.intValue }
-            else if let text = raw as? String { value = Int(text) }
-            guard let value, value > 0 else { continue }
-            tally[bvid] = value
-        }
-        return tally
-    }
-
-    /// feat 334 重置收听统计: 整表清零, 返回清零前快照供撤销 (302
-    /// SongMatchHistoryStore.clearAll 同族——先捕快照后摘键)。增量真源
-    /// 是本地 tally, 云端 syncPlayCounts 是设备计数镜像, 清零后镜像随
-    /// 下次同步跟随是设计语义不是缺陷。
+    /// Keep the previous totals for undo. A reset is included in the next account sync.
     static func clearAll(defaults: UserDefaults = .standard) -> [String: Int] {
         let snapshot = counts(defaults: defaults)
         defaults.removeObject(forKey: storageKey)
@@ -1020,6 +988,25 @@ enum ThreadPagePlan {
 
 /// Imported video links can omit the part identifier.
 struct PlaylistTrackReference {
+    static func videoID(_ key: String) -> String { PlaylistTrackReference(key)?.bvid ?? key }
+
+    /// Old backups can mix a bare BVID and one or more CID-qualified references.
+    /// Keep the first position, but retain a usable CID even when it came later.
+    static func videoKeys(_ keys: [String]) -> [String] {
+        var positions: [String: Int] = [:]
+        var result: [String] = []
+        for key in keys where !key.isEmpty {
+            let video = videoID(key)
+            if let index = positions[video] {
+                if result[index] == video && key != video { result[index] = key }
+            } else {
+                positions[video] = result.count
+                result.append(key)
+            }
+        }
+        return result
+    }
+
     let bvid: String
     let cid: UInt64?
 
@@ -1166,18 +1153,19 @@ enum LocalPlaylistStore {
     static func toggle(bvid: String, name: String, defaults: UserDefaults = .standard) -> Bool {
         var lists = dictionary(defaults: defaults)
         var bvids = lists[name] ?? []
-        if let index = bvids.firstIndex(of: bvid) {
-            bvids.remove(at: index)
-        } else {
-            bvids.append(bvid)
-        }
+        let video = PlaylistTrackReference.videoID(bvid)
+        let count = bvids.count
+        bvids.removeAll { PlaylistTrackReference.videoID($0) == video }
+        let adding = bvids.count == count
+        if adding { bvids.append(video) }
         lists[name] = bvids
         defaults.set(lists, forKey: storageKey)
-        return bvids.contains(bvid)
+        return adding
     }
 
     static func contains(bvid: String, name: String, defaults: UserDefaults = .standard) -> Bool {
-        dictionary(defaults: defaults)[name]?.contains(bvid) ?? false
+        let video = PlaylistTrackReference.videoID(bvid)
+        return dictionary(defaults: defaults)[name]?.contains { PlaylistTrackReference.videoID($0) == video } ?? false
     }
 
     /// Bulk append (the save-the-queue flow): joins only the tracks the
@@ -1186,7 +1174,7 @@ enum LocalPlaylistStore {
     /// that does not exist is inert — callers create it first. Returns
     /// how many tracks actually joined.
     @discardableResult
-    static func append(bvids: [String], name: String, identity: (String) -> String = { $0 },
+    static func append(bvids: [String], name: String, identity: (String) -> String = PlaylistTrackReference.videoID,
                        defaults: UserDefaults = .standard) -> Int {
         var lists = dictionary(defaults: defaults)
         guard !name.isEmpty, var joined = lists[name] else { return 0 }
@@ -1201,7 +1189,7 @@ enum LocalPlaylistStore {
 
     /// Move the visible songs among their original slots in the saved list.
     static func reorder(name: String, visibleBvids: Set<String>, from source: IndexSet, to destination: Int,
-                        identity: (String) -> String = { $0 }, defaults: UserDefaults = .standard) {
+                        identity: (String) -> String = PlaylistTrackReference.videoID, defaults: UserDefaults = .standard) {
         var lists = dictionary(defaults: defaults)
         guard var bvids = lists[name] else { return }
         let slots = bvids.indices.filter { visibleBvids.contains(bvids[$0]) }
@@ -1235,7 +1223,7 @@ enum LocalPlaylistStore {
     // A move writes both playlists together. The input order is the order shown in the list.
     @discardableResult
     static func remove(_ keys: [String], from name: String, movingTo target: String? = nil,
-                       identity: (String) -> String = { $0 }, defaults: UserDefaults = .standard) -> RowEdit? {
+                       identity: (String) -> String = PlaylistTrackReference.videoID, defaults: UserDefaults = .standard) -> RowEdit? {
         var lists = dictionary(defaults: defaults)
         guard let before = lists[name] else { return nil }
         let selected = Set(keys.map(identity))
@@ -1341,7 +1329,7 @@ enum LocalPlaylistStore {
         return true
     }
 
-    static func deduplicate(_ name: String, identity: (String) -> String = { $0 },
+    static func deduplicate(_ name: String, identity: (String) -> String = PlaylistTrackReference.videoID,
                             defaults: UserDefaults = .standard) -> RowEdit? {
         var lists = dictionary(defaults: defaults)
         guard let before = lists[name] else { return nil }
@@ -1360,7 +1348,7 @@ enum LocalPlaylistStore {
     /// like append. Returns how many tracks actually joined, for the
     /// toast.
     @discardableResult
-    static func merge(from source: String, into target: String, deleteSource: Bool, identity: (String) -> String = { $0 },
+    static func merge(from source: String, into target: String, deleteSource: Bool, identity: (String) -> String = PlaylistTrackReference.videoID,
                       defaults: UserDefaults = .standard) -> Int {
         var lists = dictionary(defaults: defaults)
         guard !source.isEmpty, !target.isEmpty, source != target,
@@ -1689,13 +1677,22 @@ enum PlaylistBackup {
     /// Serializes every list (name-ascending, the store's read order);
     /// nil on an empty store — the UI hides export when there is nothing
     /// to back up.
-    static func exportJSON(defaults: UserDefaults = .standard) -> String? {
+    static func exportJSON(defaults: UserDefaults = .standard,
+                           playbackCID: (String) -> UInt64? = { _ in nil }) -> String? {
         let lists = LocalPlaylistStore.playlists(defaults: defaults)
             .filter { !$0.bvids.isEmpty }
         guard !lists.isEmpty else { return nil }
         let payload = Payload(
             version: version,
-            playlists: lists.map { .init(name: $0.name, bvids: $0.bvids) }
+            playlists: lists.map { list in
+                // Include a playback hint so another device can open a song without a local catalog.
+                let keys = list.bvids.map { key -> String in
+                    guard let ref = PlaylistTrackReference(key), ref.cid == nil,
+                          let cid = playbackCID(ref.bvid) else { return key }
+                    return PlaylistTrackReference(bvid: ref.bvid, cid: cid).key
+                }
+                return .init(name: list.name, bvids: keys)
+            }
         )
         guard let data = try? JSONEncoder().encode(payload),
               let text = String(data: data, encoding: .utf8) else { return nil }
@@ -1707,7 +1704,7 @@ enum PlaylistBackup {
     /// tracks they lack (merged count), and the added tally covers every
     /// track that actually joined across both. Returns nil when the text
     /// is not a recognizable version-1 backup.
-    static func importJSON(_ text: String, identity: (String) -> String = { $0 },
+    static func importJSON(_ text: String, identity: (String) -> String = PlaylistTrackReference.videoID,
                            defaults: UserDefaults = .standard) -> ImportOutcome? {
         guard let data = text.data(using: .utf8),
               let payload = try? JSONDecoder().decode(Payload.self, from: data),
@@ -1717,7 +1714,7 @@ enum PlaylistBackup {
         var added = 0
         for entry in payload.playlists {
             let name = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let bvids = entry.bvids.filter { !$0.isEmpty }
+            let bvids = PlaylistTrackReference.videoKeys(entry.bvids)
             guard !name.isEmpty, !bvids.isEmpty else { continue }
             if LocalPlaylistStore.playlists(defaults: defaults).contains(where: { $0.name == name }) {
                 let joined = LocalPlaylistStore.append(bvids: bvids, name: name, identity: identity, defaults: defaults)
@@ -1734,11 +1731,7 @@ enum PlaylistBackup {
     }
 }
 
-/// Device-plays sync token (本机播放次数): the passcode gating the
-/// worker's device-plays route, persisted locally alongside the play
-/// counts it protects. Reads and saves trim, and a blank save erases the
-/// key so a mistyped token never lingers. Kept here so the core test
-/// layer can pin it with an isolated defaults suite.
+/// Preserve an explicit opt-out from the old device-only sync.
 enum CloudBackupKey {
     static let devicePlaySyncKey = "sync_device_play_counts"
     static var isDevicePlaySyncEnabled: Bool { isDevicePlaySyncEnabled() }
@@ -1750,22 +1743,6 @@ enum CloudBackupKey {
         defaults.object(forKey: devicePlaySyncKey) == nil ? true : defaults.bool(forKey: devicePlaySyncKey)
     }
 
-    static let storageKey = "playlist_cloud_backup_token"
-
-    static func token(defaults: UserDefaults = .standard) -> String? {
-        let raw = defaults.string(forKey: storageKey) ?? ""
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    static func save(_ token: String, defaults: UserDefaults = .standard) {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            defaults.removeObject(forKey: storageKey)
-        } else {
-            defaults.set(trimmed, forKey: storageKey)
-        }
-    }
 }
 
 /// feat 100 (B站 CC 字幕登录墙): the user's SESSDATA cookie value, obtained
@@ -1776,14 +1753,7 @@ enum CloudBackupKey {
 /// CC lyrics (the worker's egress IP is 412-blocked by bilibili, so
 /// proxying through it is dead).
 ///
-/// 单用户装机即登录(feat 170):仓库内恒是占位串(非真凭据);CI 在
-/// build-ios.yml 的烘焙步骤把占位串替换成 secrets.BILI_SESSDATA /
-/// secrets.BILI_JCT 的值(无 secret 时替换成空串)后编译,真凭据只存
-/// 在于 CI 构建,不进仓库。装机后第
-/// 一次读到空存储就从烘焙值播种进 UserDefaults,用户无需再手动粘贴。
-/// smoke/autotest 车道(-autoSmoke/-autoTest 启动参)恒不播
-/// 种——那两道车道靠未登录分支出确定性文案,且带凭据会把探针的点赞/
-/// 评论/关注变成对真实账号的写操作。
+/// Legacy placeholder handling for older builds. New releases require QR login.
 enum BiliBakedCredentials {
     static let sessdata = "__BILI_BAKED_SESSDATA__"
     static let jct = "__BILI_BAKED_JCT__"
@@ -1893,6 +1863,7 @@ enum BiliCredentialsSignOut {
             || defaults.string(forKey: BiliJctKey.storageKey) != nil
         defaults.removeObject(forKey: BiliSessdataKey.storageKey)
         defaults.removeObject(forKey: BiliJctKey.storageKey)
+        defaults.removeObject(forKey: "music.confirmedQR")
         defaults.set(true, forKey: flagKey)
         return hadAny
     }
@@ -2436,6 +2407,10 @@ enum LocalColorSchemeStore {
 
 /// An unparsable snapshot reads as nil and the app falls back to its
 /// catalog-seeded state. Isolated-suite testable like the other stores.
+extension Notification.Name {
+    static let musicLibrarySaved = Notification.Name("musicLibrarySaved")
+}
+
 enum LocalLibraryStore {
     private static let file = URL.applicationSupportDirectory.appendingPathComponent("music-library.json")
     private static let writer = DispatchQueue(label: "music-library-write", qos: .utility)
@@ -2445,11 +2420,26 @@ enum LocalLibraryStore {
         return try? JSONDecoder().decode([DemoTrack].self, from: data)
     }
 
+    static func synchronizedTracks() throws -> [DemoTrack] {
+        try writer.sync {
+            guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+            return try JSONDecoder().decode([DemoTrack].self, from: Data(contentsOf: file))
+        }
+    }
+
+    static func replace(_ tracks: [DemoTrack]) throws {
+        try writer.sync {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(tracks).write(to: file, options: .atomic)
+        }
+    }
+
     static func save(_ tracks: [DemoTrack]) {
         writer.async {
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try JSONEncoder().encode(tracks).write(to: file, options: .atomic)
+                DispatchQueue.main.async { NotificationCenter.default.post(name: .musicLibrarySaved, object: nil) }
             } catch {
                 print("library save failed: \(error.localizedDescription)")
             }

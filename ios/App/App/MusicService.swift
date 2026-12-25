@@ -2,76 +2,13 @@ import Foundation
 import AVFoundation
 
 @MainActor final class MusicService {
-    private let playsEndpoint = URL(string: "https://myfood.tuqingyu.xyz/api/music/device-plays")!
-
-    func syncPlayCounts(_ counts: [(key: String, value: Int)], token: String) async -> Bool {
-        struct Count: Encodable {
-            let video_id: String
-            let play_count: Int
-        }
-
-        let items = counts.map { Count(video_id: $0.key, play_count: $0.value) }
-        var request = URLRequest(url: playsEndpoint)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 8
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(token, forHTTPHeaderField: "x-backup-token")
-        guard let body = try? JSONEncoder().encode(["items": items]) else { return false }
-        request.httpBody = body
-        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 200
-    }
-
-    func fetchPlayCounts(token: String) async -> [String: Int]? {
-        var request = URLRequest(url: playsEndpoint)
-        request.timeoutInterval = 8
-        request.setValue(token, forHTTPHeaderField: "x-backup-token")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return LocalPlayCounter.remoteCounts(from: data)
-    }
-
-    /// Prefer one muxed file in Video mode and the audio rendition in Song mode.
     func resolveStream(bvid: String, cid: UInt64, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil,
-                       audioOnly: Bool = false, note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
-        let progressiveFirst = !audioOnly && preferredVideoID == nil && preferredAudioID == nil
-        if progressiveFirst, let stream = await resolveProgressive(bvid: bvid, cid: cid, note: note) {
-            return stream
-        }
-        guard !Task.isCancelled else { return nil }
-        if let dash = BilibiliStreamResolver.requestURL(bvid: bvid, cid: cid),
-           let stream = await playurl(dash, preferredVideoID: preferredVideoID, preferredAudioID: preferredAudioID, note: note),
-           stream.audioURL != nil, audioOnly || stream.videoURL != nil {
-            return stream
-        }
-        guard !progressiveFirst, !Task.isCancelled else { return nil }
-        return await resolveProgressive(bvid: bvid, cid: cid, note: note)
-    }
-
-    func resolveProgressive(bvid: String, cid: UInt64, note: @escaping (String) -> Void) async -> BilibiliStream? {
-        guard let url = BilibiliStreamResolver.html5RequestURL(bvid: bvid, cid: cid),
-              let stream = await playurl(url, note: note), stream.isMuxed else { return nil }
-        return stream
-    }
-
-    private func playurl(_ url: URL, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil, note: @escaping (String) -> Void) async -> BilibiliStream? {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
-        request.setValue("youtube-music-ios/1.0", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://www.bilibili.com/", forHTTPHeaderField: "Referer")
-        guard let (data, response) = try? await URLSession.shared.data(for: request) else {
-            note("playurl transport failed: \(url.query?.suffix(60) ?? "")")
-            return nil
-        }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 200, let stream = BilibiliStreamResolver.resolve(data, preferredVideoID: preferredVideoID, preferredAudioID: preferredAudioID) {
-            note("playurl http=200 code=0 bytes=\(data.count)")
-            return stream
-        }
-        let code = (try? JSONSerialization.jsonObject(with: data))
-            .flatMap { ($0 as? [String: Any])?["code"] as? Int }
-        note("playurl http=\(status) code=\(code.map(String.init) ?? "?") bytes=\(data.count)")
-        return nil
+                       audioOnly: Bool = false, replacingMuxed: Bool? = nil,
+                       note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
+        let defaultMP4 = !audioOnly && preferredVideoID == nil && preferredAudioID == nil
+        return await BiliDirectClient.shared.playbackStream(
+            bvid: bvid, cid: cid, video: !audioOnly, videoQuality: preferredVideoID, audioQuality: preferredAudioID,
+            progressiveFirst: replacingMuxed.map { !$0 } ?? defaultMP4, note: note)
     }
 
     func subtitleEntries(for media: DemoTrack.MediaID) async throws -> [BiliDirectClient.SubtitleEntry] {
@@ -124,35 +61,30 @@ extension MusicService {
         let backups: [URL]
     }
 
-    /// Only prepare the requested mode. DASH video already contains its own
-    /// audio track, so probing a second audio player first delays video startup.
+    /// DASH needs separate audio and video tracks only in video mode.
     func preparePlayback(for track: DemoTrack, video: Bool, videoQuality: Int?,
-                         audioQuality: Int?, note: @escaping (String) -> Void) async -> PlaybackSource? {
+                         audioQuality: Int?, replacingMuxed: Bool?, note: @escaping (String) -> Void) async -> PlaybackSource? {
         guard !Task.isCancelled else { return nil }
         await StreamProxyServer.shared.start()
         guard !Task.isCancelled,
               let stream = await resolveStream(bvid: track.bvid, cid: track.cid,
                                                preferredVideoID: videoQuality, preferredAudioID: audioQuality,
-                                               audioOnly: !video, note: note),
+                                               audioOnly: !video, replacingMuxed: replacingMuxed, note: note),
               !Task.isCancelled else { return nil }
 
         if stream.isMuxed { return progressiveSource(stream) }
-        if video {
-            if let item = await makeVideoItem(from: stream) {
-                return PlaybackSource(item: item, stream: stream, backups: [])
-            }
-        } else if let primary = stream.audioURL {
-            let candidates = [primary] + stream.audioBackups.filter { $0 != primary }
-            for (index, url) in candidates.enumerated() {
-                guard !Task.isCancelled else { return nil }
-                if let item = await makeAudioItem(for: url) {
-                    return PlaybackSource(item: item, stream: stream, backups: Array(candidates.dropFirst(index + 1)))
-                }
-            }
+        if !video, let primary = stream.audioURL {
+            // Mount immediately so the player's buffering deadline also covers track discovery.
+            return PlaybackSource(item: mediaItem(for: primary), stream: stream, backups: stream.audioBackups)
         }
-        // With default video settings resolveStream already attempted MP4.
-        guard !video || videoQuality != nil || audioQuality != nil, !Task.isCancelled,
-              var fallback = await resolveProgressive(bvid: track.bvid, cid: track.cid, note: note),
+        if let item = await makeVideoItem(from: stream) {
+            return PlaybackSource(item: item, stream: stream, backups: [])
+        }
+        let alreadyTriedMP4 = replacingMuxed.map { !$0 } ?? (videoQuality == nil && audioQuality == nil)
+        guard !alreadyTriedMP4, !Task.isCancelled,
+              var fallback = await BiliDirectClient.shared.playbackStream(
+                  bvid: track.bvid, cid: track.cid, video: true, videoQuality: nil, audioQuality: nil,
+                  progressiveFirst: true, progressiveOnly: true, note: note),
               !Task.isCancelled else { return nil }
         fallback.videoTiers = stream.videoTiers
         fallback.audioTiers = stream.audioTiers
@@ -175,27 +107,24 @@ extension MusicService {
         return AVURLAsset(url: remote, options: options)
     }
 
-    private func makeAudioItem(for remote: URL) async -> AVPlayerItem? {
-        let asset = mediaAsset(for: remote)
-        do {
-            let tracks = try await asset.loadTracks(withMediaType: .audio)
-            guard !tracks.isEmpty else { return nil }
-            return AVPlayerItem(asset: asset)
-        } catch {
-            return nil
+    private func loadTrack(_ type: AVMediaType, urls: [URL]) async -> (AVURLAsset, AVAssetTrack)? {
+        for url in urls {
+            guard !Task.isCancelled else { return nil }
+            let asset = mediaAsset(for: url)
+            if let track = try? await asset.loadTracks(withMediaType: type).first { return (asset, track) }
         }
+        return nil
     }
 
     private func makeVideoItem(from stream: BilibiliStream) async -> AVPlayerItem? {
         guard let video = stream.videoURL else { return nil }
         guard let audio = stream.audioURL else { return nil }
-        let videoAsset = mediaAsset(for: video)
-        let audioAsset = mediaAsset(for: audio)
         do {
-            async let videoTracks = videoAsset.loadTracks(withMediaType: .video)
-            async let audioTracks = audioAsset.loadTracks(withMediaType: .audio)
-            guard let picture = try await videoTracks.first, let sound = try await audioTracks.first,
+            async let videoTrack = loadTrack(.video, urls: [video] + stream.videoBackups)
+            async let audioTrack = loadTrack(.audio, urls: [audio] + stream.audioBackups)
+            guard let (videoAsset, picture) = await videoTrack, let (audioAsset, sound) = await audioTrack,
                   !Task.isCancelled else { return nil }
+            defer { withExtendedLifetime((videoAsset, audioAsset)) {} }
             let composition = AVMutableComposition()
             guard let pictureTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
                   let soundTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }

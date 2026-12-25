@@ -36,6 +36,10 @@ final class AudioCache {
         audioCids[track.bvid]?.contains(track.cid) == true
     }
 
+    func cachedParts(for bvid: String) -> Set<UInt64> {
+        audioCids[bvid] ?? []
+    }
+
     func refresh(enforceQuota: Bool = false) {
         let cap = enforceQuota ? StreamCache.capacityBytes : 0
         var entries = StreamCache.directoryEntries(includeDates: cap > 0)
@@ -80,12 +84,16 @@ final class AudioCache {
         return true
     }
 
-    func clear() {
+    func cancelPendingWork() {
         generation = UUID()
         for download in downloads.values { download.cancel() }
         downloads.removeAll()
         for analysis in analyses.values { analysis.cancel() }
         analyses.removeAll()
+    }
+
+    func clear() {
+        cancelPendingWork()
         StreamCache.clearAll()
         LocalLoudnessStore.removeAll()
         LocalSilenceStore.removeAll()

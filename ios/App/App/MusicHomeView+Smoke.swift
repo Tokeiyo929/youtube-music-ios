@@ -1943,7 +1943,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("31-playlist-select") { cont.resume() }
         }
-        let checked = Set(player.playlistTracks(name: seedName).prefix(2).map(\.mediaID))
+        let checked = Set(player.playlistTracks(name: seedName).prefix(2).map(\.bvid))
         let removed = player.removePlaylistTracks(name: seedName, ids: checked)
         player.isPlaylistDetailHarnessPresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
@@ -2212,7 +2212,7 @@ extension MusicHomeView {
         let preTrack = player.track
         let items = player.harnessSeedFavImportQueue()
         defer { TestHarness.harnessOffsitePageList = nil }
-        let expected = ["BVfav0#cid=1", "BVfav1#cid=2", "BVfav1#cid=4", "BVfav2#cid=3"]
+        let expected = ["BVfav0", "BVfav1", "BVfav2"]
         player.isLibraryPresented = true
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         player.isFavImportPresented = true
@@ -2228,7 +2228,7 @@ extension MusicHomeView {
         let added = await player.applyFavImport(items: items, folderTitle: folder)
         try? await Task.sleep(nanoseconds: 500_000_000)
         let stored = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
-        let orderOK = added == 4 && stored == expected
+        let orderOK = added == 3 && stored == expected && player.libraryTrack(bvid: "BVfav1", cid: 4) != nil
         let queueUntouched = player.queue.map(\.bvid) == ["BVfav0", "BVfav1", "BVfav2"]
         let fakeQueued = player.queue.contains(where: { $0.bvid == "BVfavfake" })
         let readded = await player.applyFavImport(items: items, folderTitle: folder)
@@ -3062,7 +3062,7 @@ extension MusicHomeView {
         let preTrack = player.track
         let items = player.harnessSeedFavImportQueue()
         defer { TestHarness.harnessOffsitePageList = nil }
-        let expected = ["BVfav0#cid=1", "BVfav1#cid=2", "BVfav1#cid=4", "BVfav2#cid=3"]
+        let expected = ["BVfav0", "BVfav1", "BVfav2"]
         LocalPlaylistStore.create(folder)
         player.harnessRefreshPlaylists()
         player.recordFavSubscription(fid: probeFid, title: folder)
@@ -3070,7 +3070,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         let stored1 = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
         let queueBvids = player.queue.map(\.bvid)
-        let firstOK = added1 == 4 && stored1 == expected
+        let firstOK = added1 == 3 && stored1 == expected
             && queueBvids == ["BVfav0", "BVfav1", "BVfav2"]
             && !stored1.contains("BVfavfake")
         // Second pass: every fetched row folds out — the duplicate folds
@@ -3156,10 +3156,10 @@ extension MusicHomeView {
         // append adds every row it lacks, so the list gains the three
         // seed tracks in playback order.
         let seedTracks = player.queuePlaybackOrder.map { player.queue[$0] }
-        let added1 = player.addTracksToPlaylist(probeListName, tracks: player.queuePlaybackOrder.map { player.queue[$0] })
+        let added1 = player.createPlaylist(named: probeListName, tracks: seedTracks)
         let list1 = player.playlistTracks(name: probeListName).map(\.mediaID)
         let round1OK = added1 == 3 && list1 == seedTracks.map(\.mediaID)
-            && seedTracks.allSatisfy { player.isInPlaylist(probeListName, trackID: $0.mediaID) }
+            && seedTracks.allSatisfy { player.isInPlaylist(probeListName, bvid: $0.bvid) }
         print("HARNESS multiSaveProbe: added1=\(added1) list1=\(list1) round1OK=\(round1OK)"); fflush(stdout)
         // Round 2 — the same call again: append is only-add, so nothing
         // joins and the list stays byte-identical (idempotent +0).
@@ -8888,7 +8888,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 移除前 2 行: 与行内滑删同一 removePlaylistTracks 入口 (pill
         // 就地武装, undo 走 undo.rows 整段插回)。
-        let removed = Set(player.playlistTracks(name: seedName).prefix(2).map(\.mediaID))
+        let removed = Set(player.playlistTracks(name: seedName).prefix(2).map(\.bvid))
         let count = player.removePlaylistTracks(name: seedName, ids: removed)
         try? await Task.sleep(nanoseconds: 800_000_000)
         let live1 = player.playlistTracks(name: seedName).map(\.mediaID)
@@ -10392,7 +10392,7 @@ extension MusicHomeView {
             TestHarness.waitForAck("277-playlist-duration") { cont.resume() }
         }
         // 拍2: removePlaylistTracks 抽首行, 行数与总时长联动降级。
-        let target = Set(rows.map(\.mediaID).prefix(1))
+        let target = Set(rows.map(\.bvid).prefix(1))
         let removed = player.removePlaylistTracks(name: "probe 总时长歌单", ids: target)
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let rows2 = player.playlistTracks(name: "probe 总时长歌单")
@@ -10625,9 +10625,9 @@ extension MusicHomeView {
         let added = player.addTracksToPlaylist("烟选歌单 A", tracks: chosen)
         let aCount = player.playlistTracks(name: "烟选歌单 A").count
         let item = player.queue[0]
-        let before = player.isInPlaylist("烟选歌单 A", trackID: item.mediaID)
+        let before = player.isInPlaylist("烟选歌单 A", bvid: item.bvid)
         player.togglePlaylist("烟选歌单 A", item: item)
-        let after = player.isInPlaylist("烟选歌单 A", trackID: item.mediaID)
+        let after = player.isInPlaylist("烟选歌单 A", bvid: item.bvid)
         probePicker.request?.query = ""
         try? await Task.sleep(nanoseconds: 400_000_000)
         let ok2 = added == 2 && aCount == 2 && !before && after
@@ -14048,9 +14048,9 @@ extension MusicHomeView {
         }
         // 拍2: picker 行按钮同款合同 togglePlaylist——当前曲目入「烟344甲」,
         // membership 镜像翻转即数据面判据 (279 模板)。
-        let before = player.isInPlaylist("烟344甲", trackID: player.track.mediaID)
+        let before = player.isInPlaylist("烟344甲", bvid: player.track.bvid)
         player.togglePlaylist("烟344甲", item: player.track)
-        let after = player.isInPlaylist("烟344甲", trackID: player.track.mediaID)
+        let after = player.isInPlaylist("烟344甲", bvid: player.track.bvid)
         let ok2 = !before && after
         print("HARNESS playerMenuAddProbe probe: toggle " + String(before) + "->" + String(after) + " ok=" + String(ok2) + ", writing marker"); fflush(stdout)
         player.note("player menu probe toggle=" + String(after) + " ok=" + String(ok2))
