@@ -1501,7 +1501,7 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { queueShuffleProbe() }
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            waitForAck(name, retries: retries - 1, then: run)
+            waitForAck(name, mode: mode, retries: retries - 1, then: run)
         }
     }
     /// Two-gate tail-window handoff (CI 47941000118): the capture ack for a
@@ -1523,7 +1523,7 @@ DispatchQueue.main.asyncAfter(deadline: .now() + 3) { queueShuffleProbe() }
             return
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            waitForMarker(name, retries: retries - 1, then: run)
+            waitForMarker(name, mode: mode, retries: retries - 1, then: run)
         }
     }
     /// Phase-1 of the smoke history scroll: hard-scrolls the first

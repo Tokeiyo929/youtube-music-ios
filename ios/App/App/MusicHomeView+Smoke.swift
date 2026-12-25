@@ -13645,10 +13645,11 @@ extension MusicHomeView {
     /// 程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (picker 无+队列
     /// 快照行+1+未点赞); 还原净零 (详情门关+演练歌单删+点赞清+shuffle/
     /// origin 复位+队列快照回写)。本体无网络腿。
+    // Late captures can start over 30 minutes into the simulator run.
     private func runPlaylistRowMenuProbe() async {
         print("HARNESS playlistRowMenuProbe: waiting for 339 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("339-library-row-menu-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("339-library-row-menu-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: 搜索 tab 关回 (338 残留) + 四枚种子门清空 (156 契约
         // 同构) + 点赞镜像清空 (336 契约); isShuffle 持久化档强制回非随机。
@@ -13759,7 +13760,7 @@ extension MusicHomeView {
     private func runRelatedRowMenuProbe() async {
         print("HARNESS relatedRowMenuProbe: waiting for 340 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("340-playlist-row-menu-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("340-playlist-row-menu-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: sheet 栈跨窗残留先归零 (267 契约) + 四枚种子门清空
         // (156 契约同构) + 点赞镜像清空 (336 契约); isShuffle 持久化档
@@ -13888,7 +13889,7 @@ extension MusicHomeView {
     private func runHomeFeedCardMenuProbe() async {
         print("HARNESS homeFeedCardMenuProbe: waiting for 341 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("341-related-row-menu-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("341-related-row-menu-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: 四枚种子门清空 (156 契约同构) + 点赞镜像清空 (336 契约);
         // isShuffle 持久化档强制回非随机 (299)。
@@ -14017,7 +14018,7 @@ extension MusicHomeView {
         // ack, 本窗须等 342 restored marker 而非共享同一文件同瞬双放行。
         print("HARNESS playerMenuAddProbe: waiting for 342 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("342-homefeed-card-menu-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("342-homefeed-card-menu-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: picker 旗/查询词先归零 (present 合同本会清, 跨 launch
         // 残留判例要求空值前提重建)。
@@ -14085,7 +14086,7 @@ extension MusicHomeView {
     func runTrackVideoMemoryProbe() async {
         print("HARNESS trackVideoMemoryProbe probe: waiting for 344 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("344-player-menu-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("344-player-menu-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: 呈现栈/sheet/随机态先归零 (263 同款)。
         player.isPlayerPresented = false
@@ -14191,7 +14192,7 @@ extension MusicHomeView {
     private func runQueueRowMenuProbe() async {
         print("HARNESS queueRowMenuProbe: waiting for 348 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("348-track-video-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("348-track-video-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: 搜索 tab 关回 + 四枚种子门清空 (156 契约同构) + 点赞
         // 镜像清空 (336 契约); isShuffle 持久化档强制回非随机。
@@ -14294,7 +14295,7 @@ extension MusicHomeView {
     private func runSearchFacePersistProbe() async {
         print("HARNESS searchFacePersistProbe: waiting for 349 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("349-queue-row-menu-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("349-queue-row-menu-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: store 三键清空 + 搜索种子/侧门归零 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -14384,7 +14385,7 @@ extension MusicHomeView {
     private func runDownloadAutoRetryProbe() async {
         print("HARNESS downloadAutoRetryProbe: waiting for 350 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("350-search-face-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("350-search-face-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: 失败清单/队列/重试账面归零, 暂停旗门住真排水腿。
         player.smokeSeedDownloadFailures([])
@@ -14486,7 +14487,7 @@ extension MusicHomeView {
         // resume both windows at the same instant.
         print("HARNESS queueOpenLocateProbe: waiting for 351 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("351-download-auto-retry-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("351-download-auto-retry-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: 队列 sheet 先归零再开拍 (sheet 栈跨窗残留教训); 随机
         // 态残留防御 (264 同款)——isShuffle 跨窗持久, 拨关让播放序在种子
