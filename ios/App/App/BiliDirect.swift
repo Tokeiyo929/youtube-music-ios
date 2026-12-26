@@ -1049,98 +1049,6 @@ enum BiliRelated {
     }
 }
 
-// MARK: - 热门榜
-
-/// ranking/v2 音乐区榜单行。行字段与 archive/related 同名同形
-/// （bvid/title/cid/duration/pic/owner/stat），cid 内联所以入队零请求
-/// 直通——直接复用 BiliRelatedRow 的 (item, cid) 对，UI 行链零适配。
-enum BiliRanking {
-    /// data.list 是 data 下嵌一层的数组（related 是 data 直接数组）。
-    /// 榜单行都是当日活跃视频不混失效行，只做 bvid/cid/duration 兜底
-    /// 剔除。纯函数，core 测试用最小 fixture 验证嵌层与形状映射。
-    static func decodeRows(_ data: Data) -> [BiliRelatedRow]? {
-        struct Owner: Decodable { let name: String }
-        struct Stat: Decodable { let view: Int }
-        struct Row: Decodable {
-            let bvid: String
-            let title: String
-            let cid: UInt64
-            let duration: Int
-            let pic: String?
-            let owner: Owner
-            let stat: Stat
-        }
-        struct Payload: Decodable {
-            struct PayloadData: Decodable { let list: [Row]? }
-            let data: PayloadData?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let rows = payload.data?.list else { return nil }
-        return rows.compactMap { row in
-            guard row.duration > 0,
-                  !row.bvid.isEmpty,
-                  row.cid != 0 else { return nil }
-            return BiliRelatedRow(
-                item: BiliSearchItem(
-                    bvid: row.bvid,
-                    title: row.title,
-                    author: row.owner.name,
-                    durationSeconds: row.duration,
-                    pic: row.pic.flatMap(BiliSearch.httpsPic),
-                    play: row.stat.view
-                ),
-                cid: row.cid
-            )
-        }
-    }
-}
-
-/// 音乐区分区榜（135）：x/web-interface/ranking/region rid=28。行形状
-/// 平铺——author/play/duration/pic 全在顶层（related 是 owner/stat 嵌
-/// 套），无 cid，选择视频时再读取分 P 列表。
-/// duration 是字符串 "m:ss"（实测 "61:18" 分钟破 60，"0:10" 也有），
-/// 复用 BiliSearch.durationSeconds 的逐段解析。day 参数实测 row 数：
-/// day=1 十一行最肥，day=3 只四行、day=7 九行——不照 web 页"三日榜"
-/// 叙事硬编码 day=3。免签可达（无 cookie curl code:0），gaia 对免签腿
-/// 历史上放行（ranking/v2 同族先例）。
-enum BiliRegionRank {
-    static func requestURL(rid: Int = 28, day: Int = 1) -> URL? {
-        var components = URLComponents(string: "https://api.bilibili.com/x/web-interface/ranking/region")
-        components?.queryItems = [
-            URLQueryItem(name: "rid", value: String(rid)),
-            URLQueryItem(name: "day", value: String(day)),
-        ]
-        return components?.url
-    }
-
-    static func decodeRows(_ data: Data) -> [BiliSearchItem]? {
-        struct Row: Decodable {
-            let bvid: String?
-            let title: String?
-            let author: String?
-            let play: Int?
-            let duration: String?
-            let pic: String?
-        }
-        struct Payload: Decodable {
-            let code: Int
-            let data: [Row?]?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.code == 0, let rows = payload.data else { return nil }
-        return rows.compactMap { row in
-            guard let row, let bvid = row.bvid, !bvid.isEmpty,
-                  let seconds = row.duration.flatMap(BiliSearch.durationSeconds),
-                  seconds > 0 else { return nil }
-            return BiliSearchItem(
-                bvid: bvid, title: row.title ?? "", author: row.author ?? "",
-                durationSeconds: seconds, pic: row.pic.flatMap(BiliSearch.httpsPic),
-                play: row.play ?? 0
-            )
-        }
-    }
-}
-
 // MARK: - 收藏夹(feat 65)
 
 /// list-all returns an array on some accounts. The paged list wraps it in data.list.
@@ -1250,7 +1158,7 @@ enum BiliLiked {
 
 /// x/v3/fav/resource/list 行解码 + fid 链接解析。media 行 bvid 走 bv
 /// 字段兜底(两字段名共存);非音频行(type≠2)/缺 bv/空标题/零时长
-/// 行剔除——播放链必需键,与 search/ranking 行同契约。cid 不在行内,
+/// 行剔除——播放链必需键,与 search 行同契约。cid 不在行内,
 /// 入队时走 pagelist 现解(与搜索链同跳)。
 /// 行模型直接用 BiliSearchItem:入队/详情路径整条复用搜索链。
 /// 纯函数,core 测试钉 bv 兜底、失效行剔除、fid 双形态解析。
@@ -1734,7 +1642,7 @@ final class BiliDirectClient {
     /// （media_id=收藏夹 fid，pn/ps 翻页，每页 20）。主腿带签名+SPA
     /// 指纹+真 buvid 对+浏览器 UA；老端点历史上免签也可达，签名腿
     /// code 非 0 时换无签名裸腿重试一次。行数 0 + medias_count>0 是
-    /// 降级信号（与 related/ranking 的空态契约一致），真空夹
+    /// 降级信号（与 related 的空态契约一致），真空夹
     /// （medias_count==0）由调用方按"空收藏夹"提示。
     func favFolderItems(fid: String, page: Int) async throws -> (items: [BiliFav.Video], total: Int) {
         let cookie = try await realBuvidCookie()
@@ -1903,41 +1811,8 @@ final class BiliDirectClient {
 
     private func radioCookie() -> String { "buvid3=\(LocalBuvidStore.ensure())" }
 
-    /// 热门榜：ranking/v2 音乐区（rid=3）免签可达（2026-12-05 探针 97
-    /// 行，cid 内联）。榜单与 related 的 decode 契约同款：行数 0 即降级
-    /// 信号，调用方按空态提示而非"真没有热门"。
-    func rankingChart() async throws -> [BiliRelatedRow] {
-        let url = URL(string: "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all")!
-        let (data, _) = try await fetch(
-            request(url: url, referer: "https://www.bilibili.com/v/popular/rank/all")
-        )
-        guard let rows = BiliRanking.decodeRows(data), !rows.isEmpty else {
-            print("RANK decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badRankingResponse
-        }
-        return rows
-    }
-
-    /// 音乐区分区榜（135）：ranking/region rid=28 day=1 免签可达（
-    /// 2026-12-11 探针 code:0 十一行，duration 平铺字符串无 cid）。
-    /// 行数 0 即降级信号，与 rankingChart 同契约。
-    func regionRanking() async throws -> [BiliSearchItem] {
-        guard let url = BiliRegionRank.requestURL() else {
-            throw BiliDirectError.badRankingResponse
-        }
-        let (data, _) = try await fetch(
-            request(url: url, referer: "https://www.bilibili.com/v/music")
-        )
-        guard let rows = BiliRegionRank.decodeRows(data), !rows.isEmpty else {
-            print("REGION decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badRankingResponse
-        }
-        return rows
-    }
-
-
     /// UP主合集货架（feat 138）：x/polymer/web-space/home/seasons_list。
-    /// 免签名端点（同 ranking 族，wbi 不拦），referer 挂
+    /// 免签名端点（wbi 不拦），referer 挂
     /// space 域对齐 web 前台。每页 page_size=20（feat 280 翻页：调用
     /// 侧传 pageNum 拉后续页，页 1 缺省兼容旧调用面）。行解析失败归
     /// 空货架由调用侧降级。
@@ -2859,7 +2734,6 @@ enum BiliDirectError: Error {
     case badCommentsResponse
     case badSpaceResponse
     case badRelatedResponse
-    case badRankingResponse
     case badFavResponse
     /// feat 185 点赞列表读侧的形状/HTTP 不认——bad* 族归风控文案。
     case badLikedResponse

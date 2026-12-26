@@ -64,7 +64,7 @@
 
 [SearchCapture.swift](../ios/App/App/SearchCapture.swift) 管理语音搜索与听歌识曲，同一时间只能启动一种。离开搜索页、打开播放器或进入后台时停止采集。语音搜索结束后恢复录音前的音频类别、模式和选项，保持播放器使用的音频会话活动。[Metrolist IosRecognitionManager.swift](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/iosApp/Recognition/IosRecognitionManager.swift)
 
-搜索结果、最佳匹配、榜单和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放、加入队列、保存和缓存都按 P 序处理整个列表。分 P 页内的单行操作只作用于选中的 cid。队列搜索和相关歌曲复用同一套分 P 处理。换搜索词后取消上次查询，相关歌曲请求失败时可重试。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
+搜索结果、最佳匹配和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放、加入队列、保存和缓存都按 P 序处理整个列表。分 P 页内的单行操作只作用于选中的 cid。队列搜索和相关歌曲复用同一套分 P 处理。换搜索词后取消上次查询，相关歌曲请求失败时可重试。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
 
 各页面通过 [VideoLookup](../ios/App/App/VideoActions.swift) 管理点播和选歌单的分 P 查询。离开页面时取消查询，已经发起的入队、插播和下载继续执行。识曲历史和快捷指令直接播放多 P 结果时从第一 P 开始播放整张列表。指定 cid 时只点播该曲。
 

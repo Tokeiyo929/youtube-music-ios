@@ -708,23 +708,13 @@ extension MusicHomeView {
             // 侧门走 note 链, 净零还原; finishSmoke 终局自 130 移交。
             print("HARNESS searchDurationProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchDurationProbe() }
-        }, searchRegionProbe: {
-            // 135-search-region (feat 135 音乐区分区榜) 尾窗: harness
-            // 种子自驱 (06-queue-filter 模式) — ranking/region 免签可达
-            // 但 gaia 对该端点族形状未证 ("空成功"先例), 拍1 经
-            // harnessRegionRankRows 侧门直注三行合成行, 验 seed 掀面
-            // (probe 够不到视图本地 @State chip, 消费点 onAppear 直接翻
-            // chartShowsRegion) + 行渲染 + 一次性消费, 净零还原;
-            // finishSmoke 终局自 133 移交。
-            print("HARNESS searchRegionProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSearchRegionProbe() }
         }, seasonSaveProbe: {
-            // 136-season-save (feat 136 合集存为歌单) 尾窗: 135 移交链尾
+            // 136-season-save (feat 136 合集存为歌单) 尾窗: 133 移交链尾
             // 后走双拍——拍1 挂 .season sheet (合成三集, 走真实呈现链拍
             // 「存为歌单」按钮与集行), 拍2 用视图同款 createPlaylist 落表
             // (uniqueName 复算防撞名) 挂 .playlist sheet 拍新歌单全行,
             // 还原 deletePlaylist 净零; 本体纯 LocalPlaylistStore 域,
-            // 无网络腿; finishSmoke 终局自 135 移交。
+            // 无网络腿; finishSmoke 终局自 133 移交。
             print("HARNESS seasonSaveProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSeasonSaveProbe() }
         }, seasonSectionProbe: {
@@ -1811,18 +1801,12 @@ extension MusicHomeView {
         player.note("history page probe restored")
     }
 
-    /// 27-search-history: probe self-driven — saves two recent-search terms
-    /// into the store the search sheets read at init, presents the search
-    /// sheet whose empty-query head freezes the 最近搜索 rows with their
-    /// per-row ✕ buttons (feature 31), polls the ack, then closes the
-    /// sheet and restores the store net-zero from the saved pre-state
-    /// (the earlier search steps leave real terms behind, so the restore
-    /// must put them back verbatim). No network legs run in the probe
-    /// body, so 20s is the outer deadline before the result write.
+    /// 27-search-history 用空查询展示最近搜索，截图后恢复原记录。
     func runSearchHistoryProbe() async {
         let oldHistory = searchHistory.terms
         print("HARNESS searchHistoryProbe probe: pre-state terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
         searchHistory.terms = ["周杰伦 晴天", "陈奕迅 十年"]
+        player.harnessSearchQuery = ""
         player.isSearchPresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         print("HARNESS searchHistoryProbe probe: search sheet settle elapsed, writing marker"); fflush(stdout)
@@ -1832,6 +1816,7 @@ extension MusicHomeView {
         }
         player.isSearchPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
+        player.harnessSearchQuery = nil
         searchHistory.terms = oldHistory
         print("HARNESS searchHistoryProbe probe: restored terms=\(LocalSearchHistory.all().count)"); fflush(stdout)
         player.note("search history probe restored")
@@ -5065,56 +5050,8 @@ extension MusicHomeView {
         player.harnessSearchResults = nil
         player.note("duration probe done restored")
         // done.txt 终局在链尾 (fa90ceb 契约: 移交=摘调用, 中间窗抢跑
-        // finish 会杀链)——本窗只落 restored marker 供 135 的链门消费。
+        // finish 会杀链)——本窗只落 restored marker 供 136 的链门消费。
         TestHarness.writeMarker(mode: "smoke", name: "133-search-duration-restored")
-    }
-
-    // 135-search-region (feat 135 音乐区分区榜) 的净零单拍——harness
-    // 种子自驱 (06-queue-filter 契约): ranking/region 免签可达但 CI gaia
-    // 对该端点族的形状未证 ("空成功"先例), 所以拍1 经
-    // harnessRegionRankRows 侧门直注三行合成行, 验 seed 掀面 (probe
-    // 够不到视图本地 @State chip, 消费点 onAppear 直接翻
-    // chartShowsRegion) + 行渲染 + 一次性消费; 还原=关 sheet+清侧门,
-    // 队列/播放全程未碰。finishSmoke 单点终局从 133 移交到此 (fa90ceb
-    // 契约: 移交=摘调用)。
-    private func runSearchRegionProbe() async {
-        // 链门: 133 的 restored marker (双门分离契约)。
-        print("HARNESS searchRegionProbe: waiting for 133 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("133-search-duration-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
-        player.presentedSheet = nil
-        player.harnessSearchResults = nil
-
-        // 拍1: 分区榜面——种子直注, onAppear 消费点掀 region 面渲染三行。
-        print("HARNESS searchRegionProbe: beat1 seed region rows"); fflush(stdout)
-        player.harnessRegionRankRows = [
-            BiliSearchItem(bvid: "BV1probeRegion01", title: "probe region one", author: "probe author",
-                           durationSeconds: 93, pic: nil, play: 990683),
-            BiliSearchItem(bvid: "BV1probeRegion02", title: "probe region two", author: "probe author",
-                           durationSeconds: 3678, pic: nil, play: 201425),
-            BiliSearchItem(bvid: "BV1probeRegion03", title: "probe region three", author: "probe author",
-                           durationSeconds: 187, pic: nil, play: 1500),
-        ]
-        player.isSearchPresented = true
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let consumed = player.harnessRegionRankRows == nil
-        print("HARNESS searchRegionProbe: beat1 presented consumed=\(consumed)"); fflush(stdout)
-        player.note("region chart seeded consumed=\(consumed)")
-        TestHarness.writeMarker(mode: "smoke", name: "135-search-region")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("135-search-region") { cont.resume() }
-        }
-
-        // 还原: 关 sheet + 清种子/侧门, 净零。队列/播放本 probe 全程未碰。
-        player.isSearchPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessRegionRankRows = nil
-        player.harnessSearchResults = nil
-        player.note("region probe done restored")
-        // done.txt 单点终局: 移交 136 (尾窗单点铁律, 全仓只留链尾一处)。
-        TestHarness.writeMarker(mode: "smoke", name: "135-search-region-restored")
     }
 
     // 136-season-save (feat 136 合集存为歌单): 链尾双拍净零探测——
@@ -5124,10 +5061,10 @@ extension MusicHomeView {
     // 落表——uniqueName 复算撞名防静默, .playlist sheet 拍新歌单全行;
     // 还原 deletePlaylist + 清 sheet, store 回零集; 本体无网络腿。
     func runSeasonSaveProbe() async {
-        // 链门: 135 的 restored marker (双门分离契约)。
-        print("HARNESS seasonSaveProbe: waiting for 135 restored marker"); fflush(stdout)
+        // 链门: 133 的 restored marker (双门分离契约)。
+        print("HARNESS seasonSaveProbe: waiting for 133 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("135-search-region-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("133-search-duration-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 与前次 run 撞名歌单先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil

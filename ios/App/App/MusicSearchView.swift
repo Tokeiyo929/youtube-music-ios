@@ -96,19 +96,6 @@ struct MusicSearchView: View {
     @State private var results = MusicSearchSession()
     @State private var filters = MusicSearchFilters()
     @Environment(SearchHistory.self) private var history
-    private enum Chart: String, CaseIterable {
-        case hot = "热门榜"
-        case region = "音乐区榜"
-    }
-
-    private struct ChartRow {
-        let item: BiliSearchItem
-        let cid: UInt64?
-    }
-
-    @State private var chart: Chart = .hot
-    @State private var charts: [Chart: [ChartRow]] = [:]
-    @State private var failedChart: Chart?
     @FocusState private var fieldFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @State private var capture = SearchCapture()
@@ -157,6 +144,15 @@ struct MusicSearchView: View {
     /// 「本次呈现已消费同词」(results.term == term, 无论用户先手还是
     /// harness 种子先跑) 都让路,两个 onAppear 到达顺序无关。
     private func restoreSearchFaceIfNeeded() {
+        #if DEBUG
+        // 搜索历史截图要清空上次查询，TabView 可能仍保留上次结果。
+        if player.harnessSearchQuery == "" {
+            player.harnessSearchQuery = nil
+            query = ""
+            resetSearchResults()
+            return
+        }
+        #endif
         let term = LocalSearchFaceStore.term()
         guard !term.isEmpty, results.term != term else { return }
         query = term
@@ -169,7 +165,7 @@ struct MusicSearchView: View {
         #endif
     }
 
-    private func remoteVideoAction(_ item: BiliSearchItem, cid: UInt64?) -> (VideoAction) async -> Void {
+    private func remoteVideoAction(_ item: BiliSearchItem) -> (VideoAction) async -> Void {
         { action in
             capture.stop()
             fieldFocused = false
@@ -184,16 +180,16 @@ struct MusicSearchView: View {
                 break
             }
             if session === results, !pages.isEmpty { results.pageLists[item.bvid] = pages }
-            await player.handleVideo(item, pages: pages, fallbackCID: cid, action: action)
+            await player.handleVideo(item, pages: pages, fallbackCID: nil, action: action)
         }
     }
 
-    private func searchRow(_ item: BiliSearchItem, cid: UInt64? = nil) -> some View {
+    private func searchRow(_ item: BiliSearchItem) -> some View {
         let knownPages = results.pageLists[item.bvid] ?? (player.track.bvid == item.bvid ? player.playingArchive?.pages : nil)
-        return RemoteTrackRow(item: item, cid: knownPages?.first?.cid ?? cid,
+        return RemoteTrackRow(item: item, cid: knownPages?.first?.cid,
                               showsPlayCount: !results.isLink, showsMenu: true,
                               partCount: knownPages?.count, onCurrentTap: endVideoLookup,
-                              videoAction: remoteVideoAction(item, cid: cid))
+                              videoAction: remoteVideoAction(item))
     }
 
     private func lyricMatchRow(_ match: LyricsSearch.Match) -> some View {
@@ -288,7 +284,7 @@ struct MusicSearchView: View {
             // state exists before presentation, consumed exactly once at
             // onAppear), so the seventh smoke capture shows the real
             // wbi-signed result list instead of the empty state.
-            if let seed = player.harnessSearchQuery {
+            if let seed = player.harnessSearchQuery, !seed.isEmpty {
                 player.harnessSearchQuery = nil
                 // 133-search-duration rides the same seed contract: the
                 // probe can't reach this sheet's internal @State, so the
@@ -598,78 +594,6 @@ struct MusicSearchView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .listRowBackground(Color.clear)
             }
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Chart.allCases, id: \.self) { option in
-                            chartChip(option.rawValue, selected: chart == option) {
-                                guard chart != option else { return }
-                                videoLookup.cancel()
-                                chart = option
-                            }
-                        }
-                    }
-                }
-                .listRowBackground(Color.clear)
-
-                if let rows = charts[chart] {
-                    if rows.isEmpty {
-                        Text("\(chart.rawValue)暂无内容").foregroundStyle(.secondary)
-                    }
-                    ForEach(rows, id: \.item.bvid) { row in
-                        searchRow(row.item, cid: row.cid)
-                    }
-                } else if failedChart == chart {
-                    Button("重试加载\(chart.rawValue)") { failedChart = nil }
-                } else {
-                    ProgressView("正在加载\(chart.rawValue)")
-                        .task(id: chart) { await loadChart(chart) }
-                }
-            }
-        }
-        #if DEBUG
-        .onAppear {
-            if let seeds = player.harnessRegionRankRows {
-                player.harnessRegionRankRows = nil
-                charts[.region] = seeds.map { ChartRow(item: $0, cid: nil) }
-                chart = .region
-            }
-        }
-        #endif
-    }
-
-    private func chartChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 14)
-                .frame(height: 32)
-                .background(selected ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
-                // Fixed size: squeezed CJK glyphs vanish.
-                .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(selected ? "\(title)（当前）" : title)
-    }
-
-    private func loadChart(_ requested: Chart) async {
-        guard requested == chart, charts[requested] == nil else { return }
-        do {
-            let rows: [ChartRow]
-            switch requested {
-            case .hot:
-                let items = try await BiliDirectClient.shared.rankingChart()
-                rows = items.prefix(20).map { ChartRow(item: $0.item, cid: $0.cid) }
-            case .region:
-                let items = try await BiliDirectClient.shared.regionRanking()
-                rows = items.prefix(20).map { ChartRow(item: $0, cid: nil) }
-            }
-            guard !Task.isCancelled else { return }
-            charts[requested] = rows
-        } catch {
-            guard !Task.isCancelled else { return }
-            failedChart = requested
         }
     }
 

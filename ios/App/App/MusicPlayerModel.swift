@@ -5241,15 +5241,6 @@ final class MusicPlayerModel {
     /// result. nil leaves the real listener untouched.
     var harnessSongMatch: String?
 
-    /// Test-only: 135-region-chart's region ranking seed (the
-    /// harnessSearchQuery contract — armed before the chip tap,
-    /// consumed exactly once by the region chip's load path). nil leaves
-    /// the live ranking/region fetch untouched. The endpoint is guest-free
-    /// (no wbi, no cookie), but CI's gaia shape for this family is
-    /// unproven, so the smoke capture rides synthetic rows instead of the
-    /// network leg.
-    var harnessRegionRankRows: [BiliSearchItem]?
-
     /// Test-only: feat 156's best-match top-card seed (the
     /// harnessSearchQuery contract — state exists before presentation,
     /// consumed exactly once at the search view's onAppear). The query
