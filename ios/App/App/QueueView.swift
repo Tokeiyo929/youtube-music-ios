@@ -203,6 +203,7 @@ struct QueueView: View {
             .sheet(isPresented: $showsHistory) { HistoryPage().playlistPickerHost(historyPicker) }
             #if DEBUG
             .onAppear(perform: openSmokeFixture)
+            .onDisappear { player.harnessQueueFilter = false }
             .onChange(of: player.harnessScrollHistory) { _, show in
                 if show { openSmokeFixture() }
             }

@@ -9869,13 +9869,7 @@ extension MusicHomeView {
         // (摘调用不是写注释)。
     }
 
-    /// 267-related-shelf (feat 267 播放页相关歌曲) 尾窗: 266 承接链尾。
-    /// 免挂流注入窗 (31/32 契约): harnessSetPlayerRelated 直注 rows+target
-    /// —— sheet 的 .task(id:) 触发 loadPlayerRelated, target 命中
-    /// (== 在播曲 bvid) 即短路, 注入面不被撕; 曲无 bvid 时首门早退同理
-    /// 安全。拍1 判注入面 3 行, 拍2 清注入判空态兜底面
-    /// (ContentUnavailableView)。还原净零: 关 sheet+注入归默认
-    /// (rows=[] target="", 52 契约)。本体无网络腿。
+    /// Capture the queue tail and its recommendations without issuing a live playback request.
     func runRelatedShelfProbe() async {
         // Serializes with 266's probe (two-gate handoff): the +3s dispatch
         // fires while 266 still holds its ack, so this probe gates on 266's
@@ -9890,16 +9884,19 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         // 注入面: target 钉在队尾 bvid——loadPlayerRelated 撞 target 命中即
         // 短路才不撕注入 (网络腿禁令); 曲无 bvid 时首门早退。
+        let snapshot = player.harnessSnapshotQueue()
+        player.harnessRestoreQueue(storedRows: [DemoTrack.bilibiliSample], storedIndex: 0,
+                                   storedTrack: DemoTrack.bilibiliSample)
         let originalRepeat = player.repeatMode
         player.repeatMode = .off
         let seedBvid = player.relatedSeed?.bvid ?? player.track.bvid
         let injected: [BiliRelatedRow] = [
-            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel0", title: "rel0", author: "probe",
-                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
-            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel1", title: "rel1", author: "probe",
-                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
-            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel2", title: "rel2", author: "probe",
-                                                durationSeconds: 60, pic: nil, play: 0), cid: 0),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel0", title: "海岸线", author: "测试歌手 A",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 999921),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel1", title: "午后电台", author: "测试歌手 B",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 999922),
+            BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel2", title: "城市晚风", author: "测试歌手 C",
+                                                durationSeconds: 60, pic: nil, play: 0), cid: 999923),
         ]
         player.harnessSetPlayerRelated(injected, for: seedBvid)
         player.presentedSheet = .queue
@@ -9929,6 +9926,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessSetPlayerRelated([], for: "")
         player.repeatMode = originalRepeat
+        player.harnessRestoreQueue(storedRows: snapshot.rows, storedIndex: snapshot.index, storedTrack: snapshot.track)
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS relatedShelfProbe probe: restored rows=\(player.playerRelatedRows?.count ?? 0) expected=0"); fflush(stdout)
         player.note("related shelf probe restored rows=" + String(player.playerRelatedRows?.count ?? 0))

@@ -227,6 +227,10 @@ enum DownloadNotifier {
     static func post(body: String, title: String = "下载完成") {
         // feat 305 静态首道门: 开关即关即静默, 与触感反馈 (167) 同语义,
         // 逐调用点零接线。授权申请也一并跳过, 关闭时不打扰系统弹窗。
+        #if DEBUG
+        // Permission prompts otherwise cover every later queue and player screenshot.
+        if ProcessInfo.processInfo.arguments.contains("-autoSmoke") { return }
+        #endif
         guard LocalDownloadNotifyStore.isOn() else { return }
         let center = UNUserNotificationCenter.current()
         Task {
