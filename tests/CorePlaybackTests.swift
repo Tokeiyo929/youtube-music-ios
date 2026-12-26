@@ -29,6 +29,7 @@ struct CorePlaybackTests {
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
+        try await favoriteRequestChecks()
         favFolderToastChecks()
         favOutcomeChecks()
         gaiaChallengeChecks()
@@ -1380,6 +1381,31 @@ struct CorePlaybackTests {
         precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist") == nil, "a favlist URL without the query is not a fid")
     }
 
+    static func favoriteRequestChecks() async throws {
+        let suite = "coretest.favorite.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FavoriteRequestFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = BiliDirectClient(session: session)
+        BiliJctKey.save("fixture", defaults: defaults)
+        for (sessionID, expected) in [
+            ("paged", BiliFavOutcome.ok),
+            ("expired", .notLoggedIn),
+            ("empty", .rejected(reason: "没有可用的 B 站收藏夹")),
+            ("custom", .rejected(reason: "未找到默认收藏夹，请从「保存」选择指定收藏夹"))
+        ] {
+            BiliSessdataKey.save(sessionID, defaults: defaults)
+            let outcome = try await client.favVideo(bvid: "BV1GJ411x7h7", add: true, defaults: defaults)
+            precondition(outcome == expected, "favorite path \(sessionID): \(outcome)")
+        }
+        BiliSessdataKey.save("explicit", defaults: defaults)
+        let chosen = try await client.favVideo(bvid: "BV1GJ411x7h7", add: true, folderFid: "55", defaults: defaults)
+        precondition(chosen == .ok)
+    }
+
     /// 账号收藏夹 picker(feat 111): BiliFavFolderSummary.decode 的宽容
     /// 面——id 数字/字符串双形态、media_count 缺失/漂移不陪葬、缺 id/
     /// 标题行剔除、空数组合法、code 非 0/缺 data/junk 走 nil。
@@ -1423,6 +1449,15 @@ struct CorePlaybackTests {
         // An empty list is a legal decode (an account with no created folders).
         let empty = #"{"code":0,"data":[]}"#.data(using: .utf8)!
         precondition(BiliFavFolderSummary.decode(empty) == [], "an empty folder list is a legal decode")
+
+        let nested = Data(#"{"code":0,"data":{"count":2,"has_more":false,"list":[{"id":"123","title":"自建"},{"media_id":"456","title":"默认收藏夹","media_count":"7"}]}}"#.utf8)
+        let decoded = BiliFavFolderSummary.decode(nested)
+        precondition(decoded?.first(where: \.isDefault)?.id == "456")
+        precondition(decoded?.last?.mediaCount == 7)
+        let zero = Data(#"{"code":0,"data":{"count":0,"list":null}}"#.utf8)
+        precondition(BiliFavFolderSummary.decode(zero) == [])
+        precondition(BiliFavFolderSummary.decode(Data(#"{"code":0,"data":null}"#.utf8)) == nil)
+        precondition(BiliFavFolderSummary.decode(Data(#"{"code":0,"data":[{"id":0,"title":"默认收藏夹"}]}"#.utf8)) == nil)
 
         // Non-zero code, a missing data and junk all read nil.
         precondition(BiliFavFolderSummary.decode(#"{"code":-404}"#.data(using: .utf8)!) == nil, "a failed envelope reads nil")
@@ -1491,6 +1526,7 @@ struct CorePlaybackTests {
         let voucher = """
         {"v_voucher":"x"}
         """.data(using: .utf8)!
+        precondition(VideoFav.outcome(from: Data(#"{"code":0,"data":{"v_voucher":"test"}}"#.utf8)) != .ok)
         precondition(VideoFav.outcome(from: voucher) == .rejected(reason: "风控挑战"), "voucher body has no code → challenge")
         let junk = "<!DOCTYPE html>".data(using: .utf8)!
         precondition(VideoFav.outcome(from: junk) == .rejected(reason: "风控挑战"), "non-JSON body → challenge")
@@ -9137,6 +9173,59 @@ private final class PlaybackFixture: URLProtocol {
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
+}
+
+/// All favorite reads and writes stay in this URLProtocol, including the initial account lookup.
+private final class FavoriteRequestFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let cookie = request.value(forHTTPHeaderField: "Cookie") ?? ""
+        let body: String
+        switch url.path {
+        case "/x/frontend/finger/spi":
+            body = #"{"code":0,"data":{"b_3":"test","b_4":"test"}}"#
+        case "/x/web-interface/nav":
+            precondition(!cookie.contains("SESSDATA=explicit"))
+            body = cookie.contains("SESSDATA=expired") ? #"{"code":-101}"# : #"{"code":0,"data":{"isLogin":true,"mid":"42"}}"#
+        case "/x/v3/fav/folder/created/list-all":
+            precondition(url.query?.contains("up_mid=42") == true && url.query?.contains("rid=80433022") == true)
+            body = #"{"code":0,"data":null}"#
+        case "/x/v3/fav/folder/created/list":
+            if cookie.contains("SESSDATA=empty") {
+                body = #"{"code":0,"data":{"count":0,"list":null}}"#
+            } else if cookie.contains("SESSDATA=custom") {
+                body = #"{"code":0,"data":{"count":1,"list":[{"id":66,"title":"自建"}]}}"#
+            } else if url.query?.contains("pn=2") == true {
+                body = #"{"code":0,"data":{"list":[{"id":77,"title":"默认收藏夹"}],"has_more":false}}"#
+            } else {
+                body = #"{"code":0,"data":{"list":[{"id":66,"title":"自建"}],"has_more":true}}"#
+            }
+        case "/x/v3/fav/resource/deal":
+            precondition(request.httpMethod == "POST")
+            precondition(cookie.contains("SESSDATA=paged") || cookie.contains("SESSDATA=explicit"))
+            let fid = cookie.contains("SESSDATA=explicit") ? "55" : "77"
+            var form = request.httpBody ?? Data()
+            if form.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var bytes = [UInt8](repeating: 0, count: 512)
+                let n = stream.read(&bytes, maxLength: 512)
+                if n > 0 { form = Data(bytes.prefix(n)) }
+            }
+            precondition(String(decoding: form, as: UTF8.self).contains("add_media_ids=\(fid)&"))
+            body = #"{"code":0}"#
+        default:
+            preconditionFailure("Unexpected favorite request")
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class RadioCIDFixture: URLProtocol {

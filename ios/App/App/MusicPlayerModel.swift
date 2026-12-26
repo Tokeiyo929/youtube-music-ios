@@ -3224,36 +3224,36 @@ final class MusicPlayerModel {
     /// B 站收藏夹本身没有读回端点可拉（has/fav 404 实证）。
     var isFavToBilibili: Bool { bilibiliFavBvids.contains(track.bvid) }
 
-    /// 收藏写操作的 fire-and-forget 腿。outcome 进 note 链之外还有
-    /// 人话 toast 回执——按下 star 零反馈比重复收藏更迷惑（feat 162
-    /// 空计划回执同一教训）；toast 是结果面，但 ok 分支同时写镜像让
-    /// 亮态面跟上（toast 与镜像不冲突：前者给反馈后者给状态）。
-    /// 三 case 全列不加 default：新 outcome 落地时编译器逼着补。
-    /// 212 选夹腿：folderFid 显式传时写指定夹，toast 文案归
-    /// SongMatchPlan.favFolderToast 纯函数（带夹名/默认两面）。
+    @ObservationIgnored private var pendingFavorites: Set<String> = []
+
     private func pushVideoFav(bvid: String, add: Bool,
                               folderFid: String? = nil, folderTitle: String? = nil) {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
         #endif
+        let key = bvid + ":" + (folderFid ?? "default")
+        guard pendingFavorites.insert(key).inserted else { return }
         Task {
+            defer { pendingFavorites.remove(key) }
             guard profileActive else { return }
-            let outcome = (try? await BiliDirectClient.shared.favVideo(bvid: bvid, add: add, folderFid: folderFid))
-                          ?? .rejected(reason: "网络失败")
+            let outcome: BiliFavOutcome
+            do {
+                outcome = try await BiliDirectClient.shared.favVideo(bvid: bvid, add: add, folderFid: folderFid)
+            } catch BiliDirectError.badBvid {
+                outcome = .rejected(reason: "视频编号无效")
+            } catch {
+                outcome = .rejected(reason: "网络连接失败，请重试")
+            }
             guard profileActive else { return }
-            note("bilibili fav \(outcome) fid=\(folderFid ?? "default")")
-            // feat 222 拒单带腿归属：三 case 全列穷尽（新 case 编译器逼改），
-            // rejected 的 toast 换成人话 reason（风控挑战/服务端 code=N/
-            // 夹解析失败/网络失败），不再并进 favFolderToast 的笼统括号。
             let toast: String
             switch outcome {
             case .ok:
                 toast = SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: folderTitle)
             case .notLoggedIn:
-                toast = SongMatchPlan.favFolderToast(ok: false, needLogin: true, folderTitle: folderTitle)
+                toast = "请重新扫码登录 B 站后再收藏"
             case .rejected(let reason):
-                toast = "B 站收藏被拒：\(reason)"
+                toast = "B 站收藏失败：\(reason)"
             }
             if outcome == .ok {
                 LocalBiliFavStore.insert(bvid)
