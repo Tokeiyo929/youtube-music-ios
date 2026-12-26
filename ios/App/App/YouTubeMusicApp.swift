@@ -136,6 +136,11 @@ struct YouTubeMusicApp: App {
     @State private var searchHistory = SearchHistory()
     @Environment(\.scenePhase) private var scenePhase
 
+    private var relatedPrefetchID: String? {
+        guard player.isPlaying, player.playbackOrder.upcomingCount == 0 else { return nil }
+        return player.relatedSeed?.bvid
+    }
+
     private var keepScreenAwake: Bool {
         PlaybackState.keepsScreenAwake(foreground: scenePhase == .active,
                                        lyricsVisible: player.isLyricsPresented,
@@ -190,6 +195,9 @@ struct YouTubeMusicApp: App {
                     // snapshot, so the catalog donation covers the whole
                     // 曲库 without waiting for a per-play hit.
                     player.refreshSpotlightCatalog()
+                }
+                .task(id: relatedPrefetchID) {
+                    if relatedPrefetchID != nil { await player.loadPlayerRelated() }
                 }
                 .task(id: player.shouldLoadSubtitles ? player.trackSelection : nil) {
                     guard player.shouldLoadSubtitles else { return }

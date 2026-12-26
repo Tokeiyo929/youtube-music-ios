@@ -1817,10 +1817,23 @@ final class BiliDirectClient {
         return rows
     }
 
-    func radioArchives(bvid: String) async throws -> [BiliRelated.Archive] {
-        let data = try await relatedData(bvid: bvid, limit: 8, cookie: radioCookie())
+    func radioRows(bvid: String) async throws -> [BiliRelatedRow] {
+        let data = try await relatedData(bvid: bvid, limit: 20, cookie: radioCookie())
         guard let archives = BiliRelated.decodeArchives(data) else { throw BiliDirectError.badRelatedResponse }
-        return archives
+        let candidates = archives.filter { !$0.isMultipart && $0.item != nil && $0.bvid != bvid }
+        // Prefer ready-to-play rows. A slow CID lookup must not hold up the next track.
+        let ready = candidates.compactMap { archive -> BiliRelatedRow? in
+            guard let item = archive.item, let cid = archive.playbackCID else { return nil }
+            return BiliRelatedRow(item: item, cid: cid)
+        }
+        if !ready.isEmpty { return ready }
+        for archive in candidates.prefix(3) {
+            try Task.checkCancellation()
+            if let item = archive.item, let cid = await radioCID(for: archive) {
+                return [BiliRelatedRow(item: item, cid: cid)]
+            }
+        }
+        return []
     }
 
     func radioCID(for archive: BiliRelated.Archive) async -> UInt64? {

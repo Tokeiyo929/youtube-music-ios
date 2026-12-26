@@ -9,9 +9,6 @@ import BackgroundTasks
 
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, recap, diagnostics, preferences, account, about
-    /// feat 267 播放页相关歌曲：now-playing 的 related 面（歌词钮旁的
-    /// 「相关」钮是唯一入口）。
-    case related
     case history, liked, favoritesImport, stats
     /// feat 218 收藏夹订阅同步管理页：绑定 store 唯一出口在歌单菜单
     /// （取消订阅/手动同步行），这里给列举面（取消订阅在此页发生）。
@@ -44,7 +41,6 @@ enum PlayerSheet: Identifiable {
         case .preferences: "preferences"
         case .account: "account"
         case .about: "about"
-        case .related: "related"
         case .history: "history"
         case .liked: "liked"
         case .favoritesImport: "favoritesImport"
@@ -273,15 +269,13 @@ final class MusicPlayerModel {
         note("video zoom at \(Int(videoZoom * 100))%")
     }
 
-    var repeatMode: RepeatMode = .all
-    private(set) var isRadioOn = false
-    /// Source of the last batch added to this queue by autoplay.
+    var repeatMode: RepeatMode = .off
     private(set) var radioSeedTitle: String?
     private(set) var queueOrigin: String?
     /// Bvids the radio tail appended, so the supermix pool can still count
     /// discovery-only tracks that have no local like/count/recency signal.
     private var radioBvids: Set<String> = []
-    @ObservationIgnored private var radioLoad: (id: UUID, revision: Int, task: Task<Void, Never>)?
+    @ObservationIgnored private var radioLoad: (id: UUID, bvid: String, task: Task<Void, Never>)?
     /// Lyrics font scale (LyricScale.steps), persisted like the quality.
     var lyricScale: Double = 1.0
     /// 外观 choice (LocalColorSchemeStore.Option), loaded with the other
@@ -499,7 +493,6 @@ final class MusicPlayerModel {
         lastPlayedTable = LocalPlayHistory.all()
         preferredVideoQuality = LocalQualityStore.quality()
         preferredAudioQuality = LocalAudioQualityStore.quality()
-        isRadioOn = LocalRadioStore.isOn()
         radioSeedTitle = LocalRadioStore.seedTitle()
         queueOrigin = LocalQueueStore.origin()
         repeatMode = LocalPlaybackModeStore.repeatMode()
@@ -1176,11 +1169,14 @@ final class MusicPlayerModel {
 
     // MARK: Queue navigation (shuffle / repeat / previous / next)
 
-    var canSkipForward: Bool { playbackOrder.manualNext(repeatMode) != nil }
+    var canSkipForward: Bool { playbackOrder.manualNext(repeatMode) != nil || relatedSeed != nil }
 
     func skipForward() {
-        guard let next = playbackOrder.manualNext(repeatMode) else { return }
-        startTrack(at: next)
+        if let next = playbackOrder.manualNext(repeatMode) {
+            startTrack(at: next)
+        } else if relatedSeed != nil {
+            continueWithRadio(fadeIn: false, manual: true)
+        }
     }
 
     func skipBackward() {
@@ -1347,7 +1343,9 @@ final class MusicPlayerModel {
         case .all: .one
         case .one: .off
         }
+        if repeatMode != .off { cancelRadioLoad() }
         LocalPlaybackModeStore.save(repeat: repeatMode)
+        showAppendToast(repeatMode == .one ? "单曲循环" : (repeatMode == .all ? "列表循环" : "队列播完后自动播放相关歌曲"))
         syncNextTrackCommand()
         note("repeat \(repeatMode)")
     }
@@ -1690,17 +1688,41 @@ final class MusicPlayerModel {
 
     private var relatedResult: (bvid: String, rows: [BiliRelatedRow])?
 
+    var relatedSeed: DemoTrack? {
+        playbackQueue.relatedSeed(mode: repeatMode, sleep: sleepTimer)
+    }
+
     var playerRelatedRows: [BiliRelatedRow]? {
-        guard let result = relatedResult, result.bvid == track.bvid else { return nil }
+        guard let result = relatedResult, result.bvid == relatedSeed?.bvid else { return nil }
         return relatedSuggestions(result.rows, excluding: [result.bvid])
     }
 
-    func loadPlayerRelated() async throws {
-        let seed = track.bvid
-        guard relatedResult?.bvid != seed else { return }
-        let rows = try await BiliDirectClient.shared.relatedVideos(bvid: seed)
-        try Task.checkCancellation()
-        relatedResult = (seed, rows)
+    // Queue preview, next button and natural end share one request. A preview never edits the queue.
+    func loadPlayerRelated(retry: Bool = false) async {
+        guard profileActive, let seed = relatedSeed?.bvid else { return }
+        if let rows = playerRelatedRows, !retry || !rows.isEmpty { return }
+        if let radioLoad, radioLoad.bvid == seed {
+            await radioLoad.task.value
+            return
+        }
+        cancelRadioLoad()
+        relatedResult = nil
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") {
+            relatedResult = (seed, [])
+            return
+        }
+        #endif
+        let id = UUID()
+        let task = Task {
+            defer { if radioLoad?.id == id { radioLoad = nil } }
+            let rows = (try? await BiliDirectClient.shared.radioRows(bvid: seed)) ?? []
+            guard !Task.isCancelled, radioLoad?.id == id, relatedSeed?.bvid == seed else { return }
+            relatedResult = (seed, rows)
+        }
+        radioLoad = (id, seed, task)
+        await task.value
     }
 
     #if DEBUG
@@ -3329,7 +3351,7 @@ final class MusicPlayerModel {
             startTrack(at: queueIndex, fadeIn: fadeIn)
             return
         }
-        advanceAfterTrack(fadeIn: fadeIn, allowRadio: isRadioOn)
+        advanceAfterTrack(fadeIn: fadeIn, allowRadio: relatedSeed != nil)
     }
 
     private func advanceAfterTrack(fadeIn: Bool, allowRadio: Bool) {
@@ -3358,16 +3380,35 @@ final class MusicPlayerModel {
         }
     }
 
-    private func continueWithRadio(fadeIn: Bool) {
+    private func continueWithRadio(fadeIn: Bool, manual: Bool = false) {
+        guard pendingRadioAdvance == nil, let seed = relatedSeed else { return }
         let request = UUID()
         pendingRadioAdvance = request
         Task {
             guard pendingRadioAdvance == request else { return }
-            await extendQueueWithRadio()
+            await loadPlayerRelated(retry: true)
             guard pendingRadioAdvance == request else { return }
             pendingRadioAdvance = nil
-            guard progress >= 1 else { return }
-            advanceAfterTrack(fadeIn: fadeIn, allowRadio: false)
+            guard manual || progress >= 1 else { return }
+
+            // Recheck after the await. A user's new queue rows, loop mode or sleep timer win.
+            if let row = playerRelatedRows?.first {
+                let song = Self.searchTrack(row.item, cid: row.cid)
+                if playbackQueue.appendRelated(song, from: seed.bvid, mode: repeatMode, sleep: sleepTimer) {
+                    setRadioSeed(seed.title)
+                    radioBvids.insert(song.bvid)
+                    queueChanged()
+                }
+            }
+            if manual && progress < 1 {
+                if let next = playbackOrder.manualNext(.off) {
+                    startTrack(at: next)
+                } else if relatedSeed != nil {
+                    showAppendToast("暂无可播放的相关歌曲")
+                }
+            } else {
+                advanceAfterTrack(fadeIn: fadeIn, allowRadio: false)
+            }
         }
     }
 
@@ -3400,79 +3441,9 @@ final class MusicPlayerModel {
         LocalRadioStore.saveSeedTitle(title)
     }
 
-    func setRadio(on: Bool) {
-        guard isRadioOn != on else { return }
-        isRadioOn = on
-        LocalRadioStore.save(on)
-        note("radio \(on ? "on" : "off")")
-        if on {
-            let revision = queueRevision
-            Task {
-                guard queueRevision == revision else { return }
-                await extendQueueWithRadio()
-            }
-        } else {
-            cancelRadioLoad()
-            setRadioSeed(nil)
-        }
-    }
-
     private func cancelRadioLoad() {
         radioLoad?.task.cancel()
         radioLoad = nil
-    }
-
-    private func extendQueueWithRadio() async {
-        guard isRadioOn, sleepTimer != .afterQueue else { return }
-        let revision = queueRevision
-        if let radioLoad, radioLoad.revision == revision {
-            await radioLoad.task.value
-            return
-        }
-
-        radioLoad?.task.cancel()
-        let source = queue[queuePlaybackOrder[queue.count - 1]]
-        let id = UUID()
-        let task = Task {
-            defer { if radioLoad?.id == id { radioLoad = nil } }
-            await loadRadioTracks(from: source, revision: revision)
-        }
-        radioLoad = (id, revision, task)
-        await task.value
-    }
-
-    private func loadRadioTracks(from source: DemoTrack, revision: Int) async {
-        let client = BiliDirectClient.shared
-        guard let archives = try? await client.radioArchives(bvid: source.bvid) else {
-            if !Task.isCancelled, queueRevision == revision { note("radio fetch failed") }
-            return
-        }
-        guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
-
-        let songs = archives.compactMap { archive -> (archive: BiliRelated.Archive, item: BiliSearchItem)? in
-            // A multi-part video belongs on a playlist page, not in a single song slot.
-            guard !archive.isMultipart, let item = archive.item else { return nil }
-            return (archive, item)
-        }
-        let candidates = PlaybackState.recommendations(songs, excluding: Set(queue.map(\.bvid)),
-                                                       limit: 5, bvid: { $0.item.bvid })
-        var fresh: [DemoTrack] = []
-        for (archive, item) in candidates {
-            guard !Task.isCancelled, queueRevision == revision else { return }
-            if let cid = await client.radioCID(for: archive) {
-                fresh.append(Self.searchTrack(item, cid: cid))
-            }
-        }
-        guard !Task.isCancelled, isRadioOn, queueRevision == revision else { return }
-        guard !fresh.isEmpty else {
-            note("radio found nothing new")
-            return
-        }
-        setRadioSeed(source.title)
-        radioBvids.formUnion(fresh.map(\.bvid))
-        rememberTracks(fresh)
-        insertQueueRows(fresh)
-        note("radio added \(fresh.count)")
     }
 
     func toggleMode() {
@@ -4902,9 +4873,8 @@ final class MusicPlayerModel {
         sleepTimer = timer
         syncPlayerVolume()
 
-        if timer == .afterQueue {
-            cancelRadioLoad()
-        }
+        if timer.stopsAtTrackEnd(next: nil) { cancelRadioLoad() }
+        syncNextTrackCommand()
         guard let deadline = timer.deadline else { return }
         // Only the final fade needs per-second volume changes.
         let ticker = Timer(fire: deadline.addingTimeInterval(-SleepTimer.fadeSpan),
@@ -5828,9 +5798,6 @@ final class MusicPlayerModel {
         print("HARNESS queue restore: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
-    /// feat 261 (接续播放来源行): 直写 radio 表面态不走真 arm——
-    /// setRadio(on:) 会起 Task 发网络扩列 (免挂流契约禁), CI 窗改走
-    /// 状态注入: seedTitle nil = 拍1 裸 caption, named = 拍2 来源行。
     // feat 262 免挂流种子: 只写 model 内存态 (真 playTracks 路径会起
     // 网络腿), LocalQueueStore.originKey 全程不碰——CI store 本来就是
     // 空集, 还原零存储残留。
@@ -5847,17 +5814,13 @@ final class MusicPlayerModel {
     }
 
     func harnessSeedRadioSource(seedTitle: String?) {
-        isRadioOn = true
         radioSeedTitle = seedTitle
         let caption = PlaybackState.radioSourceCaption(seedTitle: seedTitle) ?? "接续播放中"
         note("radio source seed caption=\(caption)")
         print("HARNESS radio source seed: title=\(seedTitle ?? "nil") caption=\(caption)"); fflush(stdout)
     }
 
-    /// feat 261 还原: 表面态归零; LocalRadioStore 的两个持久键由调用侧
-    /// 快照回写 (本方法只管 model 内存态, 不碰存储)。
     func harnessRestoreRadioSource() {
-        isRadioOn = false
         radioSeedTitle = nil
         print("HARNESS radio source restore"); fflush(stdout)
     }
@@ -7367,7 +7330,6 @@ extension MusicPlayerModel {
         let savedQueue = playbackQueue
         let savedTrack = track
         let savedRepeat = repeatMode
-        let savedRadio = isRadioOn
         let savedTally = UserDefaults.standard.object(forKey: LocalPlayCounter.storageKey)
         let savedHistory = UserDefaults.standard.object(forKey: LocalPlayHistory.storageKey)
         let savedCounts = playCounts
@@ -7379,7 +7341,6 @@ extension MusicPlayerModel {
             queueChanged()
             prepareTrack(savedTrack)
             repeatMode = savedRepeat
-            isRadioOn = savedRadio
             harnessRestoreRecap(storedTally: savedTally, storedHistory: savedHistory,
                 mirrorCounts: savedCounts, mirrorRecent: savedRecent)
             try? FileManager.default.removeItem(at: url)
@@ -7480,7 +7441,6 @@ extension MusicPlayerModel {
         let seedPlayable = try? await AVURLAsset(url: cacheSeeds[0]).load(.isPlayable)
         print("AUTOTEST seed probe: isPlayable=\(String(describing: seedPlayable))")
         repeatMode = .off
-        isRadioOn = false
         mode = .audio
         replaceQueue(with: fixture, at: 0, shuffle: false)
         prepareTrack(fixture[0])

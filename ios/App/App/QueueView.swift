@@ -296,25 +296,29 @@ struct QueueView: View {
                         .onAppear { currentRowVisible = true }
                         .onDisappear { currentRowVisible = false }
                 }
-                Section {
-                    if upcoming.isEmpty {
-                        Text(queueEndLabel(current: player.queueIndex, next: next))
-                            .foregroundStyle(.secondary)
-                    }
-                    queueRows(upcoming, upcomingIndex: next)
-                        .onMove(perform: mode == .reorder ? { offsets, destination in
-                            guard revision == player.queueRevision, order.current == player.queueIndex else { return }
-                            let start = order.position + 1
-                            player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
-                        } : nil)
-                } header: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("接下来播放")
-                        if mode == .browse {
-                            QueueDurationLabel(player: player)
+                let showsRelated = mode == .browse && player.relatedSeed != nil
+                if !upcoming.isEmpty || !showsRelated {
+                    Section {
+                        if upcoming.isEmpty {
+                            Text(queueEndLabel(current: player.queueIndex, next: next))
+                                .foregroundStyle(.secondary)
+                        }
+                        queueRows(upcoming, upcomingIndex: next)
+                            .onMove(perform: mode == .reorder ? { offsets, destination in
+                                guard revision == player.queueRevision, order.current == player.queueIndex else { return }
+                                let start = order.position + 1
+                                player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
+                            } : nil)
+                    } header: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("接下来播放")
+                            if mode == .browse {
+                                QueueDurationLabel(player: player)
+                            }
                         }
                     }
                 }
+                if showsRelated { RelatedSongsView() }
                 if mode == .browse && order.position > 0 {
                     Section {
                         DisclosureGroup("已播 \(order.position) 首", isExpanded: $showsPlayed) {
@@ -654,6 +658,11 @@ struct PlayerQueuePane: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+            } else if player.relatedSeed != nil {
+                List { RelatedSongsView() }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.colorScheme, .dark)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "music.note.list")

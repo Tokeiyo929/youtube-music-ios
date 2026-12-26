@@ -33,6 +33,19 @@ struct PlaybackQueue {
         return true
     }
 
+    // Preview from the actual tail, even in shuffle. Only consume a suggestion there.
+    func relatedSeed(mode: RepeatMode, sleep: SleepTimer) -> DemoTrack? {
+        guard mode == .off, !sleep.stopsAtTrackEnd(next: nil), let tail = order.indices.last else { return nil }
+        return tracks[tail]
+    }
+
+    mutating func appendRelated(_ song: DemoTrack, from seed: String, mode: RepeatMode, sleep: SleepTimer) -> Bool {
+        guard order.upcomingCount == 0, relatedSeed(mode: mode, sleep: sleep)?.bvid == seed,
+              song.hasPlaybackSource, !tracks.contains(where: { $0.bvid == song.bvid }) else { return false }
+        insert([song], next: false, selectInserted: false)
+        return true
+    }
+
     mutating func toggleShuffle() {
         let shuffled = order.isShuffle ? nil : Self.randomOrder(tracks.indices, startingAt: order.current)
         order = QueueOrder(count: tracks.count, current: order.current, shuffled: shuffled)

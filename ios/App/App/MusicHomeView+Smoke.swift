@@ -5886,7 +5886,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("161-polish-repeat") { cont.resume() }
         }
-        // 拍1 收尾: 关播放页, .off 止步面在还原回填前顺带过一遍。
+        // 拍1 收尾: 关播放页并恢复自动续播。
         player.repeatMode = .off
         player.isPlayerPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -9550,7 +9550,7 @@ extension MusicHomeView {
     // player.radioSeedTitle; 本窗把两态拍进 playerLinkRows 宿主面: 拍1
     // 种来源标题「晴天」→「接续播放中 · 晴天」, 拍2 清回 nil → 裸
     // 「接续播放中」(261 前的旧形状)。种子走 harnessSeedRadioSource
-    // 免挂流 (只写 model 内存, LocalRadioStore 两把持久键全程不碰——
+    // 免挂流 (只写 model 内存, LocalRadioStore 来源键全程不碰——
     // CI store 本来就是空集, 还原零存储残留); radio 行在折叠态
     // DisclosureGroup 里, 判据挂 note 链 caption 字符串 (200 先例:
     // 内容不必像素可见), harnessExpandTrackDetails(true) 展开面顺带给
@@ -9599,7 +9599,7 @@ extension MusicHomeView {
         player.harnessRestoreRadioSource()
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let restoredOK = player.isRadioOn == false && player.queue.count == preRows.count
+        let restoredOK = player.radioSeedTitle == nil && player.queue.count == preRows.count
         player.note("radio source probe restored ok=\(restoredOK)")
         print("HARNESS radioSourceProbe: restored ok=\(restoredOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "261-radio-source-restored")
@@ -9888,9 +9888,11 @@ extension MusicHomeView {
         // 残留防御: sheet 栈跨窗残留先归零再开拍。
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
-        // 注入面: target 钉在播曲 bvid——loadPlayerRelated 撞 target 命中即
+        // 注入面: target 钉在队尾 bvid——loadPlayerRelated 撞 target 命中即
         // 短路才不撕注入 (网络腿禁令); 曲无 bvid 时首门早退。
-        let seedBvid = player.track.bvid
+        let originalRepeat = player.repeatMode
+        player.repeatMode = .off
+        let seedBvid = player.relatedSeed?.bvid ?? player.track.bvid
         let injected: [BiliRelatedRow] = [
             BiliRelatedRow(item: BiliSearchItem(bvid: "BVrel0", title: "rel0", author: "probe",
                                                 durationSeconds: 60, pic: nil, play: 0), cid: 0),
@@ -9900,7 +9902,7 @@ extension MusicHomeView {
                                                 durationSeconds: 60, pic: nil, play: 0), cid: 0),
         ]
         player.harnessSetPlayerRelated(injected, for: seedBvid)
-        player.presentedSheet = .related
+        player.presentedSheet = .queue
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         // 拍1: 注入面成立——3 行进 shelf, 注入没被 loadPlayerRelated 撕掉
         // (短路面即 .task 消费注入的真实接线证据)。
@@ -9912,7 +9914,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("267-related-shelf") { cont.resume() }
         }
-        // 拍2: 清注入判空态兜底面——rows 空 UI 落 ContentUnavailableView。
+        // 拍2: 清注入判空态兜底面——rows 空时显示重试。
         player.harnessSetPlayerRelated([], for: seedBvid)
         try? await Task.sleep(nanoseconds: 800_000_000)
         let ok2 = player.playerRelatedRows?.isEmpty == true
@@ -9926,6 +9928,7 @@ extension MusicHomeView {
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessSetPlayerRelated([], for: "")
+        player.repeatMode = originalRepeat
         try? await Task.sleep(nanoseconds: 500_000_000)
         print("HARNESS relatedShelfProbe probe: restored rows=\(player.playerRelatedRows?.count ?? 0) expected=0"); fflush(stdout)
         player.note("related shelf probe restored rows=" + String(player.playerRelatedRows?.count ?? 0))
@@ -13748,7 +13751,7 @@ extension MusicHomeView {
     /// 341-related-row-menu (feat 341 相关歌曲行菜单八项) 尾窗: 340 承接
     /// 链尾, finishSmoke 单点兜底随本窗 (267/338 混合样板镜像窗)。双门等
     /// 340 restored marker; 种子走 267 同款 harnessSetPlayerRelated 直注
-    /// (target 钉在播曲 bvid, .related sheet 短路 loadPlayerRelated 不撕
+    /// (target 钉在队尾 bvid, 队列预览短路 loadPlayerRelated 不撕
     /// 注入) + sheet 呈现, 锚行取注入序首行 (免挂流样本行, 零网络)。
     /// 拍1 直呼菜单 label 同款动作证接线形状 (RelatedSongsView contextMenu
     /// 341 新增面): presentPlaylistPicker (.toggle 同款新挂宿主——341 补挂
@@ -13778,8 +13781,8 @@ extension MusicHomeView {
         let preState = player.harnessSnapshotQueue()
         let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
         player.harnessClearLikes()
-        // 相关种子: 267 同款 harnessSetPlayerRelated 直注, target 钉在播曲
-        // bvid——.related sheet 短路 loadPlayerRelated 才不撕注入 (网络腿
+        // 相关种子: 267 同款 harnessSetPlayerRelated 直注, target 钉在队尾
+        // bvid——队列预览短路 loadPlayerRelated 才不撕注入 (网络腿
         // 禁令)。cid 取 999921..999923 独数族 (338 判例)。队列空 (前置窗
         // 异常) 时走 parking, base png 照还 (parking 契约: base marker →
         // ack → restored, 01c27aa)。
@@ -13796,7 +13799,9 @@ extension MusicHomeView {
             TestHarness.writeMarker(mode: "smoke", name: "341-related-row-menu-restored")
             return
         }
-        let seedBvid = player.track.bvid
+        let originalRepeat = player.repeatMode
+        player.repeatMode = .off
+        let seedBvid = player.relatedSeed?.bvid ?? player.track.bvid
         let anchorItem = BiliSearchItem(bvid: "BVrel0", title: "related row menu probe anchor",
                                         author: "probe", durationSeconds: 120, pic: nil, play: 100)
         let injected: [BiliRelatedRow] = [
@@ -13807,7 +13812,7 @@ extension MusicHomeView {
                                                 durationSeconds: 60, pic: nil, play: 0), cid: 999923),
         ]
         player.harnessSetPlayerRelated(injected, for: seedBvid)
-        player.presentedSheet = .related
+        player.presentedSheet = .queue
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         let sheetOK = player.playerRelatedRows?.first?.item.bvid == "BVrel0"
         // 拍1: 菜单 label 同款动作接线面——picker 旗面 (341 新挂宿主同款)、
@@ -13856,6 +13861,7 @@ extension MusicHomeView {
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessSetPlayerRelated([], for: "")
+        player.repeatMode = originalRepeat
         try? await Task.sleep(nanoseconds: 500_000_000)
         if player.isShuffle != preShuffle { player.toggleShuffle() }
         player.harnessClearLikes()

@@ -2117,21 +2117,13 @@ enum DownloadQualityPlan {
     }
 }
 
-/// Persisted playback-mode preference: the repeat mode and shuffle state
-/// survive relaunches the way YouTube Music remembers them. The repeat mode
-/// is stored under its raw spelling so a corrupted entry falls back to
-/// repeat-all. Kept here so the Foundation-only core test layer can exercise
-/// it with an isolated defaults suite, exactly like LocalQualityStore.
+/// Preserve explicit loop choices. Otherwise continue with related videos at the queue end.
 enum LocalPlaybackModeStore {
     static let repeatKey = "local_repeat_mode"
     static let shuffleKey = "local_shuffle_on"
 
     static func repeatMode(defaults: UserDefaults = .standard) -> RepeatMode {
-        switch defaults.string(forKey: repeatKey) {
-        case "off": return .off
-        case "one": return .one
-        default: return .all
-        }
+        defaults.string(forKey: repeatKey).flatMap(RepeatMode.init(rawValue:)) ?? .off
     }
 
     static func save(repeat mode: RepeatMode, defaults: UserDefaults = .standard) {
@@ -2966,21 +2958,9 @@ enum LocalSearchHistory {
     }
 }
 
-/// 自动连播 (YouTube Music's Start radio) persisted toggle, default off.
-/// Kept here so the Foundation-only core test layer can exercise it with an
-/// isolated defaults suite.
+/// The last recommendation source is display metadata. Repeat mode controls autoplay.
 enum LocalRadioStore {
-    static let storageKey = "local_radio_on"
-
     static let seedTitleKey = "local_radio_seed_title"
-
-    static func isOn(defaults: UserDefaults = .standard) -> Bool {
-        defaults.bool(forKey: storageKey)
-    }
-
-    static func save(_ on: Bool, defaults: UserDefaults = .standard) {
-        defaults.set(on, forKey: storageKey)
-    }
 
     static func seedTitle(defaults: UserDefaults = .standard) -> String? {
         defaults.string(forKey: seedTitleKey)

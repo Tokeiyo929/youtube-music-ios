@@ -382,10 +382,6 @@ struct PlayerPreferencesView: View {
     private var playbackPreferences: some View {
         @Bindable var player = player
         return Section("播放") {
-            Toggle("相关视频接续播放", isOn: Binding(
-                get: { player.isRadioOn },
-                set: { player.setRadio(on: $0) }
-            ))
             Picker("曲间过渡", selection: $player.crossfadeSeconds) {
                 ForEach(PlaybackState.crossfadeSpans, id: \.self) { span in
                     Text(PlaybackState.crossfadeLabel(span)).tag(span)

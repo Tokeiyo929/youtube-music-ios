@@ -179,7 +179,6 @@ struct MusicHomeView: View {
         switch sheet {
         case .queue: QueueView()
         case .lyrics: LyricsView()
-        case .related: RelatedSongsView()
         case .cache: CacheView()
         case .recap: RecapSheet()
         case .diagnostics: NerdStatsSheet()
@@ -631,27 +630,15 @@ struct MusicHomeView: View {
                     }
                 }
             }
-            if player.isRadioOn {
+            if player.relatedSeed != nil, let source = PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) {
                 HStack(spacing: 4) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.caption2)
                         .foregroundStyle(PlayerStyle.muted)
-                    Text(PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "接续播放中")
+                    Text(source)
                         .font(.caption)
                         .foregroundStyle(PlayerStyle.muted)
                         .lineLimit(1)
-                    Spacer(minLength: 12)
-                    Button {
-                        player.setRadio(on: false)
-                    } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: "xmark")
-                                .font(.caption2)
-                            Text("关闭")
-                                .font(.caption)
-                        }
-                        .foregroundStyle(PlayerStyle.muted)
-                    }
                 }
             }
             else if let caption = PlaybackState.queueOriginCaption(origin: player.queueOrigin) {
@@ -862,18 +849,6 @@ struct MusicHomeView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Button {
-                player.presentedSheet = .related
-            } label: {
-                Label("相关", systemImage: "sparkles.rectangle.stack")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .frame(minWidth: 70, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("相关歌曲")
             if !showsQueuePeek { Spacer(minLength: 0) }
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
@@ -894,6 +869,10 @@ struct MusicHomeView: View {
                         let item = player.queue[next]
                         Text("·")
                         Text(item.title)
+                            .lineLimit(1)
+                    } else if player.relatedSeed != nil {
+                        Text("·")
+                        Text(player.playerRelatedRows?.first?.item.title ?? "自动续播相关歌曲")
                             .lineLimit(1)
                     }
                     SleepTimerLabel(timer: player.sleepTimer)
@@ -1171,7 +1150,7 @@ struct MusicHomeView: View {
                 }
                 .disabled(!player.canSkipForward)
                 controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }
-                    .accessibilityValue(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .all ? "列表循环" : "关闭"))
+                    .accessibilityValue(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .all ? "列表循环" : "自动续播相关歌曲"))
             }
             .frame(maxWidth: 400)
             .padding(.horizontal, 12)

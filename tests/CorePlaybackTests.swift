@@ -999,6 +999,22 @@ struct CorePlaybackTests {
         let data = try! JSONEncoder().encode(queue.tracks)
         let restored = try! JSONDecoder().decode([DemoTrack].self, from: data)
         precondition(restored[0].continuesVideo == true && restored[0].cid == 3)
+        let suggestion = part("BV3", 1)
+        precondition(queue.relatedSeed(mode: .off, sleep: .off)?.bvid == "BV1", "seed follows shuffle order")
+        precondition(!queue.appendRelated(suggestion, from: "BV2", mode: .off, sleep: .off), "ignore stale results")
+        precondition(!queue.appendRelated(a1, from: "BV1", mode: .off, sleep: .off), "deduplicate by video")
+        for loop in [RepeatMode.one, .all] {
+            precondition(!queue.appendRelated(suggestion, from: "BV1", mode: loop, sleep: .off))
+        }
+        for timer in [SleepTimer.afterQueue, .afterTrack] {
+            precondition(!queue.appendRelated(suggestion, from: "BV1", mode: .off, sleep: timer))
+        }
+        precondition(queue.ids == ids)
+        precondition(queue.appendRelated(suggestion, from: "BV1", mode: .off, sleep: .off))
+        precondition(queue.order.current == 0 && queue.order.automaticNext(.off) == 2)
+        precondition(queue.order.indices == [1, 0, 2] && queue.tracks[2].bvid == "BV3")
+        precondition(!queue.appendRelated(part("BV4", 1), from: "BV3", mode: .off, sleep: .off),
+                     "never displace upcoming queue entries")
         var explicit = PlaybackQueue([a2, a1], at: 0)
         precondition(!explicit.continueVideo(with: a3) && explicit.tracks[0].cid == 2)
         library.prefer(3, for: "BV1")
@@ -5009,7 +5025,7 @@ struct CorePlaybackTests {
     /// 自动连播 (BiliRelated + the radio/buvid stores): the related rail's
     /// real shape (bvid/title/duration/pic/owner.name), bvid-less rows drop
     /// out, the view payload's cid accepts both spellings, and the persisted
-    /// toggle and device cookie round-trip on an isolated defaults suite.
+    /// source title and device cookie round-trip on an isolated defaults suite.
     static func relatedRadioChecks() async {
         let related = """
         {"code":0,"data":[
@@ -5032,6 +5048,8 @@ struct CorePlaybackTests {
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
         let client = BiliDirectClient(session: session)
+        let recommendations = try? await client.radioRows(bvid: "BVSeed")
+        precondition(recommendations?.map(\.item.bvid) == ["BVReady"], "skip the seed, multi-part and unavailable entries")
         let direct = await client.radioCID(for: archives[0])
         precondition(direct == 38935396652, "a related row with a cid needs no view lookup")
         let missing = Data(#"{"code":0,"data":[{"bvid":"BVFallback","title":"fallback","cid":0}]}"#.utf8)
@@ -5057,11 +5075,10 @@ struct CorePlaybackTests {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(!LocalRadioStore.isOn(defaults: defaults), "the radio defaults to off")
-        LocalRadioStore.save(true, defaults: defaults)
-        precondition(LocalRadioStore.isOn(defaults: defaults), "the toggle persists")
-        LocalRadioStore.save(false, defaults: defaults)
-        precondition(!LocalRadioStore.isOn(defaults: defaults), "the toggle clears")
+        LocalRadioStore.saveSeedTitle("示例", defaults: defaults)
+        precondition(LocalRadioStore.seedTitle(defaults: defaults) == "示例")
+        LocalRadioStore.saveSeedTitle(nil, defaults: defaults)
+        precondition(LocalRadioStore.seedTitle(defaults: defaults) == nil)
 
         precondition(LocalBuvidStore.buvid(defaults: defaults) == nil, "no cookie minted yet")
         let minted = LocalBuvidStore.ensure(defaults: defaults)
@@ -5101,23 +5118,27 @@ struct CorePlaybackTests {
 
     /// Playback-mode persistence (LocalPlaybackModeStore): the repeat mode
     /// and shuffle flag survive a round trip, and a corrupted repeat entry
-    /// falls back to repeat-all like a fresh install.
+    /// falls back to automatic recommendations like a fresh install.
     static func playbackModeChecks() {
         let suite = "coretest.mode.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             preconditionFailure("isolated defaults suite missing")
         }
         defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .all, "a fresh install repeats all")
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "a fresh install continues with related songs")
         precondition(!LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "a fresh install starts unshuffled")
 
+        defaults.set(false, forKey: "local_radio_on")
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "legacy radio toggle is ignored")
+        LocalPlaybackModeStore.save(repeat: .all, defaults: defaults)
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .all, "explicit list repeat persists")
         LocalPlaybackModeStore.save(repeat: .one, defaults: defaults)
         LocalPlaybackModeStore.save(shuffle: true, defaults: defaults)
         precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .one, "repeat-one persists")
         precondition(LocalPlaybackModeStore.isShuffleOn(defaults: defaults), "shuffle persists")
 
         defaults.set("corrupt", forKey: LocalPlaybackModeStore.repeatKey)
-        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .all, "a corrupted entry reads as repeat-all")
+        precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "a corrupted entry uses the default")
 
         LocalPlaybackModeStore.save(repeat: .off, defaults: defaults)
         precondition(LocalPlaybackModeStore.repeatMode(defaults: defaults) == .off, "repeat-off persists")
@@ -9119,12 +9140,20 @@ private final class RadioCIDFixture: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let url = request.url, url.path == "/x/web-interface/view", url.query == "bvid=BVFallback",
+        guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
-            preconditionFailure("Unexpected radio request: \(String(describing: request.url))")
+            preconditionFailure("Missing radio URL")
+        }
+        let body: String
+        switch url.path {
+        case "/x/web-interface/archive/related":
+            body = #"{"code":0,"data":[{"bvid":"BVSeed","cid":1},{"bvid":"BVMulti","videos":2,"cid":2},{"bvid":"BVFail","title":"视频已失效","cid":3},{"bvid":"BVReady","cid":4}]}"#
+        case "/x/web-interface/view" where url.query == "bvid=BVFallback":
+            body = #"{"code":0,"data":{"cid":123}}"#
+        default: preconditionFailure("Unexpected radio request: \(url)")
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"code":0,"data":{"cid":123}}"#.utf8))
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 
