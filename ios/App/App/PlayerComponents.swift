@@ -421,11 +421,11 @@ struct PlayerPreferencesView: View {
     private var networkPreferences: some View {
         @Bindable var player = player
         return Section("网络与离线") {
-            Toggle("允许播放视频", isOn: Binding(
+            Toggle("允许自动播放视频", isOn: Binding(
                 get: { player.isVideoPlaybackOn },
                 set: { player.setVideoPlayback($0) }
             ))
-            Toggle("蜂窝网络仅播音频", isOn: $player.isDataSaverOn)
+            Toggle("蜂窝网络默认仅播音频", isOn: $player.isDataSaverOn)
             // feat 243 低电量自动省流: 系统低电量与省流开关并联武装同一
             // 挂载门——只读行照真态, 不是开关 (状态由系统驱动)。
             LabeledContent("低电量自动省流", value: player.isLowPowerMode ? "开" : "关")

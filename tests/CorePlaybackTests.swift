@@ -1796,6 +1796,10 @@ struct CorePlaybackTests {
     /// cheapest tier on cellular regardless of the user's remembered choice,
     /// while Wi-Fi (or an unknown ladder) keeps whatever was requested.
     static func dataSaverChecks() {
+        precondition(!PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: true, isExpensive: true,
+                                                    manualSelection: true), "explicit video tap during cellular saver")
+        precondition(!PlaybackState.videoSuppressed(videoOn: false, dataSaverOn: false, isExpensive: false,
+                                                    manualSelection: true), "one-time video is independent of automatic playback")
         precondition(PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: true, isExpensive: true), "an armed saver on a cellular path drops the video stream")
         precondition(!PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: true, isExpensive: false), "Wi-Fi keeps the video stream even with the saver armed")
         precondition(!PlaybackState.videoSuppressed(videoOn: true, dataSaverOn: false, isExpensive: true), "cellular keeps the video stream until the saver is armed")

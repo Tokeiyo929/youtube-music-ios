@@ -2166,13 +2166,10 @@ struct PlaybackState {
         return playlists.filter { groups[$0.name] == group }.flatMap { $0.bvids }
     }
 
-    /// The video-mount gate shared by YTM's two suppression controls: the
-    /// user's 视频播放 toggle is the base — off never mounts the video
-    /// stream, so its bytes are never fetched — and 数据节省 covers it on
-    /// an expensive path (cellular/hotspot) regardless of the toggle. A
-    /// Wi-Fi path with both controls off returns false and playback is
-    /// untouched. Pure so the core test layer pins both gates' precedence.
-    static func videoSuppressed(videoOn: Bool, dataSaverOn: Bool, isExpensive: Bool) -> Bool {
+    /// Restrictions apply to automatic playback. A manual choice only covers this selection.
+    static func videoSuppressed(videoOn: Bool, dataSaverOn: Bool, isExpensive: Bool,
+                                manualSelection: Bool = false) -> Bool {
+        if manualSelection { return false }
         if !videoOn { return true }
         return dataSaverOn && isExpensive
     }

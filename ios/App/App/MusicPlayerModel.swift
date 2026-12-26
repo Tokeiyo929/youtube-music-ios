@@ -453,6 +453,7 @@ final class MusicPlayerModel {
     @ObservationIgnored private var itemWatchers: [PlaybackMode: Set<AnyCancellable>] = [:]
     // Only a user-initiated switch may return to the previously playable mode.
     @ObservationIgnored private var modeFallback: PlaybackMode?
+    private var manualVideoSelection = false
     @ObservationIgnored private var previousSources: [PlaybackMode: (asset: AVAsset, stream: MountedStream?)] = [:]
     private var mountedStreams: [PlaybackMode: MountedStream] = [:]
     private(set) var trackSelection = UUID()
@@ -932,6 +933,7 @@ final class MusicPlayerModel {
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
         trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
+        manualVideoSelection = false
         queueEnded = false
         modeFallback = nil
         beginPlaybackCommand()
@@ -961,13 +963,8 @@ final class MusicPlayerModel {
             harnessAdvanceLog.append("mount:\(target.bvid)-\(target.cid)")
             #endif
         }
-        // 348 每曲形态记忆应用: 与响度均衡同咽喉 (before needsStream), so a
-        // remembered Video restores before resolve mounts and a remembered
-        // Audio flips off a video-started queue without re-resolving. The
-        // apply is a restore, not a record — switchMode directly bypasses
-        // setPlaybackMode's write. 压不抬: suppression wins over a Video
-        // memory exactly like it wins over a user video tap; an Audio memory
-        // is the user's own shape and re-selects video when allowed again.
+        // Changing tracks ends any one-time video override, including for cached items.
+        suppressVideoIfNeeded()
         if let remembered = PlaybackState.rememberedTrackVideoMode(
             pairs: LocalTrackVideoStore.pairs(),
             key: PlaybackState.trackVideoKey(cid: target.cid, bvid: target.bvid)),
@@ -983,8 +980,10 @@ final class MusicPlayerModel {
         SpotlightIndexer.donate(target)
     }
 
-    var canSelectVideo: Bool {
-        !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: PlaybackState.dataSaverArmed(dataSaverOn: isDataSaverOn, isLowPower: isLowPowerMode), isExpensive: pathIsExpensive)
+    private var canSelectVideo: Bool {
+        let saver = PlaybackState.dataSaverArmed(dataSaverOn: isDataSaverOn, isLowPower: isLowPowerMode)
+        return !PlaybackState.videoSuppressed(videoOn: isVideoPlaybackOn, dataSaverOn: saver,
+                                              isExpensive: pathIsExpensive, manualSelection: manualVideoSelection)
     }
 
     private var needsStream: Bool {
@@ -3451,12 +3450,15 @@ final class MusicPlayerModel {
     }
 
     func setPlaybackMode(_ target: PlaybackMode) {
-        guard target != mode, target == .audio || canSelectVideo else { return }
-        // 348 每曲形态记忆: a user shape change records the choice for this
-        // track only. Suppression/restore paths call switchMode directly and
-        // never reach here, so system-level mode moves stay unrecorded; a
-        // synthetic track (cid 0) has nothing stable to key on.
-        if track.cid != 0 {
+        guard target != mode else { return }
+        // A deliberate tap may opt into video for this track even in low-power or audio-only mode.
+        // The resolver checks the same policy again, so keep the choice through retries and seeks.
+        let oneTimeVideo = target == .video && !canSelectVideo
+        if oneTimeVideo {
+            manualVideoSelection = true
+            showAppendToast("仅本次播放视频，原设置保持不变")
+        }
+        if track.cid != 0, !oneTimeVideo {
             let key = PlaybackState.trackVideoKey(cid: track.cid, bvid: track.bvid)
             LocalTrackVideoStore.save(PlaybackState.applyTrackVideoMode(
                 pairs: LocalTrackVideoStore.pairs(),
@@ -3488,6 +3490,7 @@ final class MusicPlayerModel {
         capturePlaybackPosition()
         let targetTime = seekRequest?.seconds ?? elapsedSeconds
         outgoing.currentItem?.cancelPendingSeeks()
+        if target == .audio { manualVideoSelection = false }
         mode = target
         seekRequest = SeekRequest(seconds: targetTime)
         updateBuffer(activePlayer.currentItem?.loadedTimeRanges ?? [])
@@ -4405,6 +4408,7 @@ final class MusicPlayerModel {
     var isDataSaverOn = false {
         didSet {
             guard isDataSaverOn != oldValue else { return }
+            if isDataSaverOn { manualVideoSelection = false }
             LocalDataSaverStore.save(on: isDataSaverOn)
             note("data saver → \(isDataSaverOn ? "on" : "off")")
             if suppressVideoIfNeeded() { requestStreams() }
@@ -4457,6 +4461,7 @@ final class MusicPlayerModel {
 
     func setVideoPlayback(_ on: Bool) {
         guard isVideoPlaybackOn != on else { return }
+        if !on { manualVideoSelection = false }
         isVideoPlaybackOn = on
         if suppressVideoIfNeeded() { requestStreams() }
     }
@@ -4487,6 +4492,7 @@ final class MusicPlayerModel {
                 let semantic = NetworkChangeSemantic.project(
                     wasAvailable: self.pathIsAvailable,
                     isNowAvailable: path.status == .satisfied)
+                if !self.pathIsExpensive && path.isExpensive { self.manualVideoSelection = false }
                 self.pathIsExpensive = path.isExpensive
                 self.pathIsConstrained = path.isConstrained
                 self.pathIsAvailable = path.status == .satisfied
@@ -7453,6 +7459,30 @@ extension MusicPlayerModel {
             print("AUTOTEST timestamp seek did not land at 1s while paused")
             return false
         }
+        // Use two distinct local items so the mode handoff is independent of CDN/network policy.
+        let videoSetting = isVideoPlaybackOn
+        let selection = trackSelection
+        setVideoPlayback(false)
+        replaceItem(AVPlayerItem(url: url), for: .video)
+        setPlaybackMode(.video)
+        let switchedToVideo = await waitForPlaybackCheck {
+            self.mode == .video && self.activePlayer === self.videoPlayer && self.seekRequest == nil
+                && abs(self.videoPlayer.currentTime().seconds - 1) < 0.05
+        }
+        let retainedSetting = !isVideoPlaybackOn && !isPlaying
+        setPlaybackMode(.audio)
+        let switchedToAudio = await waitForPlaybackCheck {
+            self.mode == .audio && self.activePlayer === self.audioPlayer && self.seekRequest == nil
+                && abs(self.audioPlayer.currentTime().seconds - 1) < 0.05
+        }
+        let overrideCleared = !canSelectVideo
+        setVideoPlayback(videoSetting)
+        guard switchedToVideo, switchedToAudio, retainedSetting, overrideCleared,
+              trackSelection == selection, !isPlaying else {
+            print("AUTOTEST manual video handoff failed")
+            return false
+        }
+        print("AUTOTEST audio-video-audio handoff preserved position and settings")
         seek(to: 0.4)
         seek(to: PlaybackState.scrubTarget(elapsed: elapsedSeconds, offset: 1, duration: duration))
         guard await waitForPlaybackCheck({

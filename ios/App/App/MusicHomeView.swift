@@ -403,16 +403,21 @@ struct MusicHomeView: View {
     private var modePicker: some View {
         HStack(spacing: 2) {
             ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
+                let selected = player.mode == mode
                 Button { player.setPlaybackMode(mode) } label: {
-                    Image(systemName: mode == .audio ? "headphones" : "video")
+                    Text(mode == .audio ? "音频" : "视频")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(player.mode == mode ? .white : .white.opacity(0.42))
-                        .frame(width: 48, height: 44)
-                        .background(player.mode == mode ? Color.white.opacity(0.12) : .clear, in: Capsule())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .foregroundStyle(selected ? Color.black : Color.white.opacity(0.85))
+                        .frame(minWidth: 52, minHeight: 36)
+                        .background(selected ? Color.white : .clear, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .disabled(mode == .video && !player.canSelectVideo)
+                .buttonStyle(.plain)
                 .accessibilityLabel(mode == .audio ? "音频模式" : "视频模式")
-                .accessibilityAddTraits(player.mode == mode ? .isSelected : [])
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(2)
@@ -423,6 +428,13 @@ struct MusicHomeView: View {
         Group {
             if player.mode == .video {
                 RemoteVideoView(player: isInlineVideoDetached ? nil : player.videoPlayer)
+                    .overlay {
+                        if player.isBuffering {
+                            ProgressView("正在加载视频")
+                                .tint(.white)
+                                .allowsHitTesting(false)
+                        }
+                    }
             } else {
                 // Audio mode shows the video's own cover (the payload's
                 // cover_url is the Bilibili archive thumbnail; hdslb serves it
@@ -704,6 +716,7 @@ struct MusicHomeView: View {
         let bvid = player.track.bvid
         return VStack(spacing: 0) {
             topBar
+                .zIndex(1)
             if verticalSizeClass == .compact && proxy.size.width >= 560 {
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
