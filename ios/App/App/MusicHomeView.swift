@@ -650,53 +650,25 @@ struct MusicHomeView: View {
     }
     #endif
 
-    private var playerLinkRows: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            // 合集入口（YTM 专辑页的对应物）：视频归属 ugc_season 时
-            // 才出现，一行打开整季列表。
-            if let current = archiveDetail?.season {
-                Button {
-                    player.presentedSheet = .season(current)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "square.stack.3d.up")
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                        Text("合集《\(current.title)》 · \(current.items.count) 集")
-                            .font(.caption)
-                            .foregroundStyle(PlayerStyle.muted)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(PlayerStyle.muted)
-                    }
-                }
-            }
-            if player.relatedSeed != nil, let source = PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) {
+    @ViewBuilder
+    private var seasonLink: some View {
+        if let current = archiveDetail?.season {
+            Button {
+                player.presentedSheet = .season(current)
+            } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.caption2)
-                        .foregroundStyle(PlayerStyle.muted)
-                    Text(source)
+                    Image(systemName: "square.stack.3d.up").font(.caption2)
+                    Text("合集《\(current.title)》 · \(current.items.count) 集")
                         .font(.caption)
-                        .foregroundStyle(PlayerStyle.muted)
                         .lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption2)
                 }
+                .foregroundStyle(PlayerStyle.muted)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            else if let caption = PlaybackState.queueOriginCaption(origin: player.queueOrigin) {
-                HStack(spacing: 4) {
-                    Image(systemName: "music.note.list")
-                        .font(.caption2)
-                        .foregroundStyle(PlayerStyle.muted)
-                    Text(caption)
-                        .font(.caption)
-                        .foregroundStyle(PlayerStyle.muted)
-                        .lineLimit(1)
-                }
-            }
+            .buttonStyle(.plain)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
     private func stage(compact: Bool, docked: Bool) -> some View {
@@ -762,15 +734,10 @@ struct MusicHomeView: View {
     private var trackDetails: some View {
         VStack(spacing: 8) {
             videoDetailCard
-            playerLinkRows
-                .padding(.top, 10)
-            volumeRow.padding(.top, 18)
-            HStack(spacing: 8) {
-                if let quality = player.qualityLabel {
-                    qualityChip(label: quality)
-                }
+            seasonLink
+            if let quality = player.qualityLabel {
+                qualityChip(label: quality)
             }
-            .padding(.top, 14)
             // The 音质 chip (YTM's audio quality setting): with
             // several DASH audio tiers it opens the kbps menu with a
             // checkmark on the loaded tier and the default escape
