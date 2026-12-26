@@ -106,6 +106,21 @@ struct PlaybackBuffer: Equatable {
     }
 }
 
+/// Two adjacent pages on phones, one stationary side panel on wide windows.
+struct PlayerPageLayout {
+    let docked: Bool
+    let artworkOffset: CGFloat
+    let panelOffset: CGFloat
+
+    init(width: CGFloat, height: CGFloat, allowsSidebar: Bool, panelOpen: Bool, drag: CGFloat) {
+        docked = allowsSidebar && width >= 720
+        let travel = max(0, height)
+        let reveal = min(travel, max(0, (panelOpen ? travel : 0) - drag))
+        artworkOffset = docked ? 0 : -reveal
+        panelOffset = docked ? 0 : travel - reveal
+    }
+}
+
 struct PlaybackState {
     /// A quick flick can commit a short drag. A reversal cancels even a long pull.
     static func queueSwipeCommits(opening: Bool, x: Double, y: Double, velocityY: Double) -> Bool {

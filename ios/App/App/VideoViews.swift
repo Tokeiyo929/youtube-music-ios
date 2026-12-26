@@ -306,13 +306,13 @@ struct VideoFullscreenView: View {
             }
             .accessibilityLabel("退出全屏")
             Text(model.track.title)
-                .font(.callout.weight(.semibold))
+                .font(.headline)
                 .lineLimit(1)
                 .allowsHitTesting(false)
             Spacer()
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, PlayerStyle.sidePadding)
         .background {
             LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .top)
@@ -345,7 +345,7 @@ struct VideoFullscreenView: View {
             ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,
                         surfacePreview: surfaceScrub?.target, onScrubbingChanged: { isTimelineScrubbing = $0 })
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, PlayerStyle.sidePadding)
         .padding(.bottom, 8)
         .background {
             LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
@@ -360,9 +360,8 @@ struct VideoFullscreenView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(active ? Color.black : .white)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(active ? Color.white : .black.opacity(0.4), in: Capsule())
-                .overlay { Capsule().strokeBorder(.white.opacity(0.5)) }
+                .frame(height: 34)
+                .background(active ? Color.white : .black.opacity(0.55), in: Capsule())
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }

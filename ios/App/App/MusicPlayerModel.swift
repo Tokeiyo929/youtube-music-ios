@@ -7,7 +7,7 @@ import Combine
 import Network
 
 enum PlayerSheet: Identifiable {
-    case queue, lyrics, cache, diagnostics, preferences, account
+    case queue, lyrics, cache, diagnostics, preferences, account, trackInfo
     case history, liked, favorites, stats
     #if DEBUG
     case fixturePlaylist
@@ -25,6 +25,7 @@ enum PlayerSheet: Identifiable {
     var id: String {
         switch self {
         case .queue: "queue"
+        case .trackInfo: "trackInfo"
         case .lyrics: "lyrics"
         case .cache: "cache"
         case .diagnostics: "diagnostics"

@@ -2,7 +2,7 @@
 
 SwiftUI music player for iOS 17 and later.
 
-The app keeps its library and queue on-device and resolves media from Bilibili. It uses AVFoundation for Song and Video mode, with synced lyrics and an on-device audio cache. Add tracks from Bilibili search or link a Bilibili favorites folder to a playlist.
+The app keeps its library and queue on-device and resolves media from Bilibili. It uses AVFoundation for Song and Video mode, with synced lyrics and an on-device audio cache. The app opens in Library. Browse Bilibili favorites or search by song title or video link. Swipe up on the cover for the queue and lyrics.
 
 Each Bilibili video appears once in the library, likes, history, and each playlist. Playback remembers the last part you listened to. Explicit part queues and offline files keep their individual part IDs.
 

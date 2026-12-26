@@ -31,7 +31,6 @@ struct QueueView: View {
 
     @Environment(MusicPlayerModel.self) private var player
     @Environment(SearchHistory.self) private var searchHistory
-    let docked: Bool
 
     @FocusState private var searchFocused: Bool
     @State private var mode = Mode.browse
@@ -134,7 +133,6 @@ struct QueueView: View {
         let selectable = isSelecting ? selectableIndices : []
         let searchTerm = isSearching ? keyword : ""
         return VStack(spacing: 0) {
-            if mode == .browse, !docked { nowPlaying }
             if mode != .browse {
                 HStack {
                     Text(editTitle).font(.headline)
@@ -253,7 +251,7 @@ struct QueueView: View {
                 let showsRelated = mode == .browse && player.relatedSeed != nil
                 if mode == .browse {
                     queueTools
-                        .listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 12))
+                        .listRowInsets(EdgeInsets(top: 0, leading: PlayerStyle.margin, bottom: 0, trailing: 12))
                         .id(Anchor.current)
                         .onAppear { currentRowVisible = true }
                         .onDisappear { currentRowVisible = false }
@@ -299,8 +297,7 @@ struct QueueView: View {
         let rows = indices.lazy.map { (index: $0, id: ids[$0]) }
         return ForEach(rows, id: \.id) { row in
             queueRow(tracks[row.index], id: row.id, isUpcoming: row.index == upcomingIndex, isPlayed: isPlayed(row.index))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
+                .songRow()
                 .id(row.id)
         }
     }
@@ -322,46 +319,6 @@ struct QueueView: View {
                         isPlayed: isPlayed, queueID: id)
     }
 
-    private var nowPlaying: some View {
-        HStack(spacing: 4) {
-            Button {
-                player.isPlayerPresented = true
-                withAnimation(reduceMotion ? nil : .snappy) { player.presentedSheet = nil }
-            } label: {
-                HStack(spacing: 12) {
-                    CachedArtwork(url: player.track.artworkURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.white.opacity(0.1)
-                    }
-                    .frame(width: 46, height: 46)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(player.track.title).font(.subheadline.bold())
-                        Text(player.track.artist).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .accessibilityHint("返回播放器")
-            PlaybackToggleButton(model: player, size: 44, iconSize: 19)
-            Button { player.skipForward() } label: {
-                Image(systemName: "forward.end.fill")
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .disabled(!player.canSkipForward)
-            .accessibilityLabel("下一首")
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, 18)
-        .padding(.trailing, 12)
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { MiniPlayerProgress() }
-    }
-
     private var queueTools: some View {
         HStack(spacing: 0) {
             Text(player.playbackOrder.upcomingCount == 0 && player.relatedSeed != nil ? "自动续播" : "接下来播放")
@@ -369,7 +326,7 @@ struct QueueView: View {
             Spacer(minLength: 0)
             Button { player.toggleShuffle() } label: {
                 Image(systemName: "shuffle")
-                    .foregroundStyle(player.isShuffle ? Color.yellow : Color.primary)
+                    .foregroundStyle(player.isShuffle ? Color.primary : Color.secondary)
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("随机播放")
@@ -712,7 +669,7 @@ struct QueueRow: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.quaternary)
                 }
-                .frame(width: 42, height: 42)
+                .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .accessibilityHidden(true)
                 .overlay {

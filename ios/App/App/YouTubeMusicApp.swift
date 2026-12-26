@@ -107,7 +107,9 @@ struct AppColorSchemeModifier: ViewModifier {
     @Environment(MusicPlayerModel.self) private var player
 
     func body(content: Content) -> some View {
-        content.preferredColorScheme(player.appearance.colorSchemeValue)
+        content
+            .preferredColorScheme(player.appearance.colorSchemeValue)
+            .tint(Color(uiColor: .label))
     }
 }
 

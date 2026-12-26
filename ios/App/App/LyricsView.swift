@@ -82,12 +82,15 @@ private struct SweptLyric: View, Equatable {
     }
 }
 
-struct LyricsView: View {
+struct LyricsTranslationButton: View {
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
     @AppStorage(LyricsTranslationPreference.storageKey) private var translationOn = true
 
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    var body: some View {
+        if !player.lyricsFace.isEmpty && (!player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable) {
+            translationToggle
+        }
+    }
 
     private var translationToggle: some View {
         Button {
@@ -104,6 +107,15 @@ struct LyricsView: View {
         .accessibilityLabel(translationOn ? "关闭歌词翻译" : "开启歌词翻译")
     }
 
+}
+
+struct LyricsView: View {
+    let docked: Bool
+    @Environment(MusicPlayerModel.self) private var player
+    @AppStorage(LyricsTranslationPreference.storageKey) private var translationOn = true
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
     private var translationBySeconds: [Double: String] {
         if player.subtitleDualAvailable {
             return player.subtitles.translations
@@ -116,7 +128,6 @@ struct LyricsView: View {
         let lines = player.lyricsFace
         let translations = translationOn ? translationBySeconds : [:]
         VStack(spacing: 0) {
-            lyricToolbar
             if lines.isEmpty {
                 lyricAvailability
             } else {
@@ -124,24 +135,13 @@ struct LyricsView: View {
                     .id(player.trackSelection)
                     .subtitleTranslation(player, enabled: translationOn)
             }
-            if verticalSizeClass != .compact {
-                ScrubSlider(model: player, showsPlaybackButton: true)
+            if !docked && verticalSizeClass != .compact {
+                ScrubSlider(model: player)
                     .padding(.horizontal, 28)
                     .padding(.bottom, 8)
             }
         }
         .foregroundStyle(.white)
-        .background {
-            LinearGradient(colors: [player.themeColor, Color(white: 0.055)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .overlay(alignment: .top) {
-                    if let color = player.artworkColor {
-                        LinearGradient(colors: [color.color.opacity(0.22), .clear],
-                                       startPoint: .top, endPoint: .center)
-                    }
-                }
-                .ignoresSafeArea()
-        }
         #if DEBUG
         .onAppear {
             player.note("lyrics view appeared")
@@ -175,45 +175,6 @@ struct LyricsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var lyricToolbar: some View {
-        HStack(spacing: 4) {
-            CachedArtwork(url: player.track.artworkURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                PlayerStyle.surface.overlay { Image(systemName: "waveform") }
-            }
-            .frame(width: 44, height: 44)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(player.track.title)
-                    .font(.subheadline.weight(.semibold))
-                Text(player.track.artist)
-                    .font(.caption)
-                    .foregroundStyle(PlayerStyle.muted)
-            }
-            .lineLimit(1)
-            .padding(.leading, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !player.lyricsFace.isEmpty,
-               (!player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable) {
-                translationToggle
-            }
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.headline)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("关闭歌词")
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, 28)
-        .padding(.trailing, 16)
-        .padding(.vertical, 16)
-    }
 }
 
 private struct LyricsTimeline: View {

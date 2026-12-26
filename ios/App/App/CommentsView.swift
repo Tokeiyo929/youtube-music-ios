@@ -85,7 +85,7 @@ struct CommentsView: View {
                 }
                 // feat 103 发表/回复输入栏常驻底部；空态也有落点（没有
                 // 评论的场景恰恰最想发第一条）。
-                inputBar
+                inputBar.padding(.top, 8).background(.bar)
                 // feat 193 举报回执：sheet 级一行，三态文案（已提交/
                 // 未登录/未成功），6 秒后自动清。
                 if let notice = reportNotice {
@@ -184,13 +184,13 @@ struct CommentsView: View {
                     .buttonStyle(.plain)
                     Spacer()
                 }
-                .padding(.horizontal, PlayerStyle.sidePadding)
+                .padding(.horizontal, PlayerStyle.margin)
             }
             if let hint = postHint {
                 Text(hint)
                     .font(.caption2)
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.horizontal, PlayerStyle.margin)
             }
             HStack(spacing: 10) {
                 TextField(replyTarget.map { "回复 @\($0.name)：" } ?? "发条友善的评论", text: $draft, axis: .vertical)
@@ -204,18 +204,20 @@ struct CommentsView: View {
                     .lineLimit(1...4)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(Color(uiColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: 14))
+                    .frame(minHeight: 44)
+                    .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 22))
                 Button {
                     Task { await send() }
                 } label: {
                     Text(isPosting ? "发送中" : "发送")
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CommentPost.isSendable(draft) && !isPosting ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(CommentPost.isSendable(draft) && !isPosting ? Color.primary : Color.secondary)
                 }
                 .buttonStyle(.plain)
                 .disabled(!CommentPost.isSendable(draft) || isPosting)
             }
-            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.horizontal, PlayerStyle.margin)
             .padding(.bottom, 8)
         }
     }
@@ -366,7 +368,7 @@ struct CommentsView: View {
                         }, onSeekStamp: seekStamp)
                         Divider().opacity(0.4)
                     }
-                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.horizontal, PlayerStyle.margin)
                     .contextMenu {
                         Button {
                             reportTarget = pin
@@ -387,7 +389,7 @@ struct CommentsView: View {
                     CommentRow(bvid: bvid, comment: comment, onReply: { target in
                         setReplyTarget(from: target)
                     }, onSeekStamp: seekStamp)
-                        .padding(.horizontal, PlayerStyle.sidePadding)
+                        .padding(.horizontal, PlayerStyle.margin)
                         .contextMenu {
                             // feat 193 举报：挑理由 confirmDialog 的入口。
                             Button {
@@ -407,11 +409,12 @@ struct CommentsView: View {
                     if comment.id != comments.last?.id { Divider().opacity(0.4) }
                 }
                 footer
-                    .padding(.horizontal, PlayerStyle.sidePadding)
+                    .padding(.horizontal, PlayerStyle.margin)
                     .padding(.vertical, 12)
             }
             .padding(.vertical, 8)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     @ViewBuilder private var footer: some View {
@@ -459,17 +462,18 @@ struct CommentsView: View {
                 } label: {
                     Text(candidate.label)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(sortMode == candidate ? Color.primary : Color.secondary)
+                        .foregroundStyle(sortMode == candidate ? Color(uiColor: .systemBackground) : Color.primary)
                         .padding(.horizontal, 14)
-                        .frame(height: 32)
-                        .background(sortMode == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill), in: Capsule())
-                        // Fixed size: squeezed CJK glyphs vanish.
-                        .fixedSize()
+                        .frame(height: 34)
+                        .background(sortMode == candidate ? Color.primary : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(sortMode == candidate ? .isSelected : [])
             }
             Spacer()
         }
-        .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.horizontal, PlayerStyle.margin)
     }
 
     private func switchSort(_ candidate: CommentSort) {
@@ -635,7 +639,7 @@ struct CommentRow: View {
                 } placeholder: {
                     Circle().fill(Color.primary.opacity(0.12))
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: PlayerStyle.art, height: PlayerStyle.art)
                 .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(comment.uname)
@@ -664,7 +668,7 @@ struct CommentRow: View {
                         Text(CommentLike.countText(isLiked: liked, initialLiked: comment.action == 1, count: comment.like))
                     }
                     .font(.caption2)
-                    .foregroundStyle(liked ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(liked ? Color.primary : Color.secondary)
                 }
                 .buttonStyle(.plain)
             }

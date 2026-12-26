@@ -64,6 +64,7 @@ struct SelectableTrackRow: View {
                 .accessibilityLabel("\(track.title)的更多操作")
             }
         }
+        .songRow()
     }
 
     private func select() {
@@ -73,11 +74,12 @@ struct SelectableTrackRow: View {
     }
 
     private var label: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: PlayerStyle.rowGap) {
             if isSelecting {
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(checked ? Color.primary : Color.secondary)
             }
+            SongThumbnail(url: track.artworkURL)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(track.title)

@@ -18,13 +18,13 @@ struct MusicHomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showsTrackDetails = false
     @State var playerCover: PlayerCover?
     struct FavoriteTarget: Identifiable {
         let id: String
     }
     @State var favoriteTarget: FavoriteTarget?
     @State private var isInlineVideoDetached = false
+    @State private var searchFocused = false
 
     private enum PanelDrag {
         case ignored
@@ -41,10 +41,12 @@ struct MusicHomeView: View {
         player.presentedSheet?.id == PlayerSheet.queue.id
     }
 
-    // Every queue entry point drives the same in-player surface.
+    private var panelIsOpen: Bool { showsPlayerQueue || player.isLyricsPresented }
+
+    // The queue and lyrics share one surface, independent of modal presentation.
     private var modalSheet: Binding<PlayerSheet?> {
-        Binding(get: { showsPlayerQueue ? nil : player.presentedSheet }, set: { sheet in
-            if !showsPlayerQueue { player.presentedSheet = sheet }
+        Binding(get: { panelIsOpen ? nil : player.presentedSheet }, set: { sheet in
+            if !panelIsOpen { player.presentedSheet = sheet }
         })
     }
 
@@ -53,7 +55,7 @@ struct MusicHomeView: View {
     }
 
     private var miniPlayer: some View {
-        MiniPlayerBar(openPlayer: openPlayer)
+        CompactPlayerBar(panel: false, openPlayer: openPlayer)
             .simultaneousGesture(panelSwipe(expanding: true))
     }
 
@@ -63,13 +65,12 @@ struct MusicHomeView: View {
     private func setPlayerExpanded(_ expanded: Bool) {
         guard player.isPlayerPresented != expanded else { return }
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy) {
-            if !expanded && showsPlayerQueue { player.presentedSheet = nil }
+            if !expanded && panelIsOpen { player.presentedSheet = nil }
             player.isPlayerPresented = expanded
         }
     }
 
-    /// Only the mini bar and player header own this gesture. A global
-    /// coordinate space keeps the moving header from chasing its own offset.
+    /// Global coordinates keep the moving surface from chasing its own offset.
     private func panelSwipe(expanding: Bool) -> some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($panelDrag) { value, drag, transaction in
@@ -95,53 +96,55 @@ struct MusicHomeView: View {
 
     @ViewBuilder
     private func tabContent(_ tab: MusicTab) -> some View {
-        Group {
-            switch tab {
-            case .library: LibraryView()
-            case .search: MusicSearchView()
-            }
+        switch tab {
+        case .library: LibraryView()
+        case .search: MusicSearchView(searchFocused: $searchFocused)
         }
-        .safeAreaInset(edge: .bottom) { miniPlayer }
     }
 
     var body: some View {
         @Bindable var player = player
         ZStack {
             if usesSidebar {
-                // feat 117 iPad 分栏壳: regular 横向宽度把底部 tab 栏换成
-                // 左侧侧栏——行清单与底部 tab 栏同序同源 (SplitSidebar.items),
-                // 选中态走同一 selectedTab 绑定; 详情列就是原 tab 的内容
-                // 视图原样复用, MiniPlayerBar 只挂详情列 (YTM web: 侧栏
-                // 通高, 播放条只压内容)。irregular (iPhone) 原样走底部 tab
-                // 栏, 零变化。
                 HStack(spacing: 0) {
-                    SplitSidebarColumn(player: player)
+                    LibraryNavigation(player: player, rail: true)
                     tabContent(player.selectedTab)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer }
                 }
-                .allowsHitTesting(!player.isPlayerPresented && !showsPlayerQueue)
-                .accessibilityHidden(player.isPlayerPresented || showsPlayerQueue)
+                .allowsHitTesting(!player.isPlayerPresented && !panelIsOpen)
+                .accessibilityHidden(player.isPlayerPresented || panelIsOpen)
             } else {
                 TabView(selection: $player.selectedTab) {
                     ForEach(SplitSidebar.items, id: \.tab) { item in
                         tabContent(item.tab)
                             .tag(item.tab)
                             .tabItem { Label(item.title, systemImage: item.icon) }
+                            .toolbar(.hidden, for: .tabBar)
                     }
                 }
-                .allowsHitTesting(!player.isPlayerPresented && !showsPlayerQueue)
-                .accessibilityHidden(player.isPlayerPresented || showsPlayerQueue)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if player.selectedTab != .search || !searchFocused {
+                        VStack(spacing: 0) {
+                            miniPlayer
+                            LibraryNavigation(player: player, rail: false)
+                        }
+                        .frame(maxWidth: 540)
+                    }
+                }
+                .allowsHitTesting(!player.isPlayerPresented && !panelIsOpen)
+                .accessibilityHidden(player.isPlayerPresented || panelIsOpen)
             }
 
             playerSurface
-                .allowsHitTesting(player.isPlayerPresented || showsPlayerQueue)
-                .accessibilityHidden(!player.isPlayerPresented && !showsPlayerQueue)
+                .allowsHitTesting(player.isPlayerPresented || panelIsOpen)
+                .accessibilityHidden(!player.isPlayerPresented && !panelIsOpen)
                 .zIndex(1)
         }
         // feat 115 键盘快捷键: 硬件键盘的隐藏代理挂根层——按键在窗口
         // 任何位置生效,与页面无关,零像素零可达性干扰。
         .overlay { KeyboardProxy(player: player) }
         .overlay(alignment: .bottom) {
-            if player.presentedSheet == nil { PlayerToast().padding(.bottom, 90) }
+            if player.presentedSheet == nil { PlayerToast().padding(.bottom, player.isPlayerPresented || usesSidebar ? 90 : 138) }
         }
         #if DEBUG
         .playlistPickerHost(mainPicker)
@@ -190,8 +193,8 @@ struct MusicHomeView: View {
     @ViewBuilder
     private func sheetContent(_ sheet: PlayerSheet) -> some View {
         switch sheet {
-        case .queue: EmptyView() // Handled in playerSurface.
-        case .lyrics: LyricsView()
+        case .queue, .lyrics: EmptyView() // Handled in playerSurface.
+        case .trackInfo: trackInfoSheet
         case .cache: CacheView()
         case .diagnostics: NerdStatsSheet()
         case .preferences: PlayerPreferencesView()
@@ -243,24 +246,34 @@ struct MusicHomeView: View {
         }
     }
 
-    private let queueBarHeight: CGFloat = 60
-
     private var playerSurface: some View {
         GeometryReader { proxy in
-            let expanded = player.isPlayerPresented || showsPlayerQueue
+            let expanded = player.isPlayerPresented || panelIsOpen
             let offset = panelOffset(height: proxy.size.height + proxy.safeAreaInsets.bottom)
-            let docked = usesSidebar && proxy.size.width >= 720 && player.isPlayerPresented
+            let travel = proxy.size.height + proxy.safeAreaInsets.bottom
+            let layout = PlayerPageLayout(width: proxy.size.width, height: travel,
+                                          allowsSidebar: usesSidebar && player.isPlayerPresented,
+                                          panelOpen: panelIsOpen, drag: queueDragDistance)
+            let docked = layout.docked
             if expanded || offset < 0 {
                 ZStack(alignment: .trailing) {
-                    GeometryReader { column in playerColumn(proxy: column) }
+                    GeometryReader { column in playerColumn(proxy: column, docked: docked) }
                         .padding(.trailing, docked ? 350 : 0)
-                        .padding(.bottom, docked ? 0 : queueBarHeight)
-                        .accessibilityHidden(showsPlayerQueue && !docked)
-                    queueShelf(in: proxy, docked: docked)
-                        .frame(width: docked ? 350 : proxy.size.width)
+                        .offset(y: layout.artworkOffset)
+                        .accessibilityHidden(panelIsOpen && !docked)
+                        .allowsHitTesting(!panelIsOpen || docked)
+                    if docked || panelIsOpen || layout.panelOffset < travel {
+                        playerPanel(docked: docked)
+                            .frame(width: docked ? 350 : proxy.size.width)
+                            .offset(y: layout.panelOffset)
+                            .allowsHitTesting(panelIsOpen || docked)
+                            .accessibilityHidden(!panelIsOpen && !docked)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                    }
                 }
-                .background(PlayerStyle.background.ignoresSafeArea())
-                .offset(y: expanded ? max(0, offset) : proxy.size.height + proxy.safeAreaInsets.bottom + offset)
+                .environment(\.colorScheme, .dark)
+                .background { trackBackdrop }
+                .offset(y: expanded ? max(0, offset) : travel + offset)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
         }
@@ -274,63 +287,63 @@ struct MusicHomeView: View {
     private var topBar: some View {
         HStack {
             Button(action: closePlayer) {
-                Image(systemName: "chevron.down")
-                    .font(.title3.weight(.medium))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                Image(systemName: "chevron.down").font(.headline)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("收起播放器")
-            // The mode pill takes the bar's center, YouTube Music's
-            // audio/video segmented control: the flexible middle centers it
-            // between the fixed clusters on both edges.
+            Spacer()
             modePicker
-                .frame(maxWidth: .infinity)
-            // Cast route entry, YouTube Music's top-right cast icon; the
-            // volume row sheds its own picker for this.
-            RoutePicker()
-                .frame(width: 28, height: 28)
-                .accessibilityLabel("隔空播放")
-            playerMenu
+            Spacer()
+            Menu {
+                Section {
+                    Button("曲目信息", systemImage: "info.circle") { player.presentedSheet = .trackInfo }
+                    TrackFeedbackActions(bvid: player.track.bvid, track: player.track)
+                    TrackDownloadButton(track: player.track) { player.downloadTracks([player.track]) }
+                }
+                Section {
+                    SleepTimerMenu()
+                    Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
+                    Button("播放诊断", systemImage: "waveform") { player.presentedSheet = .diagnostics }
+                }
+                Section {
+                    Button("曲库", systemImage: "books.vertical") { player.showTab(.library) }
+                    Button("搜索", systemImage: "magnifyingglass") { player.showTab(.search) }
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.headline)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
             .accessibilityLabel("更多操作")
         }
+        .padding(.horizontal, 16)
+        .frame(height: 52)
         .contentShape(Rectangle())
         .simultaneousGesture(panelSwipe(expanding: false))
+        .buttonStyle(.plain)
         .foregroundStyle(.white)
-        .padding(.horizontal, PlayerStyle.sidePadding)
-        .padding(.top, 10)
     }
 
-    private var playerMenu: some View {
-        Menu {
-            Section {
-                Button("搜索", systemImage: "magnifyingglass") { player.showTab(.search) }
-                Button("曲库", systemImage: "books.vertical") { player.showTab(.library) }
-            }
-            Section {
-                TrackFeedbackActions(bvid: player.track.bvid, track: player.track)
-                let cached = player.isAudioCached(player.track)
-                let downloading = player.isDownloading(player.track)
-                Button {
-                    player.downloadTracks([player.track])
-                } label: {
-                    Label(cached ? "已缓存" : (downloading ? "缓存中" : "立即缓存"),
-                          systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+    private var trackInfoSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(player.track.title).font(.title2.bold())
+                    Text(player.track.artist).foregroundStyle(.secondary)
+                    multipartLink
+                    trackDetails
                 }
-                .disabled(cached || downloading)
+                .padding(20)
             }
-            Section {
-                    SleepTimerMenu()
+            .navigationTitle("曲目信息")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { player.presentedSheet = nil }
+                }
             }
-            Section {
-                Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
-                Button("播放诊断", systemImage: "stethoscope") { player.presentedSheet = .diagnostics }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.bold))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
         }
+        .preferredColorScheme(.dark)
+        .presentationDragIndicator(.visible)
     }
 
     private var volumeRow: some View {
@@ -348,7 +361,7 @@ struct MusicHomeView: View {
                 Image(systemName: PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
                     .font(.footnote)
                     .foregroundStyle(PlayerStyle.muted)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -395,32 +408,31 @@ struct MusicHomeView: View {
     }
 
     private var modePicker: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
                 let pending = mode == .video && player.isPreparingVideo
                 let selected = player.mode == mode
                 Button { player.setPlaybackMode(mode) } label: {
-                    HStack(spacing: 4) {
-                        if pending { ProgressView().controlSize(.mini).tint(.white) }
-                        Text(mode == .audio ? "音频" : "视频")
+                    ZStack {
+                        if pending {
+                            ProgressView().controlSize(.small).tint(.white)
+                        } else {
+                            Image(systemName: mode == .audio ? "headphones" : "play.rectangle")
+                                .font(.system(size: 16, weight: .medium))
+                        }
                     }
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(selected ? Color.black : Color.white.opacity(0.85))
-                        .frame(minWidth: 52, minHeight: 36)
-                        .background(selected ? Color.white : .clear, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                    .frame(width: 48, height: 32)
+                    .foregroundStyle(.white.opacity(selected ? 1 : 0.64))
+                    .background(selected ? Color.white.opacity(0.16) : Color.clear, in: Capsule())
+                    .frame(height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel(pending ? "正在加载视频" : (mode == .audio ? "音频模式" : "视频模式"))
                 .accessibilityHint(player.isPreparingVideo && mode == .audio ? "取消视频加载" : "")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(2)
-        .background(Color.black.opacity(0.12), in: Capsule())
+        .background(Color.white.opacity(0.08).frame(height: 34).clipShape(Capsule()))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: player.mode)
     }
 
     private func artwork(size: CGSize) -> some View {
@@ -454,10 +466,8 @@ struct MusicHomeView: View {
         // it — Bilibili zooms the frame, not the card. Audio mode always
         // renders the natural size (the zoom folds away on leaving video).
         .scaleEffect(player.mode == .video ? player.videoZoom : 1.0)
-        // Apple Music keeps a ~24pt margin on each side and caps the square
-        // on iPad instead of letting it swallow the whole screen.
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: player.mode == .video ? 4 : 10, style: .continuous))
         .overlay {
             ArtworkGestures(size: size, mode: player.mode) { playerCover = .artwork }
                 .id(player.trackSelection)
@@ -567,57 +577,79 @@ struct MusicHomeView: View {
         playerCover = .video
     }
 
-    private var titleBlock: some View {
-        let track = player.track
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(player.track.title)
-                .font(.title2.bold())
-                .lineLimit(2)
-                .foregroundStyle(.white)
-            Text(player.track.artist)
-                .font(.subheadline)
-                .foregroundStyle(PlayerStyle.muted)
-            if let archive = player.playingArchive, archive.pages.count > 1 {
-                Button {
-                    let detail = archive.detail
-                    let title: String = detail.flatMap { $0.title.isEmpty ? nil : $0.title } ?? track.title
-                    let author: String = detail.flatMap { $0.ownerName.isEmpty ? nil : $0.ownerName } ?? track.artist
-                    player.presentedSheet = .pages(PagesSheetData(
-                        bvid: track.bvid,
-                        title: title,
-                        author: author,
-                        pic: detail?.pic ?? track.artworkURL,
-                        pages: archive.pages
-                    ))
-                } label: {
-                    Label("分 P 播放列表 · \(archive.pages.count) 首", systemImage: "music.note.list")
-                        .font(.footnote.weight(.semibold))
+    private func titleBlock(compact: Bool) -> some View {
+        HStack(spacing: 0) {
+            Button { player.presentedSheet = .trackInfo } label: {
+                VStack(alignment: .leading, spacing: compact ? 2 : 4) {
+                    Text(player.track.title)
+                        .font(compact ? .headline : .title2.bold())
+                    Text(player.track.artist)
+                        .font(compact ? .footnote : .body)
                         .foregroundStyle(PlayerStyle.muted)
-                        .frame(minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("查看曲目信息和播放选项")
+            Button {
+                let wasLiked = player.isLiked
+                player.toggleLike()
+                if wasLiked { Haptics.tap() } else { Haptics.success() }
+            } label: {
+                optionIcon(player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+            }
+            .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
+            Button {
+                Haptics.tap()
+                player.favToBilibili(bvid: player.track.bvid)
+            } label: {
+                optionIcon(player.isFavToBilibili ? "star.fill" : "star")
+            }
+            .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
+            .accessibilityHint("长按选择收藏夹")
+            .contextMenu {
+                Button("收进指定收藏夹…", systemImage: "folder.badge.plus") {
+                    favoriteTarget = FavoriteTarget(id: player.track.bvid)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, PlayerStyle.sidePadding)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 24)
+    }
+
+    @ViewBuilder
+    private var multipartLink: some View {
+        let track = player.track
+        if let archive = player.playingArchive, archive.pages.count > 1 {
+            Button {
+                let detail = archive.detail
+                let title: String = detail.flatMap { $0.title.isEmpty ? nil : $0.title } ?? track.title
+                let author: String = detail.flatMap { $0.ownerName.isEmpty ? nil : $0.ownerName } ?? track.artist
+                player.presentedSheet = .pages(PagesSheetData(
+                    bvid: track.bvid,
+                    title: title,
+                    author: author,
+                    pic: detail?.pic ?? track.artworkURL,
+                    pages: archive.pages
+                ))
+            } label: {
+                Label("分 P 播放列表 · \(archive.pages.count) 首", systemImage: "music.note.list")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(PlayerStyle.muted)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     #if DEBUG
-    /// feat 261 smoke 窗出入口：radio 行住在折叠态 DisclosureGroup 里，
-    /// 尾窗截图前要把详情面展开。showsTrackDetails 是本文件 @State，
-    /// smoke 扩展（另一文件）够不着 private——此 internal 方法是唯一
-    /// 出入口（同族先例：model 侧 harnessShowSampleHead）。
     func harnessExpandTrackDetails(_ expanded: Bool) {
-        showsTrackDetails = expanded
+        player.presentedSheet = expanded ? .trackInfo : nil
     }
     #endif
 
-    /// The player page's secondary link rows (合集 / 分P /
-    /// 相关推荐 / radio state). YTM's collapsed player keeps the title
-    /// block down to title + artist only — every deeper link lives in the
-    /// song menu or below the fold — so these rows moved out of
-    /// titleBlock into the below-fold info area, all functionality kept.
     private var playerLinkRows: some View {
         VStack(alignment: .leading, spacing: 4) {
             // 合集入口（YTM 专辑页的对应物）：视频归属 ugc_season 时
@@ -667,75 +699,64 @@ struct MusicHomeView: View {
         .padding(.horizontal, PlayerStyle.sidePadding)
     }
 
-    // Landscape keeps the media outside the scroll view, so its vertical
-    // brightness and volume gestures never compete with scrolling details.
-    private func playerControls(artworkSize: CGSize?) -> some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 14) {
-                    if let artworkSize { artwork(size: artworkSize) }
-                    titleBlock
-                    DisclosureGroup("曲目信息与播放设置", isExpanded: $showsTrackDetails) {
-                        trackDetails
-                    }
-                    .font(.subheadline)
-                    .tint(PlayerStyle.muted)
-                    .foregroundStyle(PlayerStyle.muted)
-                    .padding(.horizontal, PlayerStyle.sidePadding)
-                    #if DEBUG
-                    Text(player.diagnostics)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .padding(.horizontal, PlayerStyle.sidePadding)
-                    #endif
-                }
-                .frame(maxWidth: 520)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, artworkSize == nil ? 6 : 12)
-            }
-            .scrollIndicators(.hidden)
-            .scrollDisabled(artworkSize != nil && (player.isBrightnessAdjusting || player.isVolumeAdjusting))
-            if player.isResolveFailed {
-                Text("无法连接播放源")
-                    .font(.footnote)
-                    .foregroundStyle(PlayerStyle.muted)
-            }
-            actionRow
-                .fixedSize(horizontal: false, vertical: true)
-            playbackControls(compact: artworkSize == nil)
+    private func stage(compact: Bool, docked: Bool) -> some View {
+        GeometryReader { space in
+            let video = player.mode == .video
+            let ratio: CGFloat = video ? 16.0 / 9.0 : 1
+            let limit: CGFloat = video ? 900 : 500
+            let width = max(1, min(space.size.width, space.size.height * ratio, limit))
+            artwork(size: CGSize(width: width, height: width / ratio))
+                .position(x: space.size.width / 2, y: space.size.height / 2)
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(queueSwipe(opening: true), including: !docked && player.mode == .audio ? .all : .subviews)
+        .padding(.horizontal, player.mode == .video ? 0 : (compact ? 12 : 24))
+        .padding(.vertical, compact ? 4 : 12)
     }
 
-    private func playerColumn(proxy: GeometryProxy) -> some View {
+    private func playerControls(compact: Bool, docked: Bool) -> some View {
+        VStack(spacing: 0) {
+            titleBlock(compact: compact)
+            if player.isResolveFailed {
+                Text("无法连接播放源").font(.caption).foregroundStyle(PlayerStyle.muted)
+            }
+            playbackControls(compact: compact)
+                .padding(.top, compact ? 0 : 10)
+            if !compact { volumeRow }
+            playerOptions(docked: docked)
+        }
+        .frame(maxWidth: 540)
+        .padding(.bottom, compact ? 2 : 8)
+        .foregroundStyle(.white)
+    }
+
+    private func playerColumn(proxy: GeometryProxy, docked: Bool) -> some View {
         let bvid = player.track.bvid
+        let landscape = proxy.size.width > proxy.size.height && proxy.size.width >= 550
+        let compact = proxy.size.height < 600
         return VStack(spacing: 0) {
             topBar
-                .zIndex(1)
-            if verticalSizeClass == .compact && proxy.size.width >= 560 {
+            if landscape {
                 HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        GeometryReader { stage in
-                            let ratio: CGFloat = player.mode == .video ? 16.0 / 9.0 : 1
-                            let width = min(stage.size.width, stage.size.height * ratio)
-                            artwork(size: CGSize(width: width, height: width / ratio))
-                                .position(x: stage.size.width / 2, y: stage.size.height / 2)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                    stage(compact: true, docked: docked).frame(width: max(0, min(proxy.size.width * 0.47, proxy.size.width - 296)))
+                    ViewThatFits(in: .vertical) {
+                        playerControls(compact: true, docked: docked).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { playerControls(compact: true, docked: docked) }.scrollIndicators(.hidden)
                     }
-                    .frame(width: proxy.size.width / 2)
-                    playerControls(artworkSize: nil)
                 }
             } else {
-                let side = max(1, min(proxy.size.width - 48, proxy.size.height - 218, 420))
-                playerControls(artworkSize: CGSize(width: side, height: side))
+                stage(compact: compact, docked: docked)
+                    .simultaneousGesture(panelSwipe(expanding: false), including: player.mode == .audio ? .all : .subviews)
+                playerControls(compact: compact, docked: docked)
+                    .layoutPriority(1)
+                    .padding(.top, compact ? 2 : 12)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: player.isPlayerPresented ? bvid : nil) {
             guard player.isPlayerPresented else { return }
             await player.loadPlayingArchive(bvid: bvid)
         }
-        .background { trackBackdrop }
     }
 
     private var trackDetails: some View {
@@ -743,8 +764,7 @@ struct MusicHomeView: View {
             videoDetailCard
             playerLinkRows
                 .padding(.top, 10)
-            volumeRow
-                .padding(.top, 18)
+            volumeRow.padding(.top, 18)
             HStack(spacing: 8) {
                 if let quality = player.qualityLabel {
                     qualityChip(label: quality)
@@ -813,97 +833,85 @@ struct MusicHomeView: View {
     }
 
     private var trackBackdrop: some View {
-        (player.artworkColor?.color ?? PlayerStyle.background)
-            .overlay {
-                LinearGradient(colors: [.clear, .black.opacity(0.45)],
-                               startPoint: .top, endPoint: .bottom)
-            }
+        LinearGradient(colors: [player.themeColor.opacity(0.26), .black, .black],
+                       startPoint: .top, endPoint: .bottom)
+            .background(.black)
             .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.5), value: player.artworkColor)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: player.artworkColor)
     }
 
-    // Only this bar moves between the bottom of the player and the top of
-    // the queue. Keep its gesture alive for the entire drag, including reversal.
-    private func queueShelf(in proxy: GeometryProxy, docked: Bool) -> some View {
-        let open = docked || showsPlayerQueue
-        let travel = max(0, proxy.size.height - queueBarHeight)
-        let drag = docked ? 0 : queueDragDistance
-        let offset = min(travel, max(0, (open ? 0 : travel) + drag))
-        return VStack(spacing: 0) {
-            queueTabs(open: open, docked: docked)
-                .simultaneousGesture(queueSwipe(opening: !open), including: docked ? .subviews : .all)
-            if open || drag < 0 {
-                QueueView(docked: docked)
-                    .overlay(alignment: .bottom) {
-                        if showsPlayerQueue && player.queueUndoOffer == nil {
-                            PlayerToast().padding(.bottom, 12)
-                        }
-                    }
-                    .transition(.opacity)
-                    .allowsHitTesting(open)
-            } else {
-                Spacer(minLength: 0)
+    private func playerPanel(docked: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !docked {
+                VStack(spacing: 0) {
+                    CompactPlayerBar(panel: true) { setPlayerPanel(nil) }
+                    panelTabs(docked: false)
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(queueSwipe(opening: false))
             }
+            if player.isLyricsPresented {
+                LyricsView(docked: docked)
+            } else {
+                QueueView()
+            }
+            if docked { panelTabs(docked: true) }
         }
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            LinearGradient(colors: [player.themeColor, PlayerStyle.background],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .background {
-            UnevenRoundedRectangle(topLeadingRadius: docked ? 0 : 20, topTrailingRadius: docked ? 0 : 20)
-                .fill(Color(white: 0.115))
-                .ignoresSafeArea(edges: .bottom)
+        .overlay(alignment: .bottom) {
+            if panelIsOpen && player.queueUndoOffer == nil { PlayerToast().padding(.bottom, 12) }
         }
-        .accessibilityAction(.escape) {
-            if !docked && showsPlayerQueue { setQueueOpen(false) }
-        }
-        .offset(y: offset)
+        .accessibilityAction(.escape) { if panelIsOpen { setPlayerPanel(nil) } }
     }
 
-    private func queueTabs(open: Bool, docked: Bool) -> some View {
-        VStack(spacing: 0) {
-            Capsule()
-                .fill(Color.white.opacity(docked ? 0 : 0.4))
-                .frame(width: 34, height: 4)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture { if !docked { setQueueOpen(!open) } }
-                .accessibilityHidden(true)
-            HStack(spacing: 0) {
-                Button {
-                    if !docked { setQueueOpen(!open) }
-                } label: {
-                    Text("播放队列")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
-                        .overlay(alignment: .bottom) {
-                            if open { Capsule().frame(width: 64, height: 2) }
-                        }
-                }
-                .accessibilityAddTraits(open ? .isSelected : [])
-                .accessibilityHint(docked ? "" : (open ? "向下滑动收起" : "向上滑动展开"))
-                .disabled(docked)
-                Button {
-                    player.presentedSheet = .lyrics
-                } label: {
-                    Text("歌词")
-                        .foregroundStyle(.white.opacity(open ? 0.65 : 1))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
+    private func panelTabs(docked: Bool) -> some View {
+        let lyrics = player.isLyricsPresented
+        return HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                panelTab("播放队列", selected: !lyrics) { setPlayerPanel(docked ? nil : .queue) }
+                panelTab("歌词", selected: lyrics) { setPlayerPanel(.lyrics) }
             }
-            .font(.subheadline.weight(.semibold))
-            .buttonStyle(.plain)
+            .padding(3)
+            .background(PlayerStyle.surface, in: Capsule())
+            Spacer(minLength: 0)
+            if lyrics { LyricsTranslationButton() }
+            if !docked {
+                Button { setPlayerPanel(nil) } label: { optionIcon("xmark") }
+                    .accessibilityLabel("返回播放页")
+            }
         }
-        .frame(height: queueBarHeight)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .frame(height: 52)
+        .padding(.horizontal, PlayerStyle.margin)
+    }
+
+    private func panelTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? Color.black : Color.white)
+                .padding(.horizontal, 14).frame(height: 34)
+                .background(selected ? Color.white : .clear, in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func setPlayerPanel(_ panel: PlayerSheet?) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.28)) {
+            player.presentedSheet = panel
+        }
     }
 
     private func setQueueOpen(_ open: Bool) {
-        guard open ? player.presentedSheet == nil : showsPlayerQueue else { return }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.28)) {
-            player.presentedSheet = open ? .queue : nil
-        }
+        guard open ? player.presentedSheet == nil : panelIsOpen else { return }
+        setPlayerPanel(open ? .queue : nil)
     }
 
     private func queueSwipe(opening: Bool) -> some Gesture {
@@ -1062,89 +1070,71 @@ struct MusicHomeView: View {
 
     #endif
 
-    private var actionRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button {
-                    let wasLiked = player.isLiked
-                    player.toggleLike()
-                    if wasLiked { Haptics.tap() } else { Haptics.success() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                            .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
-                        if let likes = archiveDetail?.like {
-                            Text(BiliVideoDetail.countText(likes))
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
-                .background(PlayerStyle.surface, in: Capsule())
-                Button {
-                    player.presentedSheet = .comments(player.track.bvid)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bubble.left.fill")
-                        if let reply = archiveDetail?.reply {
-                            Text(String(reply))
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minWidth: 44, minHeight: 44)
+    private func optionIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 19, weight: .medium))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func playerOptions(docked: Bool) -> some View {
+        HStack(spacing: 0) {
+            Button { player.presentedSheet = .diagnostics } label: {
+                Text(player.qualityLabel ?? (player.mode == .video ? "视频" : "音频"))
+                    .font(.caption.bold()).lineLimit(1)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
                     .background(PlayerStyle.surface, in: Capsule())
-                    .lineLimit(1)
-                }
-                .accessibilityLabel("评论")
-                Button {
-                    Haptics.tap()
-                    player.favToBilibili(bvid: player.track.bvid)
-                } label: {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
-                        .padding(.horizontal, 14)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(PlayerStyle.surface, in: Capsule())
-                }
-                .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
-                .accessibilityHint("长按选择收藏夹")
-                .contextMenu {
-                    Button("收进指定收藏夹…", systemImage: "folder.badge.plus") {
-                        favoriteTarget = FavoriteTarget(id: player.track.bvid)
-                    }
-                }
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .padding(.horizontal, PlayerStyle.sidePadding)
+            .accessibilityLabel("播放诊断")
+            Spacer(minLength: 4)
+            RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
+            Button { player.presentedSheet = .comments(player.track.bvid) } label: { optionIcon("bubble.left") }
+                .accessibilityLabel("评论")
+            if !docked {
+                Button { setPlayerPanel(.lyrics) } label: { optionIcon("text.quote") }
+                    .accessibilityLabel("歌词")
+                Button { setPlayerPanel(.queue) } label: { optionIcon("list.bullet") }
+                    .accessibilityLabel("播放队列")
+                    .accessibilityHint("点按或向上滑动展开播放队列")
+            }
         }
-        .defaultScrollAnchor(.center)
-        .font(.callout.weight(.semibold))
-        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 24)
+        .contentShape(Rectangle())
+        .simultaneousGesture(queueSwipe(opening: true), including: docked ? .subviews : .all)
     }
 
     private func playbackControls(compact: Bool) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 0) {
             ScrubSlider(model: player)
-                .padding(.horizontal, PlayerStyle.sidePadding)
+                .padding(.horizontal, 24)
             HStack(spacing: 0) {
-                controlButton("shuffle", label: "随机播放", active: player.isShuffle) { player.toggleShuffle() }
-                    .accessibilityValue(player.isShuffle ? "开启" : "关闭")
-                controlButton("backward.end.fill", label: "上一首") { player.skipBackward() }
-                Spacer(minLength: 4)
-                PlaybackToggleButton(model: player, size: compact ? 56 : 76, iconSize: compact ? 24 : 32,
-                                     tint: PlayerStyle.background, background: .white)
-                Spacer(minLength: 4)
-                controlButton("forward.end.fill", label: "下一首", active: player.canSkipForward) {
-                    player.skipForward()
+                controlButton("shuffle", label: "随机播放", active: player.isShuffle, iconSize: 19) {
+                    player.toggleShuffle()
                 }
-                .disabled(!player.canSkipForward)
-                controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放", active: player.repeatMode != .off) { player.cycleRepeatMode() }
+                .accessibilityValue(player.isShuffle ? "开启" : "关闭")
+                Spacer(minLength: 0)
+                controlButton("backward.end.fill", label: "上一首", iconSize: compact ? 22 : 26) {
+                    player.skipBackward()
+                }
+                Spacer(minLength: 0)
+                PlaybackToggleButton(model: player, size: compact ? 56 : 68, iconSize: compact ? 22 : 28,
+                                     tint: .black, background: .white)
+                Spacer(minLength: 0)
+                controlButton("forward.end.fill", label: "下一首", active: player.canSkipForward,
+                              iconSize: compact ? 22 : 26) { player.skipForward() }
+                    .disabled(!player.canSkipForward)
+                Spacer(minLength: 0)
+                controlButton(player.repeatMode == .one ? "repeat.1" : "repeat", label: "循环播放",
+                              active: player.repeatMode != .off, iconSize: 19) { player.cycleRepeatMode() }
                     .accessibilityValue(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .all ? "列表循环" : "自动续播相关歌曲"))
             }
-            .frame(maxWidth: 400)
-            .padding(.horizontal, 12)
+            .frame(maxWidth: 450)
+            .padding(.vertical, compact ? 2 : 8)
+            .padding(.horizontal, 24)
         }
+        .buttonStyle(.plain)
     }
 
     private func controlButton(_ symbol: String, label: String, active: Bool = true, iconSize: CGFloat = 22, action: @escaping () -> Void) -> some View {
@@ -1154,7 +1144,7 @@ struct MusicHomeView: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: iconSize, weight: .medium))
-                .foregroundStyle(active ? Color.white : Color.white.opacity(0.42))
+                .foregroundStyle(active ? Color.white : Color.white.opacity(0.65))
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel(label)
@@ -1209,43 +1199,39 @@ private struct KeyboardProxy: View {
     }
 }
 
-/// feat 117 分栏侧栏: the regular-width navigation column (YTM web's
-/// left sidebar). Rows are the same tab list the bottom bar shows
-/// (SplitSidebar.items) in the same order; selection writes the same
-/// selectedTab the tab bar's binding writes, so the smoke harness and
-/// quick actions keep driving identical state. Chrome colors are
-/// absolute (PlayerStyle parity) — no tint-relative styles inside a
-/// Button (hierarchy-foreground lesson).
-private struct SplitSidebarColumn: View {
+/// The phone bar and tablet rail share selection, order and accessibility.
+private struct LibraryNavigation: View {
     let player: MusicPlayerModel
-
-    private let accent = Color(red: 0.80, green: 0.11, blue: 0.15)
+    let rail: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let layout = rail ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
             ForEach(SplitSidebar.items, id: \.tab) { item in
-                let isSelected = player.selectedTab == item.tab
+                let selected = player.selectedTab == item.tab
+                let iconOnly = !rail && item.tab == .search
                 Button {
                     player.selectedTab = item.tab
                 } label: {
-                    Label(item.title, systemImage: item.icon)
-                        .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? accent : Color(uiColor: .label))
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10)
-                                .fill(isSelected ? accent.opacity(0.12) : Color.clear)
-                        )
+                    let label = rail ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+                    label {
+                        Image(systemName: item.icon).font(.title3)
+                        if !iconOnly { Text(item.title).font(rail ? .caption : .body.weight(.medium)) }
+                    }
+                    .frame(width: rail ? 68 : (iconOnly ? 52 : 144), height: rail ? 60 : 52)
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .background(selected ? Color.primary.opacity(0.12) : Color.clear, in: Capsule())
+                    .background(.regularMaterial, in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
                 .accessibilityLabel(item.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Spacer(minLength: 0)
         }
-        .padding(.top, 16)
-        .padding(.horizontal, 10)
-        .frame(width: 220, alignment: .topLeading)
+        .buttonStyle(.plain)
+        .padding(.vertical, rail ? 12 : 4)
+        .frame(width: rail ? 88 : nil)
+        .frame(maxHeight: rail ? .infinity : nil, alignment: .top)
     }
 }
 

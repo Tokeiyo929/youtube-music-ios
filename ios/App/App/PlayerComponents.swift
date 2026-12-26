@@ -3,29 +3,64 @@ import UIKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
-/// Two-layer color contract (feat 36): surface/muted/background are the
-/// BRAND-DARK layer, valid only on views with an explicit brand root
-/// (player page, LyricsView, video layer). Sheet chrome uses
-/// semantic colors instead — .primary/.secondary text, .quaternary
-/// fills, Color.primary.opacity fills — so preferredColorScheme can
-/// repaint those sheets in light mode.
 enum PlayerStyle {
-    /// Brand background channels kept separate so thematicBackground can mix
-    /// numerically — Color.red is the system named color, not a component.
-    private static let brandChannels = (red: 0.16, green: 0.035, blue: 0.04)
-    static let background = Color(red: brandChannels.red, green: brandChannels.green, blue: brandChannels.blue)
-    static let surface = Color.white.opacity(0.12)
-    static let muted = Color.white.opacity(0.68)
-    // Matches the margins Apple Music uses on iPhone; oversized paddings made
-    // the player spill past one screen on real devices.
+    static let background = Color(white: 0.045)
+    static let surface = Color.white.opacity(0.1)
+    static let muted = Color.white.opacity(0.7)
     static let sidePadding: CGFloat = 24
+    static let margin: CGFloat = 16
+    static let rowHeight: CGFloat = 56
+    static let art: CGFloat = 40
+    static let rowGap: CGFloat = 12
 
     static func thematicBackground(from sample: ArtworkColor) -> Color {
-        Color(
-            red: 0.7 * brandChannels.red + 0.3 * Double(sample.red) / 255,
-            green: 0.7 * brandChannels.green + 0.3 * Double(sample.green) / 255,
-            blue: 0.7 * brandChannels.blue + 0.3 * Double(sample.blue) / 255
-        )
+        Color(red: 0.04 + 0.28 * Double(sample.red) / 255,
+              green: 0.04 + 0.28 * Double(sample.green) / 255,
+              blue: 0.04 + 0.28 * Double(sample.blue) / 255)
+    }
+}
+
+extension View {
+    func musicList() -> some View {
+        listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, PlayerStyle.rowHeight)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemBackground))
+            .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.bottom, 24, for: .scrollContent)
+            .listSectionSpacing(.compact)
+    }
+
+    func songRow() -> some View {
+        listRowInsets(EdgeInsets(top: 8, leading: PlayerStyle.margin, bottom: 8, trailing: 12))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    func settingsList() -> some View {
+        listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemBackground))
+            .environment(\.defaultMinListRowHeight, 52)
+            .listSectionSpacing(18)
+            .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+struct SongThumbnail: View {
+    let url: URL?
+
+    var body: some View {
+        CachedArtwork(url: url) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Color.secondary.opacity(0.12).overlay {
+                Image(systemName: "music.note").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: PlayerStyle.art, height: PlayerStyle.art)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 
@@ -98,7 +133,7 @@ struct ScrubSlider: View {
                     model.setRemainingClockShown(!remaining)
                 } label: {
                     Text(label)
-                        .frame(minWidth: 56, minHeight: showsPlaybackButton ? 44 : 32, alignment: .trailing)
+                        .frame(minWidth: 56, minHeight: showsPlaybackButton ? 44 : 24, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -106,7 +141,7 @@ struct ScrubSlider: View {
                 .accessibilityValue(label)
                 .accessibilityHint(remaining ? "切换为总时长" : "切换为剩余时间")
             }
-            .font(showsPlaybackButton ? .caption.monospacedDigit() : .caption2.monospacedDigit())
+            .font(.caption.monospacedDigit())
             .foregroundStyle(PlayerStyle.muted)
             .overlay {
                 if showsPlaybackButton {
@@ -124,11 +159,10 @@ struct ScrubSlider: View {
             let buffered = model.bufferedProgress(at: fraction * model.duration)
             let context = ScrubContext(selection: model.trackSelection, mode: model.mode)
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.3)).frame(height: 3)
-                Capsule().fill(.white.opacity(0.45)).frame(width: buffered * width, height: 3)
-                Capsule().fill(.white).frame(width: fraction * width, height: 3)
-                Circle().fill(.white).frame(width: 12, height: 12)
-                    .offset(x: fraction * width - 6)
+                let thickness: CGFloat = preview == nil ? 5 : 10
+                Capsule().fill(.white.opacity(0.18)).frame(height: thickness)
+                Capsule().fill(.white.opacity(0.3)).frame(width: buffered * width, height: thickness)
+                Capsule().fill(.white).frame(width: fraction * width, height: thickness)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -233,47 +267,61 @@ struct PlayerToast: View {
     }
 }
 
-struct MiniPlayerBar: View {
+/// The app bar and the expanded panel use the same transport and progress.
+struct CompactPlayerBar: View {
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.colorScheme) private var colorScheme
+    let panel: Bool
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let openPlayer: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             Button(action: openPlayer) {
-                HStack(spacing: 12) {
+                HStack(spacing: PlayerStyle.rowGap) {
                     CachedArtwork(url: player.track.artworkURL) { image in
                         image.resizable().scaledToFill()
-                    } placeholder: {
-                        Color.gray.opacity(0.3)
-                    }
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-
-                    VStack(alignment: .leading, spacing: 2) {
+                    } placeholder: { Color.secondary.opacity(0.16) }
+                    .frame(width: panel ? 52 : 40, height: panel ? 52 : 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(player.track.title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Text(player.track.artist)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .font(.system(size: panel ? 16 : 15, weight: .semibold))
+                        Text(player.track.artist).font(.system(size: 13)).foregroundStyle(.secondary)
                     }
+                    .lineLimit(1)
+                    .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("打开播放器")
-
-            PlaybackToggleButton(model: player, size: 44, iconSize: 18)
+            .accessibilityHint(panel ? "返回播放页" : "打开播放器")
+            if panel {
+                Button { player.skipBackward() } label: {
+                    Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("上一首")
+            }
+            PlaybackToggleButton(model: player, size: 44, iconSize: 19)
+            Button { player.skipForward() } label: {
+                Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("下一首")
+            .disabled(!player.canSkipForward)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .overlay(alignment: .bottom) { MiniPlayerProgress() }
-        .background(colorScheme == .dark
-                    ? Color(red: 0.11, green: 0.11, blue: 0.12)
-                    : Color(.secondarySystemBackground))
+        .buttonStyle(.plain)
+        .padding(.leading, panel ? 24 : 10)
+        .padding(.trailing, panel ? 14 : 6)
+        .frame(height: panel ? 76 : 60)
+        .overlay(alignment: .bottom) {
+            if !panel || !player.isLyricsPresented || verticalSizeClass == .compact {
+                MiniPlayerProgress().padding(.horizontal, panel ? 24 : 30).padding(.bottom, 4)
+            }
+        }
+        .background {
+            if !panel { Capsule().fill(.regularMaterial) }
+        }
+        .padding(.horizontal, panel ? 0 : 16)
+        .padding(.bottom, panel ? 0 : 8)
     }
 }
 
@@ -351,9 +399,18 @@ struct PlayerPreferencesView: View {
                 playbackPreferences
                 networkPreferences
                 Section {
-                    Button("账号") { player.isAccountPresented = true }
+                    Button { player.isAccountPresented = true } label: {
+                        HStack {
+                            Label("账号", systemImage: "person.crop.circle")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
+            .settingsList()
             .navigationTitle("播放设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -532,6 +589,7 @@ struct AccountView: View {
             }
             MusicSyncSection()
             }
+            .settingsList()
             .navigationTitle("账号")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: Binding(
@@ -607,6 +665,8 @@ struct BiliQRLoginView: View {
                             .resizable()
                             .scaledToFit()
                             .frame(width: 200, height: 200)
+                            .padding(16)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 16))
                             .accessibilityLabel("登录二维码")
                     } else {
                         ProgressView()
@@ -626,6 +686,7 @@ struct BiliQRLoginView: View {
                 }
             }
         }
+        .settingsList()
         .navigationTitle("扫码登录")
         .navigationBarTitleDisplayMode(.inline)
         .task { await runLoginLoop() }
@@ -798,13 +859,7 @@ struct TrackActionLabel: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            CachedArtwork(url: artwork) { image in
-                image.resizable().aspectRatio(contentMode: .fill)
-            } placeholder: {
-                Color(uiColor: .systemGray5)
-            }
-            .frame(width: 44, height: 44)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            SongThumbnail(url: artwork)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body).lineLimit(1)
                 Text(artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)

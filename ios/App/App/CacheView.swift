@@ -84,7 +84,6 @@ struct CacheView: View {
                 } header: {
                     Text("用量")
                 }
-                downloadPreferences
                 // feat 296 搜索+排序: 查询框与排序菜单一行两半, 绑定走模型
                 // 字段 (缓存清单投影单一真源)。空清单不渲染此节 (295 判例:
                 // 面只挂在有数据的形状上)。
@@ -111,9 +110,16 @@ struct CacheView: View {
                                     }
                                 }
                             } label: {
-                                Label("排序", systemImage: "arrow.up.arrow.down")
+                                Image(systemName: "arrow.up.arrow.down")
+                                    .frame(width: 44, height: 44)
                             }
+                            .accessibilityLabel("排序")
+                            .accessibilityValue(player.cacheSortMode.label)
                         }
+                        .padding(.leading, 14)
+                        .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                        .buttonStyle(.borderless)
+                        .songRow()
                     }
                 }
                 cacheListSection(listPlan: listPlan, loudness: loudness,
@@ -121,9 +127,10 @@ struct CacheView: View {
                                  queueTracks: queueTracks)
                 downloadQueueSection
                 downloadFailuresSection
+                downloadPreferences
                 settingsSections
             }
-            .listStyle(.plain)
+            .musicList()
             .navigationTitle("离线缓存")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -210,6 +217,7 @@ struct CacheView: View {
                                  isOrphan: orphanBvids.contains(id.bvid))
                     }
                     .contentShape(Rectangle())
+                    .songRow()
                     .onTapGesture { isSelecting ? toggleSelection(id) : playCacheRow(id, in: queueTracks) }
                 }
                 if isSelecting {
@@ -457,12 +465,15 @@ struct CacheView: View {
     private func cacheRow(_ id: StreamCache.TrackID, bytes: Int, track: DemoTrack?, loudness: Double?, isOrphan: Bool) -> some View {
         let title = track?.title ?? id.bvid
         let artist = track?.artist ?? ""
-        return HStack {
+        return HStack(spacing: PlayerStyle.rowGap) {
+            SongThumbnail(url: track?.artworkURL)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .lineLimit(2)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
                 Text(artist.isEmpty ? "\(id.bvid) · \(id.cid)" : artist)
-                    .font(.caption)
+                    .font(.footnote)
+                    .lineLimit(1)
                     .foregroundStyle(.secondary)
                 if let loudness {
                     let gain = LoudnessMath.normalizationGain(measured: loudness)

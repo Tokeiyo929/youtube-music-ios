@@ -20,8 +20,7 @@ struct RelatedSongsView: View {
                 ForEach(rows, id: \.item.bvid) { row in
                     QueueRow(item: MusicPlayerModel.searchTrack(row.item, cid: row.cid),
                              icon: "music.note", interaction: .related)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                        .songRow()
                 }
             }
         } else {

@@ -7966,8 +7966,7 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.isPlayerPresented = true
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        // showsTrackDetails 是 View 侧 @State, harnessExpandTrackDetails
-        // 住在 MusicHomeView 本体 (261 首拍即败实证: player. 前缀错域)。
+        // 通过与曲名按钮相同的入口打开曲目信息。
         harnessExpandTrackDetails(true)
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         let cap1 = PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "nil"

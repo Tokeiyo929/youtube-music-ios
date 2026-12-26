@@ -767,7 +767,7 @@ struct PlaylistDetailView: View {
             }
             #endif
         }
-        .listStyle(.plain)
+        .musicList()
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(isSelecting ? "已选 \(checked.count) 首" : name)
         .navigationBarTitleDisplayMode(.inline)
@@ -1007,6 +1007,11 @@ struct PlaylistPlaybackActions: View {
                 start(shuffle: false)
             } label: {
                 Label("播放全部", systemImage: "play.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 40)
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .background(Color.primary, in: Capsule())
                     .frame(minHeight: 44)
             }
             .disabled(tracks.isEmpty)

@@ -23,6 +23,7 @@ private struct SearchTermRow: View {
             .accessibilityLabel("将\(term)填入搜索框")
         }
         .buttonStyle(.plain)
+        .songRow()
     }
 }
 
@@ -96,6 +97,7 @@ struct MusicSearchView: View {
     @State private var results = MusicSearchSession()
     @State private var sort: MusicSearchSort = .comprehensive
     @Environment(SearchHistory.self) private var history
+    @Binding var searchFocused: Bool
     @FocusState private var fieldFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @State private var capture = SearchCapture()
@@ -247,9 +249,10 @@ struct MusicSearchView: View {
             runSearch(seed)
         }
         .onChange(of: player.isPlayerPresented || player.presentedSheet != nil) { _, covered in
-            if covered { endVideoLookup() }
+            if covered { fieldFocused = false; endVideoLookup() }
         }
         .onChange(of: fieldFocused) { _, focused in
+            searchFocused = focused
             if focused {
                 capture.stop()
                 capture.match = nil
@@ -260,7 +263,7 @@ struct MusicSearchView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { endVideoLookup() }
         }
-        .onDisappear { endVideoLookup() }
+        .onDisappear { searchFocused = false; endVideoLookup() }
         .onAppear { restoreSearchFaceIfNeeded() }
         #if DEBUG
         .onAppear {
@@ -370,9 +373,6 @@ struct MusicSearchView: View {
                     .submitLabel(.search)
                     .onSubmit { runSearch(query) }
                     .autocorrectionDisabled()
-                if !editing {
-                    captureButtons
-                }
                 if !query.isEmpty {
                     Button {
                         resetSearchResults()
@@ -389,7 +389,8 @@ struct MusicSearchView: View {
             }
             .frame(minHeight: 44)
             .padding(.leading, 14)
-            .background(.quaternary, in: Capsule())
+            .background(.thinMaterial, in: Capsule())
+            if !editing { captureButtons }
             if editing {
                 Button("取消") {
                     fieldFocused = false
@@ -404,29 +405,17 @@ struct MusicSearchView: View {
 
     @ViewBuilder private var captureButtons: some View {
         Button { toggleCapture(.voice) } label: {
-            Image(systemName: capture.mode == .voice ? "waveform.circle.fill" : "mic.circle")
-                .foregroundStyle(capture.mode == .voice ? Color.accentColor : .secondary)
+            Image(systemName: capture.mode == .voice ? "stop.fill" : "mic")
                 .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .background(.thinMaterial, in: Circle())
         }
         .accessibilityLabel(capture.mode == .voice ? "停止语音搜索" : "语音搜索")
         Button { toggleCapture(.song) } label: {
-            Image(systemName: "music.mic")
-                .foregroundStyle(capture.mode == .song ? Color.accentColor : .secondary)
+            Image(systemName: capture.mode == .song ? "stop.fill" : "waveform")
                 .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+                .background(.thinMaterial, in: Circle())
         }
         .accessibilityLabel(capture.mode == .song ? "停止听歌识曲" : "听歌识曲")
-        Button {
-            endVideoLookup()
-            showSongMatchHistory = true
-        } label: {
-            Image(systemName: "clock.arrow.circlepath")
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("识曲历史")
     }
 
     private var searchContent: some View {
@@ -491,7 +480,7 @@ struct MusicSearchView: View {
             historyList
         } else if results.isLink, let item = results.videos.first {
             List { searchRow(item) }
-                .listStyle(.plain)
+                .musicList()
         } else if results.bestMatch != nil || !results.videos.isEmpty {
             List {
                 if let top = results.bestMatch {
@@ -504,7 +493,7 @@ struct MusicSearchView: View {
                 }
                 moreFooter
             }
-            .listStyle(.plain)
+            .musicList()
         } else if !results.lyrics.isEmpty {
             List {
                 Section {
@@ -517,7 +506,7 @@ struct MusicSearchView: View {
                     Text("网络结果为空, 本地已加载歌词照样能查")
                 }
             }
-            .listStyle(.plain)
+            .musicList()
         } else {
             ContentUnavailableView.search(text: results.term)
         }
@@ -549,6 +538,19 @@ struct MusicSearchView: View {
     private var historyList: some View {
         @Bindable var history = history
         return List {
+            Button {
+                endVideoLookup()
+                showSongMatchHistory = true
+            } label: {
+                HStack {
+                    Label("识曲历史", systemImage: "waveform")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .songRow()
             if !history.terms.isEmpty {
                 Section("最近搜索") {
                     RecentSearchRows(terms: history.terms, submit: runSearch, fill: fillSearch)
@@ -569,29 +571,32 @@ struct MusicSearchView: View {
                     }
                 }
             } else {
-                Text("搜一首歌试试")
-                    .foregroundStyle(Color.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .listRowBackground(Color.clear)
+                ContentUnavailableView("搜索歌曲", systemImage: "magnifyingglass",
+                                       description: Text("输入歌名或粘贴 B 站链接"))
+                    .songRow()
             }
         }
+        .musicList()
     }
 
     private var searchSort: some View {
-        Menu {
-            Picker("排序", selection: $sort) {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
                 ForEach(MusicSearchSort.allCases, id: \.self) { candidate in
-                    Text(candidate.label).tag(candidate)
+                    Button { sort = candidate } label: {
+                        Text(candidate.label)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(candidate == sort ? Color(uiColor: .systemBackground) : .primary)
+                            .padding(.horizontal, 16).frame(height: 34)
+                            .background(candidate == sort ? Color.primary : Color.primary.opacity(0.1), in: Capsule())
+                            .frame(height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(candidate == sort ? .isSelected : [])
                 }
             }
-        } label: {
-            Label(sort.label, systemImage: "arrow.up.arrow.down")
-                .font(.subheadline)
-                .frame(minHeight: 44)
+            .padding(.horizontal, PlayerStyle.margin)
         }
-        .accessibilityLabel("搜索结果排序，\(sort.label)")
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.horizontal, PlayerStyle.sidePadding)
         .onChange(of: sort) { _, _ in runSearch(results.term) }
     }
 }
@@ -613,7 +618,7 @@ struct SeasonDetailView: View {
                                sections: player.seasonSongSort == nil ? season.sections : [],
                                showsPageNumbers: false)
         }
-        .listStyle(.plain)
+        .musicList()
         .navigationTitle(season.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -656,7 +661,7 @@ struct PagesDetailView: View {
             RemotePlaylistRows(entries: entries, tracks: tracks, origin: sheet.title,
                                sections: [], showsPageNumbers: true)
         }
-        .listStyle(.plain)
+        .musicList()
         .overlay {
             if tracks.isEmpty { ContentUnavailableView("没有可播放的分 P", systemImage: "music.note.list") }
         }
@@ -762,19 +767,13 @@ struct RemoteTrackRow: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    CachedArtwork(url: item.pic) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Rectangle().fill(.quaternary)
-                    }
-                    .frame(width: 56, height: 36)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    SongThumbnail(url: item.pic)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(2)
+                            .font(.system(size: 16, weight: isCurrent ? .semibold : .regular))
+                            .lineLimit(1)
                         Text(subtitle)
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -813,6 +812,7 @@ struct RemoteTrackRow: View {
                 .accessibilityLabel(isQueued ? "已在队列" : "加入队列")
             }
         }
+        .songRow()
     }
 
     private func controlIcon(_ name: String) -> some View {
@@ -868,6 +868,7 @@ struct SongMatchHistoryView: View {
             }
             .onDelete(perform: history.removeMatches)
         }
+        .musicList()
         .navigationTitle("识曲历史")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

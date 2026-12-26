@@ -6,18 +6,17 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("曲库").font(.largeTitle.bold())
+                        .frame(minHeight: 64, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                         collection("收藏", icon: "star.fill", detail: "B 站收藏夹",
-                                   colors: [Color(red: 1, green: 0.62, blue: 0.35), .pink,
-                                            Color(red: 0.56, green: 0.05, blue: 0.25)],
-                                   sheet: .favorites)
+                                   colors: [.orange, .pink], sheet: .favorites)
                         collection("点赞", icon: "hand.thumbsup.fill", detail: "\(player.likedBvids.count) 首歌",
-                                   colors: [Color(red: 0.36, green: 0.8, blue: 0.99), .indigo,
-                                            Color(red: 0.29, green: 0.1, blue: 0.57)],
-                                   sheet: .liked)
+                                   colors: [.blue, .indigo], sheet: .liked)
                     }
-                    VStack(spacing: 16) {
+                    VStack(spacing: 0) {
                         entry("历史", icon: "clock.arrow.circlepath", detail: "\(player.recentBvids.count) 条播放记录",
                               sheet: .history, cover: historyCover)
                         entry("统计", icon: "chart.bar.fill", detail: "累计播放 \(ListenStats.totalPlays(player.playCounts)) 次",
@@ -27,21 +26,13 @@ struct LibraryView: View {
                               sheet: .cache)
                     }
                 }
-                .frame(maxWidth: 520)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
+                .padding(.horizontal, PlayerStyle.margin)
                 .padding(.bottom, 24)
+                .frame(maxWidth: 680)
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
-            .background(alignment: .top) {
-                LinearGradient(colors: [.pink.opacity(0.12), .clear],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 310)
-                    .ignoresSafeArea(edges: .top)
-            }
-            .navigationTitle("曲库")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
@@ -53,11 +44,20 @@ struct LibraryView: View {
     private func collection(_ title: String, icon: String, detail: String,
                             colors: [Color], sheet: PlayerSheet) -> some View {
         Button { player.presentedSheet = sheet } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                LibraryCover(icon: icon, colors: colors)
+            VStack(alignment: .leading, spacing: 14) {
+                Image(systemName: icon)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .accessibilityHidden(true)
                 caption(title, detail: detail)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
+            .background(
+                LinearGradient(colors: [colors[0].opacity(0.22), colors[1].opacity(0.10)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
@@ -73,7 +73,7 @@ struct LibraryView: View {
                 } placeholder: {
                     cover == nil ? Color.primary.opacity(0.09) : Color.gray
                 }
-                .frame(width: 56, height: 56)
+                .frame(width: PlayerStyle.art, height: PlayerStyle.art)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay {
                     Image(systemName: icon)
@@ -84,7 +84,9 @@ struct LibraryView: View {
                 .accessibilityHidden(true)
                 caption(title, detail: detail)
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
             }
+            .frame(minHeight: 64)
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
@@ -96,36 +98,6 @@ struct LibraryView: View {
             Text(detail).font(.footnote).foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.leading)
-    }
-}
-
-private struct LibraryCover: View {
-    let icon: String
-    let colors: [Color]
-
-    var body: some View {
-        LinearGradient(colors: colors, startPoint: .topTrailing, endPoint: .bottomLeading)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                GeometryReader { proxy in
-                    let side = proxy.size.width
-                    ZStack {
-                        ForEach(0..<7, id: \.self) { i in
-                            let scale = 0.64 + 0.1 * CGFloat(i)
-                            Circle()
-                                .stroke(.white.opacity(0.14), lineWidth: 0.75)
-                                .frame(width: side * scale, height: side * scale)
-                        }
-                        Image(systemName: icon)
-                            .font(.system(size: side * 0.32, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-                    }
-                    .frame(width: side, height: side)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .accessibilityHidden(true)
     }
 }
 
@@ -141,11 +113,11 @@ struct LibrarySortPill: View {
         Button(action: action) {
             Text(candidate.map { $0.label } ?? "默认")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
                 .padding(.horizontal, 12)
-                .frame(height: 28)
+                .frame(height: 34)
                 .background(isSelected
-                                ? AnyShapeStyle(Color.accentColor)
+                                ? AnyShapeStyle(Color.primary)
                                 : AnyShapeStyle(.quaternary),
                             in: Capsule())
         }

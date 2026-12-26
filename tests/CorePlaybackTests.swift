@@ -5985,6 +5985,24 @@ struct CorePlaybackTests {
     }
 
     static func queueSwipeChecks() {
+        func layout(_ width: CGFloat, _ open: Bool, _ drag: CGFloat, sidebar: Bool = false) -> PlayerPageLayout {
+            PlayerPageLayout(width: width, height: 800, allowsSidebar: sidebar, panelOpen: open, drag: drag)
+        }
+        // Artwork and panel move together, with no gap or overlapping pages.
+        for drag: CGFloat in [-1000, -620, -50, 0, 40, 920] {
+            for open in [true, false] {
+                let page = layout(393, open, drag)
+                precondition(page.panelOffset - page.artworkOffset == 800)
+                precondition((0...800).contains(page.panelOffset))
+            }
+        }
+        precondition(layout(393, false, -50).panelOffset == 750)
+        precondition(layout(393, true, 50).panelOffset == 50)
+        precondition(!layout(719, false, 0, sidebar: true).docked)
+        precondition(!layout(844, false, 0).docked)
+        let tablet = layout(720, true, 60, sidebar: true)
+        precondition(tablet.docked && tablet.panelOffset == 0 && tablet.artworkOffset == 0)
+
         for opening in [true, false] {
             let d = opening ? -1.0 : 1.0
             func commit(_ x: Double, _ distance: Double, _ speed: Double) -> Bool {

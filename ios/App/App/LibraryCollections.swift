@@ -59,20 +59,20 @@ private struct LocalHistoryList: View {
                 ForEach(groups) { group in
                     Section(group.label) {
                         ForEach(group.bvids, id: \.self) { bvid in
-                            historyRow(bvid, title: titles[bvid], cover: covers[bvid])
+                            historyRow(bvid, title: titles[bvid], cover: covers[bvid]).songRow()
                         }
                     }
                 }
             } else {
                 ForEach(matches, id: \.self) { bvid in
-                    historyRow(bvid, title: titles[bvid], cover: covers[bvid])
+                    historyRow(bvid, title: titles[bvid], cover: covers[bvid]).songRow()
                 }
             }
         }
         .onChange(of: matches) { _, visible in
             if isSelecting { selection.formIntersection(visible) }
         }
-        .listStyle(.plain)
+        .musicList()
         .overlay {
             if entries.isEmpty {
                 ContentUnavailableView("还没有播放记录", systemImage: "clock")
@@ -322,13 +322,13 @@ struct SavedTracksPage: View {
         NavigationStack {
             List {
                 ForEach(matches, id: \.self) { bvid in
-                    savedRow(bvid, tracks: tracks)
+                    savedRow(bvid, tracks: tracks).songRow()
                 }
             }
             .onChange(of: matches) { _, visible in
                 if isSelecting { selection.formIntersection(visible) }
             }
-            .listStyle(.plain)
+            .musicList()
             .task {
                 // feat 185: 进喜欢的歌曲页时拉一次 B站点赞列表合入本地序
                 // (未登录/风控静默降级,本地列表照常显示)。
@@ -505,17 +505,7 @@ private struct CollectionTrackRow: View {
                         Image(systemName: selection.wrappedValue ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(selection.wrappedValue ? Color.primary : Color.secondary)
                     }
-                    CachedArtwork(url: item.pic) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: "music.note")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(.quaternary)
-                    }
-                    .frame(width: 42, height: 42)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .accessibilityHidden(true)
+                    SongThumbnail(url: item.pic)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
                             .font(isActive ? .body.weight(.semibold) : .body)
@@ -639,6 +629,7 @@ struct FavFoldersPage: View {
                     }
                 }
             }
+            .musicList()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -660,12 +651,15 @@ struct FavFoldersPage: View {
 
     private func folderLabel(_ folder: BiliFavFolderSummary) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: "folder.fill").foregroundStyle(.orange)
-            Text(folder.title)
-            Spacer()
-            Text("\(folder.mediaCount) 个视频")
-                .font(.footnote)
+            Image(systemName: "folder.fill")
                 .foregroundStyle(.secondary)
+                .frame(width: PlayerStyle.art, height: PlayerStyle.art)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(folder.title).font(.body.weight(.medium)).lineLimit(1)
+                Text("\(folder.mediaCount) 个视频").font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
@@ -727,7 +721,7 @@ private struct FavoriteVideosPage: View {
                 ContentUnavailableView("暂无可播放的收藏", systemImage: "star")
             }
         }
-        .listStyle(.plain)
+        .musicList()
         .navigationTitle(folder.title)
         .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
         .onDisappear { lookup.cancel() }

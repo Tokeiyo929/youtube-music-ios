@@ -9,22 +9,14 @@ struct NerdStatsSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 10) {
-                    ForEach(Array(player.nerdDiagnosticLines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .foregroundStyle(PlayerStyle.muted)
-                            .padding(.vertical, 9)
-                            .padding(.horizontal, 14)
-                            .background(PlayerStyle.surface)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
+            List {
+                ForEach(Array(player.nerdDiagnosticLines.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(.system(.footnote, design: .monospaced))
+                        .padding(.vertical, 6)
                 }
-                .padding(18)
             }
-            .background(PlayerStyle.background.ignoresSafeArea())
+            .settingsList()
             .navigationTitle("播放诊断")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -45,17 +37,17 @@ private struct RecapRow: View {
         HStack(spacing: 12) {
             Text("\(rank)")
                 .font(.headline.monospacedDigit())
-                .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
+                .foregroundStyle(rank <= 3 ? Color.primary : Color.secondary)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 if !row.artist.isEmpty {
                     Text(row.artist)
                         .font(.caption)
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
             }
@@ -63,14 +55,14 @@ private struct RecapRow: View {
             if let duration = row.duration {
                 Text("\(duration / 60):\(String(format: "%02d", duration % 60))")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(PlayerStyle.muted)
+                    .foregroundStyle(Color.secondary)
             }
             Text("\(row.count) 次")
                 .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(PlayerStyle.surface)
+                .background(Color.primary.opacity(0.07))
                 .clipShape(Capsule())
         }
         .padding(.horizontal, 12)
@@ -85,15 +77,15 @@ struct LibraryStatsPage: View {
         let report = player.listeningReport
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    HStack(spacing: 14) {
+                LazyVStack(spacing: PlayerStyle.margin) {
+                    HStack(spacing: 8) {
                         statsCard(value: report.total, label: "累计播放")
                         statsCard(value: report.minutes, label: "估算分钟")
                         statsCard(value: report.activeDays, label: "7 天活跃")
                     }
                     Text("每个视频只保留最近一次播放时间。日期和趋势按这些记录统计，累计次数包含重复播放。")
                         .font(.footnote)
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     let hourBins = report.hourBins
                     if hourBins.contains(where: { $0 > 0 }) {
@@ -153,7 +145,7 @@ struct LibraryStatsPage: View {
                                 }
                             }
                         }
-                        .background(PlayerStyle.surface)
+                        .background(Color.primary.opacity(0.07))
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
                     // feat 235 收听次数分布: 四桶深浅分布卡——恰 1 次 / 恰
@@ -166,7 +158,7 @@ struct LibraryStatsPage: View {
                     let top = report.allRows
                     if top.isEmpty {
                         Text("还没有收听记录")
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                             .padding(.top, 32)
                     } else {
                         LazyVStack(spacing: 0) {
@@ -177,13 +169,15 @@ struct LibraryStatsPage: View {
                                 }
                             }
                         }
-                        .background(PlayerStyle.surface)
+                        .background(Color.primary.opacity(0.07))
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
                 }
-                .padding(18)
+                .padding(PlayerStyle.margin)
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
             }
-            .background(PlayerStyle.background.ignoresSafeArea())
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle("统计")
             .navigationBarTitleDisplayMode(.inline)
             // feat 226 统计 CSV 导出: 文本经系统分享面板出去, 与艺人
@@ -230,14 +224,14 @@ struct LibraryStatsPage: View {
         VStack(spacing: 6) {
             Text("\(value)")
                 .font(.system(size: 30, weight: .bold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(PlayerStyle.muted)
+                .foregroundStyle(Color.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -255,34 +249,34 @@ private struct StatsHourHeatCard: View {
             HStack {
                 Text("收听时段")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Spacer()
                 Text("最常听 \(peak) 点")
                     .font(.caption)
-                    .foregroundStyle(PlayerStyle.muted)
+                    .foregroundStyle(Color.secondary)
             }
             HStack(alignment: .bottom, spacing: 2) {
                 ForEach(0..<24, id: \.self) { hour in
                     RoundedRectangle(cornerRadius: 1)
-                        .fill(hour == peak ? Color.white : Color.white.opacity(0.35))
+                        .fill(hour == peak ? Color.primary : Color.primary.opacity(0.35))
                         .frame(height: barHeight(hour))
                 }
             }
             .frame(height: 56, alignment: .bottom)
             HStack(spacing: 0) {
-                Text("0点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Text("0点").font(.caption2).foregroundStyle(Color.secondary)
                 Spacer()
-                Text("6点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Text("6点").font(.caption2).foregroundStyle(Color.secondary)
                 Spacer()
-                Text("12点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Text("12点").font(.caption2).foregroundStyle(Color.secondary)
                 Spacer()
-                Text("18点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Text("18点").font(.caption2).foregroundStyle(Color.secondary)
                 Spacer()
-                Text("23点").font(.caption2).foregroundStyle(PlayerStyle.muted)
+                Text("23点").font(.caption2).foregroundStyle(Color.secondary)
             }
         }
         .padding(14)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -314,15 +308,15 @@ private struct StatsTrendCard: View {
             HStack(spacing: 8) {
                 Text("收听趋势")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                 Spacer()
                 if streak > 0 {
                     Text("连续 \(streak) 天")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Color(uiColor: .systemBackground))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color.yellow)
+                        .background(Color.primary)
                         .clipShape(Capsule())
                 }
             }
@@ -330,18 +324,18 @@ private struct StatsTrendCard: View {
                 ForEach(Array(bins.enumerated()), id: \.offset) { index, count in
                     VStack(spacing: 4) {
                         Capsule()
-                            .fill(count > 0 ? Color.yellow : PlayerStyle.surface)
+                            .fill(count > 0 ? Color.primary : Color.primary.opacity(0.07))
                             .frame(width: 10, height: barHeight(index))
                         Text("\(dayLabels[index])")
                             .font(.system(size: 9).monospacedDigit())
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
         }
         .padding(16)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -370,23 +364,23 @@ private struct StatsWeekdayCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(headline)
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             HStack(alignment: .bottom, spacing: 6) {
                 ForEach(Array(bins.enumerated()), id: \.offset) { index, count in
                     VStack(spacing: 4) {
                         Capsule()
-                            .fill(index == peak && count > 0 ? Color.yellow : PlayerStyle.surface)
+                            .fill(index == peak && count > 0 ? Color.primary : Color.primary.opacity(0.07))
                             .frame(width: 18, height: barHeight(index))
                         Text(Self.labels.indices.contains(index) ? Self.labels[index] : "?")
                             .font(.system(size: 10))
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
         }
         .padding(16)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -424,16 +418,16 @@ private struct StatsMonthTrendCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(headline)
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(Array(bins.enumerated()), id: \.offset) { index, count in
                     VStack(spacing: 4) {
                         Capsule()
-                            .fill(index == peak && count > 0 ? Color.yellow : PlayerStyle.surface)
+                            .fill(index == peak && count > 0 ? Color.primary : Color.primary.opacity(0.07))
                             .frame(width: 16, height: barHeight(index))
                         Text(bins.indices.contains(index) ? monthLabels[index] : "?")
                             .font(.system(size: 10))
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                             .minimumScaleFactor(0.6)
                             .lineLimit(1)
                     }
@@ -442,7 +436,7 @@ private struct StatsMonthTrendCard: View {
             }
         }
         .padding(16)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -472,47 +466,47 @@ private struct StatsRecordCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("收听纪录")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             HStack(spacing: 12) {
                 Image(systemName: "sun.max")
                     .font(.system(size: 18))
-                    .foregroundStyle(PlayerStyle.muted)
+                    .foregroundStyle(Color.secondary)
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("记录最多的一天")
                         .font(.system(size: 12))
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                     Text(dayText)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
                 Spacer()
                 Text("\(dayCount) 次")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.yellow)
+                    .foregroundStyle(Color.primary)
             }
             Divider()
             HStack(spacing: 12) {
                 Image(systemName: "calendar")
                     .font(.system(size: 18))
-                    .foregroundStyle(PlayerStyle.muted)
+                    .foregroundStyle(Color.secondary)
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("记录最多的一月")
                         .font(.system(size: 12))
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                     Text(monthText)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
                 Spacer()
                 Text("\(monthCount) 次")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.yellow)
+                    .foregroundStyle(Color.primary)
             }
             if let first = firstText {
                 // feat 233 首听行: 与最忙两行同骨架, 无计数徽章——首听
@@ -521,15 +515,15 @@ private struct StatsRecordCard: View {
                 HStack(spacing: 12) {
                     Image(systemName: "flag")
                         .font(.system(size: 18))
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("最早记录")
                             .font(.system(size: 12))
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                         Text(first)
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
@@ -543,15 +537,15 @@ private struct StatsRecordCard: View {
                 HStack(spacing: 12) {
                     Image(systemName: "waveform")
                         .font(.system(size: 18))
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("最近记录")
                             .font(.system(size: 12))
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                         Text(last)
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
@@ -565,15 +559,15 @@ private struct StatsRecordCard: View {
                 HStack(spacing: 12) {
                     Image(systemName: "hourglass")
                         .font(.system(size: 18))
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("最长记录间隔")
                             .font(.system(size: 12))
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                         Text("\(gap) 天")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
@@ -588,15 +582,15 @@ private struct StatsRecordCard: View {
                 HStack(spacing: 12) {
                     Image(systemName: "flame")
                         .font(.system(size: 18))
-                        .foregroundStyle(PlayerStyle.muted)
+                        .foregroundStyle(Color.secondary)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("最长连续记录")
                             .font(.system(size: 12))
-                            .foregroundStyle(PlayerStyle.muted)
+                            .foregroundStyle(Color.secondary)
                         Text("\(streak) 天")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
@@ -605,7 +599,7 @@ private struct StatsRecordCard: View {
             }
         }
         .padding(16)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
@@ -639,7 +633,7 @@ private struct StatsOverviewCard: View {
             overviewCell(title: "日均估算", value: "\(dailyAverage) 次")
         }
         .padding(.vertical, 14)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -647,10 +641,10 @@ private struct StatsOverviewCard: View {
         VStack(spacing: 4) {
             Text(title)
                 .font(.system(size: 11))
-                .foregroundStyle(PlayerStyle.muted)
+                .foregroundStyle(Color.secondary)
             Text(value)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }
@@ -672,7 +666,7 @@ private struct StatsCountBucketsCard: View {
             }
         }
         .padding(.vertical, 14)
-        .background(PlayerStyle.surface)
+        .background(Color.primary.opacity(0.07))
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 
@@ -680,10 +674,10 @@ private struct StatsCountBucketsCard: View {
         VStack(spacing: 4) {
             Text(title)
                 .font(.system(size: 11))
-                .foregroundStyle(PlayerStyle.muted)
+                .foregroundStyle(Color.secondary)
             Text(value)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
         }
         .frame(maxWidth: .infinity)
     }
@@ -697,19 +691,19 @@ private struct StatsArtistRow: View {
         HStack(spacing: 12) {
             Text("\(rank)")
                 .font(.headline.monospacedDigit())
-                .foregroundStyle(rank <= 3 ? .white : PlayerStyle.muted)
+                .foregroundStyle(rank <= 3 ? Color.primary : Color.secondary)
                 .frame(width: 24)
             Text(row.name)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text("\(row.count) 次")
                 .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(PlayerStyle.surface)
+                .background(Color.primary.opacity(0.07))
                 .clipShape(Capsule())
         }
         .padding(.horizontal, 12)
