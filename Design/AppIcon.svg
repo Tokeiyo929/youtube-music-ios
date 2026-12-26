@@ -1,0 +1,41 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="dark" x1=".25" y1="0" x2=".75" y2="1">
+      <stop stop-color="#231e32"/><stop offset=".61" stop-color="#100d1b"/><stop offset="1" stop-color="#0d0b13"/>
+    </linearGradient>
+    <radialGradient id="light"><stop stop-color="#ff1a39" stop-opacity=".22"/><stop offset="1" stop-color="#c10767" stop-opacity="0"/></radialGradient>
+
+    <linearGradient id="bass" x1=".1" y1="0" x2=".9" y2="1">
+      <stop stop-color="#ffda82"/><stop offset=".46" stop-color="#ffa057"/><stop offset="1" stop-color="#ff5a43"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2=".95" y2="1">
+      <stop stop-color="#ffbe6b"/><stop offset=".23" stop-color="#ff8547"/><stop offset=".57" stop-color="#ff5144"/><stop offset="1" stop-color="#ff2459"/>
+    </linearGradient>
+    <linearGradient id="arm" gradientUnits="userSpaceOnUse" x1="473" y1="185" x2="836" y2="623">
+      <stop stop-color="#ffad63"/><stop offset=".33" stop-color="#ff603e"/><stop offset=".75" stop-color="#ff3251"/><stop offset="1" stop-color="#e91665"/>
+    </linearGradient>
+    <linearGradient id="stem" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#982041"/><stop offset=".26" stop-color="#ba0953"/><stop offset=".67" stop-color="#ff3154"/><stop offset="1" stop-color="#b0054d"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="469" y1="775" x2="867" y2="525">
+      <stop stop-color="#ff2bcb"/><stop offset=".23" stop-color="#ff2385"/><stop offset=".56" stop-color="#ff2362"/><stop offset=".84" stop-color="#d90d4e"/><stop offset="1" stop-color="#9c0946"/>
+    </linearGradient>
+    <linearGradient id="shine" x1=".2" y1="0" x2=".55" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".45"/><stop offset=".2" stop-color="#fff" stop-opacity=".025"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".18"/>
+    </linearGradient>
+    <path id="edge" d="M446 292C446 210 514 175 575 220L862 435C920 477 920 547 862 589L575 804C514 849 446 814 446 732V292ZM573 418V606Q573 629 592 615L714 524Q730 512 714 500L592 409Q573 395 573 418Z" fill-rule="evenodd" clip-rule="evenodd"/>
+    <clipPath id="play"><use xlink:href="#edge" clip-rule="evenodd"/></clipPath>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#dark)"/>
+  <ellipse cx="506" cy="565" rx="485" ry="480" fill="url(#light)"/>
+  <g stroke="url(#shine)" stroke-width="3">
+    <rect x="120" y="398" width="118" height="228" rx="59" fill="url(#bass)"/>
+    <rect x="283" y="276" width="118" height="472" rx="59" fill="url(#mid)"/>
+  </g>
+  <use xlink:href="#edge" fill="url(#stem)"/>
+  <g clip-path="url(#play)">
+    <path d="M404 745V868H850L937 605V399L862 435L687 478L572 578L592 615C519 670 445 727 467 795L419 829L404 745Z" fill="url(#fold)"/>
+    <path d="M428 431V160H582L955 414V590L862 589C904 521 811 456 714 500L592 409C523 357 446 346 446 431Z" fill="url(#arm)"/>
+  </g>
+  <use xlink:href="#edge" fill="none" stroke="url(#shine)" stroke-width="3"/>
+</svg>
