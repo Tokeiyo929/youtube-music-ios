@@ -77,15 +77,12 @@ struct MusicHomeView: View {
             }
     }
 
-    /// feat 117 分栏详情列: the selected tab's content view, reused
-    /// verbatim from the TabView legs — the mini player rides this column
-    /// only, so the sidebar stays full height.
-    private var detailPane: some View {
+    @ViewBuilder
+    private func tabContent(_ tab: MusicTab) -> some View {
         Group {
-            switch player.selectedTab {
-            case .home: HomeFeedView()
-            case .search: MusicSearchView()
+            switch tab {
             case .library: LibraryView()
+            case .search: MusicSearchView()
             }
         }
         .safeAreaInset(edge: .bottom) { miniPlayer }
@@ -103,26 +100,17 @@ struct MusicHomeView: View {
                 // 栏, 零变化。
                 HStack(spacing: 0) {
                     SplitSidebarColumn(player: player)
-                    detailPane
+                    tabContent(player.selectedTab)
                 }
                 .allowsHitTesting(!player.isPlayerPresented)
                 .accessibilityHidden(player.isPlayerPresented)
             } else {
                 TabView(selection: $player.selectedTab) {
-                    HomeFeedView()
-                        .safeAreaInset(edge: .bottom) { miniPlayer }
-                        .tag(MusicTab.home)
-                        .tabItem { Label("首页", systemImage: "house.fill") }
-
-                    MusicSearchView()
-                        .safeAreaInset(edge: .bottom) { miniPlayer }
-                        .tag(MusicTab.search)
-                        .tabItem { Label("搜索", systemImage: "magnifyingglass") }
-
-                    LibraryView()
-                        .safeAreaInset(edge: .bottom) { miniPlayer }
-                        .tag(MusicTab.library)
-                        .tabItem { Label("曲库", systemImage: "bookmark") }
+                    ForEach(SplitSidebar.items, id: \.tab) { item in
+                        tabContent(item.tab)
+                            .tag(item.tab)
+                            .tabItem { Label(item.title, systemImage: item.icon) }
+                    }
                 }
                 .allowsHitTesting(!player.isPlayerPresented)
                 .accessibilityHidden(player.isPlayerPresented)

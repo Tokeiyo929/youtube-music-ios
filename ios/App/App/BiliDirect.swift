@@ -873,28 +873,6 @@ enum BiliRelated {
         }
     }
 
-    static func decodeMusicRanking(_ data: Data) -> [BiliRelatedRow]? {
-        struct Entry: Decodable {
-            let archive: Archive?
-            init(from decoder: Decoder) { archive = try? Archive(from: decoder) }
-        }
-        struct Payload: Decodable {
-            struct Body: Decodable { let list: [Entry] }
-            let code: Int
-            let data: Body?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.code == 0, let list = payload.data?.list else { return nil }
-        var seen = Set<String>()
-        return list.compactMap { entry in
-            guard let archive = entry.archive, let item = archive.item,
-                  !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  item.durationSeconds > 0, let cid = archive.playbackCID,
-                  seen.insert(item.bvid).inserted else { return nil }
-            return BiliRelatedRow(item: item, cid: cid)
-        }
-    }
-
     static func decodeArchives(_ data: Data) -> [Archive]? {
         struct Payload: Decodable {
             let code: Int
@@ -1489,17 +1467,6 @@ final class BiliDirectClient {
             }
             page += 1
         }
-    }
-
-    func musicRanking() async throws -> [BiliRelatedRow] {
-        let url = URL(string: "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all")!
-        let req = request(url: url, referer: "https://www.bilibili.com/v/popular/rank/all")
-        let (data, response) = try await fetch(req)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let rows = BiliRelated.decodeMusicRanking(data), !rows.isEmpty else {
-            throw BiliDirectError.badRelatedResponse
-        }
-        return Array(rows.prefix(50))
     }
 
     /// 相关推荐：x/web-interface/archive/related。免签名游客可达，

@@ -54,16 +54,6 @@ struct MusicLibrary {
         songs[index] = part.asVideo
     }
 
-    func randomSongs(avoidingFirst previous: String?, limit: Int = 30) -> [DemoTrack] {
-        guard limit > 0 else { return [] }
-        var rows = songs.filter { $0.hasPlaybackSource && !$0.bvid.isEmpty }
-        rows.shuffle()
-        if rows.count > 1, rows.first?.bvid == previous {
-            rows.swapAt(0, 1)
-        }
-        return Array(rows.prefix(limit))
-    }
-
     func downloadedSong(_ bvid: String, cached: Set<UInt64>) -> DemoTrack? {
         if let song = track(bvid), cached.contains(song.cid) { return song }
         for cid in cached.sorted() {

@@ -126,7 +126,7 @@ final class MusicPlayerModel {
     }
 
     var lyricsFace: [LyricLine] { track.lyrics.isEmpty ? subtitles.lyrics : track.lyrics }
-    var selectedTab: MusicTab = .home
+    var selectedTab: MusicTab = .library
     var isPlayerPresented = false
     /// 搜索页在选中时消费话题词，即使播放器展开前已经停在搜索页。
     var pendingSearchSeed: String?
@@ -137,10 +137,6 @@ final class MusicPlayerModel {
         selectedTab = tab
     }
 
-    var isLibraryPresented: Bool {
-        get { selectedTab == .library }
-        set { if newValue { showTab(.library) } else if selectedTab == .library { showTab(.home) } }
-    }
     #if DEBUG
     var isPlaylistDetailHarnessPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.fixturePlaylist.id }
@@ -566,7 +562,7 @@ final class MusicPlayerModel {
 
     var isSearchPresented: Bool {
         get { selectedTab == .search }
-        set { if newValue { showTab(.search) } else if selectedTab == .search { showTab(.home) } }
+        set { if newValue { showTab(.search) } else if selectedTab == .search { showTab(.library) } }
     }
 
 
@@ -2285,9 +2281,7 @@ final class MusicPlayerModel {
         }
     }
 
-    /// 歌单路由的执行端：名不在存储里（被删/旧桥残留）note 降级，不
-    /// 起播也不脑补空队列。feat 153 的 Speed dial 瓦片也走这一入口——
-    /// UI 侧（HomeFeedView）与快捷指令同源，不另起派生队列。
+    /// 已删除的歌单快捷指令不应改动现有队列。
     func playShortcutPlaylist(_ name: String) async {
         guard LocalPlaylistStore.playlists().contains(where: { $0.name == name }) else {
             note("shortcut playlist missing: \(name)")
@@ -2408,57 +2402,6 @@ final class MusicPlayerModel {
     #if DEBUG
     var harnessQueueSearchHits: [BiliSearchItem]?
     #endif
-
-    private(set) var homeLibrary: [DemoTrack] = []
-    private(set) var homeTrending: [DemoTrack] = []
-    private(set) var homeTrendingFailed = false
-    private var homeLibrarySize = -1
-    private var trendingLoadedAt: Date?
-    private var trendingRequest = UUID()
-
-    func reshuffleHomeLibrary() {
-        homeLibrary = library.randomSongs(avoidingFirst: homeLibrary.first?.bvid)
-        homeLibrarySize = libraryTracks.count
-    }
-
-    func loadHomeFeed(refresh: Bool = false) async {
-        if refresh || homeLibrarySize != libraryTracks.count || homeLibrary.isEmpty {
-            reshuffleHomeLibrary()
-        }
-        if !refresh, let date = trendingLoadedAt, Date().timeIntervalSince(date) < 3600 { return }
-        await reloadHomeTrending()
-    }
-
-    func reloadHomeTrending() async {
-        let id = UUID()
-        trendingRequest = id
-        homeTrendingFailed = false
-        let rows = await fetchHomeTrending()
-        guard profileActive, !Task.isCancelled, trendingRequest == id else { return }
-        guard !rows.isEmpty else {
-            homeTrendingFailed = true
-            return
-        }
-        homeTrending = rows
-        trendingLoadedAt = Date()
-    }
-
-    private func fetchHomeTrending() async -> [DemoTrack] {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-autoSmoke") {
-            let titles = ["沿海公路", "晚风电台", "落日以前", "轻雨", "夏末来信", "山间漫步", "蓝色清晨", "城市夜航"]
-            return titles.enumerated().map { index, title in
-                let item = BiliSearchItem(bvid: "BVhome\(index)", title: title,
-                                          author: "测试歌手 \(index + 1)", durationSeconds: 210,
-                                          pic: URL(fileURLWithPath: "/fixture/home-\(index)"), play: 0)
-                return Self.searchTrack(item, cid: UInt64(index + 1)).asVideo
-            }
-        }
-        if ProcessInfo.processInfo.arguments.contains("-autoTest") { return [] }
-        #endif
-        let rows = (try? await BiliDirectClient.shared.musicRanking()) ?? []
-        return rows.map { Self.searchTrack($0.item, cid: $0.cid).asVideo }
-    }
 
     var supermixRolls = 0
 
@@ -4875,17 +4818,6 @@ final class MusicPlayerModel {
     // MARK: - Smoke fixtures
 
     private var libraryBeforeFixture: [DemoTrack]?
-
-    func harnessSeedHomeLibrary() {
-        if libraryBeforeFixture == nil { libraryBeforeFixture = library.parts }
-        let rows = ["山海之间", "橘色天空", "旧唱片", "夜班车"].enumerated().map { index, title in
-            let item = BiliSearchItem(bvid: "BVlocal\(index)", title: title,
-                                      author: "本地歌手 \(index + 1)", durationSeconds: 180,
-                                      pic: URL(fileURLWithPath: "/fixture/local-\(index)"), play: 0)
-            return Self.searchTrack(item, cid: UInt64(index + 11))
-        }
-        setLibrary(rows, persist: false)
-    }
 
     func smokePauseForResume(_ trigger: PlaybackState.ResumeTrigger) {
         playbackState.play()

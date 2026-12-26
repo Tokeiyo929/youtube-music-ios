@@ -34,7 +34,12 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.plain)
-            .background(alignment: .top) { MusicTabBackground() }
+            .background(alignment: .top) {
+                LinearGradient(colors: [.pink.opacity(0.12), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 310)
+                    .ignoresSafeArea(edges: .top)
+            }
             .navigationTitle("曲库")
             .navigationBarTitleDisplayMode(.inline)
         }

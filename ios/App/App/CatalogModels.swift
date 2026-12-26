@@ -1,13 +1,8 @@
 import Foundation
 
-/// feat 117 从 MusicPlayerModel.swift 迁来: root navigation tabs
-/// (YTM's bottom tab bar: 首页/搜索/曲库). The old library/search sheets
-/// became tabs; the original presenting flags survive as computed bridges
-/// so the smoke harness, menus, quick actions and widget commands keep
-/// driving the same flags untouched. Foundation-only, so the split
-/// sidebar's item list rides the core pin-test layer.
-enum MusicTab: Hashable {
-    case home, search, library
+/// 曲库是默认入口，搜索也可由快捷操作直接打开。
+enum MusicTab: Hashable, CaseIterable {
+    case library, search
 }
 
 /// feat 117 iPad 分栏壳: regular 横向宽度把底部 tab 栏换成左侧侧栏——
@@ -24,9 +19,8 @@ enum SplitSidebar {
 
     /// 侧栏行清单, 顺序与底部 tab 栏一致。
     static let items: [Item] = [
-        Item(tab: .home, title: "首页", icon: "house.fill"),
-        Item(tab: .search, title: "搜索", icon: "magnifyingglass"),
         Item(tab: .library, title: "曲库", icon: "bookmark"),
+        Item(tab: .search, title: "搜索", icon: "magnifyingglass"),
     ]
 }
 

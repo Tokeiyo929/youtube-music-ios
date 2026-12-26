@@ -32,9 +32,7 @@
 
 ## 播放器与队列
 
-[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 将播放器放在根导航之上，首页、搜索和曲库保留各自的页面状态。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。竖屏时进度、播放控件、队列和歌词入口固定在底部。手机横屏空间足够时，左侧显示封面或视频以及队列和歌词入口，右侧独立滚动详情，进度与播放控件固定。宽屏平板可在右侧常驻队列。迷你播放器、主播放器和全屏视频共用播放按钮，失败时可直接重新连接。放大封面和全屏视频共用一个呈现入口。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。字幕始终排在控制栏上方。播放菜单保留当前会话的操作，长期偏好在播放设置中调整。
-
-首页只显示曲库随机和网络热门。曲库从可播放的视频中随机取最多 30 首，换一批会更换首曲。网络热门按 B 站音乐区榜单顺序取前 50 个可播放视频，按 BV 号去重。返回首页时一小时内复用榜单，下拉刷新同时重排曲库和重载榜单。请求失败保留上次结果，支持单独重试。浏览和刷新不改播放队列，点歌或播放全部时才将当前列表交给播放器。
+[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 将播放器放在根导航之上，默认进入曲库。iPhone 底栏和 iPad 侧栏共用曲库、搜索两个入口，收起播放器后回到原标签页。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。竖屏时进度、播放控件、队列和歌词入口固定在底部。手机横屏空间足够时，左侧显示封面或视频以及队列和歌词入口，右侧独立滚动详情，进度与播放控件固定。宽屏平板可在右侧常驻队列。迷你播放器、主播放器和全屏视频共用播放按钮，失败时可直接重新连接。放大封面和全屏视频共用一个呈现入口。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。字幕始终排在控制栏上方。播放菜单保留当前会话的操作，长期偏好在播放设置中调整。
 
 队列浏览时，当前播放行位于列表顶部。滚出视野后可点“回到当前”，切歌时自动回到顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。[PlaybackQueue.swift](../ios/App/App/PlaybackQueue.swift) 管理曲目、队列行 ID 和播放顺序。随机播放下拖动只改变播放顺序，去重时优先保留当前行，其余曲目保留播放顺序中第一次出现的分 P。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。长按非当前行进入多选，批量操作按队列行 ID 取出实际播放顺序中的曲目。从搜索进入多选时保留搜索词、筛选条件和结果，退出多选时保持键盘收起。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
@@ -50,7 +48,7 @@
 
 整条视频作为一行加入播放队列。正常顺序播放时，当前分 P 自然结束后在同一行继续下一 P，直到视频结束再切歌。手动指定的分 P 列表和缓存队列沿用自己的顺序。歌单按 BVID 去重，旧版 `bvid#cid=…` 引用中的 cid 可在本机没有曲库数据时用于播放。旧歌单读取时合并显示，移除视频会移除该视频的全部旧引用，撤销可恢复原顺序。[InnerTune OnlinePlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/OnlinePlaylistScreen.kt) · [InnerTune LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 
-合集和分 P 使用同一套列表。点当前行切换播放或暂停，点其他行保留页面。批量播放、入队、缓存和保存歌单使用当前排序。每集保留自己的视频 ID、cid 和已知页序。分节只记录在整张列表中的位置，同一 BV 下的不同集不会互相覆盖。历史和首页最近播放按视频保留最后播放的 cid，旧记录没有 cid 时沿用曲库中首个匹配项。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+合集和分 P 使用同一套列表。点当前行切换播放或暂停，点其他行保留页面。批量播放、入队、缓存和保存歌单使用当前排序。每集保留自己的视频 ID、cid 和已知页序。分节只记录在整张列表中的位置，同一 BV 下的不同集不会互相覆盖。历史按视频保留最后播放的 cid，旧记录没有 cid 时沿用曲库中首个匹配项。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
 当前曲目按缓冲、播放、暂停和失败显示不同状态。歌单和队列支持按曲目标题搜索和排序。[InnerTune PlayingIndicator.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/PlayingIndicator.kt)
 
@@ -70,7 +68,7 @@
 
 播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。A-B 循环、单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
 
-首页、歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、收藏夹和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏、下载和链接操作。队列当前行另可复制进度链接。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
+歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、收藏夹和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏、下载和链接操作。队列当前行另可复制进度链接。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
 
 展开播放器时按当前视频加载资料，收起再展开会复用已有分 P 清单。视频详情缺失时分开取统计与分 P，统计失败时仍可打开分 P 歌单。[InnerTune PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt)
 

@@ -62,7 +62,6 @@
 		AA0000CC00000000000000CF2 /* PlaybackControlIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */; };
 		AA0000CC00000000000000CF3 /* PlaybackControlIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */; };
 		AA0000DD00000000000000DDB /* QuickActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000DD00000000000000DDA /* QuickActions.swift */; };
-	99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99FEED00000000000000FEE9 /* HomeFeedView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -147,7 +146,6 @@
 		AA0000CC00000000000000CCD /* WidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000CC00000000000000CF1 /* PlaybackControlIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackControlIntent.swift; sourceTree = "<group>"; };
 		AA0000DD00000000000000DDA /* QuickActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickActions.swift; sourceTree = "<group>"; };
-	99FEED00000000000000FEE9 /* HomeFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeFeedView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -198,7 +196,6 @@
 				AACC01000000000000000009 /* LibraryView.swift */,
 				AACC0100000000000000000E /* LibraryCollections.swift */,
 				AACC0100000000000000000F /* PlaylistViews.swift */,
-				99FEED00000000000000FEE9 /* HomeFeedView.swift */,
 				AACC01000000000000000008 /* MusicSearchView.swift */,
 				45CA48EF6694446F8DDAD711 /* SelectableTrackRow.swift */,
 				BD42935E8DB35696B13A69C1 /* PlaylistPicker.swift */,
@@ -356,7 +353,6 @@
 				AACC02000000000000000009 /* LibraryView.swift in Sources */,
 				AACC0200000000000000000E /* LibraryCollections.swift in Sources */,
 				AACC0200000000000000000F /* PlaylistViews.swift in Sources */,
-				99FEED00000000000000FEEA /* HomeFeedView.swift in Sources */,
 				AACC02000000000000000008 /* MusicSearchView.swift in Sources */,
 				45CA48EF6694446F8DDAD712 /* SelectableTrackRow.swift in Sources */,
 				BD42935E8DB35696B13A69C2 /* PlaylistPicker.swift in Sources */,

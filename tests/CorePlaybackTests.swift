@@ -176,7 +176,6 @@ struct CorePlaybackTests {
         versionFilterChecks()
         queueStoreChecks()
         dailyMixChecks()
-        homeFeedChecks()
         supermixChecks()
         m3uChecks()
         m3uImportChecks()
@@ -6314,39 +6313,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
     }
 
-    static func homeFeedChecks() {
-        func song(_ id: String, _ cid: UInt64 = 1) -> DemoTrack {
-            let sample = DemoTrack.bilibiliSample
-            return DemoTrack(title: id, artist: "", artworkURL: sample.artworkURL, lyrics: [],
-                             bilibiliURL: sample.bilibiliURL, bvid: id, cid: cid, duration: 60,
-                             version: "", lyricsTranslation: [])
-        }
-        var library = MusicLibrary()
-        precondition(library.randomSongs(avoidingFirst: nil).isEmpty)
-        library.remember([song("a"), song("a", 2), song("broken", 0)], recent: [:])
-        precondition(library.randomSongs(avoidingFirst: "a").map(\.bvid) == ["a"])
-        library.remember([song("b"), song("c")], recent: [:])
-        let picks = library.randomSongs(avoidingFirst: "a")
-        precondition(picks.count == 3 && picks.first?.bvid != "a")
-        precondition(Set(picks.map(\.bvid)) == ["a", "b", "c"])
-        precondition(picks.allSatisfy { $0.continuesVideo == true })
-        precondition(library.randomSongs(avoidingFirst: nil, limit: 1).count == 1)
-        let ranking = """
-        {"code":0,"data":{"list":[
-          {"bvid":"BV2","title":"Live","duration":30,"cid":"42","owner":{"name":"Singer"}},
-          {"bvid":"BV2","title":"Duplicate","duration":50,"cid":8},
-          null,{"duration":"bad"},{"bvid":"BV3","title":"No CID","duration":60},
-          {"bvid":"BV4","title":" ","duration":60,"cid":4},
-          {"bvid":"BV1","title":"Cover","duration":60,"cid":3,"stat":{"view":999}}
-        ]}}
-        """
-        let rows = BiliRelated.decodeMusicRanking(Data(ranking.utf8)) ?? []
-        precondition(rows.map { $0.item.bvid } == ["BV2", "BV1"])
-        precondition(rows.map(\.cid) == [42, 3] && rows.first?.item.author == "Singer")
-        precondition(BiliRelated.decodeMusicRanking(Data(#"{"code":-412,"data":{"list":[]}}"#.utf8)) == nil)
-        precondition(BiliRelated.decodeMusicRanking(Data(#"{"code":0,"data":{}}"#.utf8)) == nil)
-    }
-
     /// Supermix (PlaybackState.supermix): the pool is liked ∪ counted ∪
     /// recent ∪ related (related-only material with no local signal
     /// enters — dailyMix would score it out), the same seed replays the
@@ -8642,16 +8608,10 @@ struct CorePlaybackTests {
     /// and MusicTab stays Hashable because TabView's selection binding
     /// and the sidebar's ForEach id both key on it.
     static func splitSidebarChecks() {
-        precondition(SplitSidebar.items.count == 3,
-                     "the sidebar carries exactly the three root tabs")
-        precondition(SplitSidebar.items.map(\.tab) == [.home, .search, .library],
-                     "sidebar rows keep the tab bar's order: home, search, library")
-        precondition(SplitSidebar.items.map(\.title) == ["首页", "搜索", "曲库"],
-                     "sidebar titles match the tab bar labels verbatim")
-        precondition(SplitSidebar.items.map(\.icon) == ["house.fill", "magnifyingglass", "bookmark"],
-                     "sidebar glyphs match the tab bar icons verbatim")
-        precondition(Set([MusicTab.home, .search, .library]).count == 3,
-                     "MusicTab stays Hashable and distinct for selection keys")
+        precondition(MusicTab.allCases == [.library, .search])
+        precondition(SplitSidebar.items.map(\.tab) == MusicTab.allCases)
+        precondition(SplitSidebar.items.map(\.title) == ["曲库", "搜索"])
+        precondition(SplitSidebar.items.map(\.icon) == ["bookmark", "magnifyingglass"])
     }
 
     /// feat 120 锁屏/灵动岛播控: the ActivityCommand wire parse — same
