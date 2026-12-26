@@ -91,6 +91,35 @@ extension MusicService {
         return progressiveSource(fallback)
     }
 
+    /// A manual switch gives MP4 and DASH separate time budgets. Reuse
+    /// the audio response's video URLs when it already has the desired tier.
+    func videoCandidate(for track: DemoTrack, progressive: Bool, existing: BilibiliStream?,
+                        videoQuality: Int?, audioQuality: Int?) async -> PlaybackSource? {
+        await StreamProxyServer.shared.start()
+        guard !Task.isCancelled else { return nil }
+        if progressive {
+            guard let mp4 = await BiliDirectClient.shared.playbackStream(
+                bvid: track.bvid, cid: track.cid, video: true, videoQuality: nil, audioQuality: nil,
+                progressiveFirst: true, progressiveOnly: true, note: { _ in }),
+                  !Task.isCancelled else { return nil }
+            return progressiveSource(mp4)
+        }
+        let stream: BilibiliStream
+        if let existing, !existing.isMuxed, existing.videoURL != nil,
+           videoQuality == nil || videoQuality == existing.qualityID,
+           audioQuality == nil || audioQuality == existing.audioQualityID {
+            stream = existing
+        } else {
+            guard let resolved = await resolveStream(bvid: track.bvid, cid: track.cid,
+                preferredVideoID: videoQuality, preferredAudioID: audioQuality, replacingMuxed: true),
+                  !Task.isCancelled else { return nil }
+            stream = resolved
+        }
+        if stream.isMuxed { return progressiveSource(stream) }
+        guard let item = await makeVideoItem(from: stream) else { return nil }
+        return PlaybackSource(item: item, stream: stream, backups: [])
+    }
+
     private func progressiveSource(_ stream: BilibiliStream) -> PlaybackSource? {
         guard let url = stream.videoURL, stream.isMuxed else { return nil }
         return PlaybackSource(item: mediaItem(for: url), stream: stream,
@@ -102,6 +131,7 @@ extension MusicService {
     }
 
     private func mediaAsset(for remote: URL, dashAudio: Bool = false) -> AVURLAsset {
+        if remote.isFileURL { return AVURLAsset(url: remote) }
         if let local = StreamProxyServer.shared.proxyURL(for: remote, dashAudio: dashAudio) { return AVURLAsset(url: local) }
         let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": StreamProxyServer.injectedHeaders]
         return AVURLAsset(url: remote, options: options)
@@ -111,12 +141,17 @@ extension MusicService {
         for url in urls {
             guard !Task.isCancelled else { return nil }
             let asset = mediaAsset(for: url, dashAudio: type == .audio)
-            if let track = try? await asset.loadTracks(withMediaType: type).first { return (asset, track) }
+            let track = await withTaskCancellationHandler {
+                try? await asset.loadTracks(withMediaType: type).first
+            } onCancel: {
+                asset.cancelLoading()
+            }
+            if let track { return (asset, track) }
         }
         return nil
     }
 
-    private func makeVideoItem(from stream: BilibiliStream) async -> AVPlayerItem? {
+    func makeVideoItem(from stream: BilibiliStream) async -> AVPlayerItem? {
         guard let video = stream.videoURL else { return nil }
         guard let audio = stream.audioURL else { return nil }
         do {

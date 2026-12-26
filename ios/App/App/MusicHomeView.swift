@@ -380,9 +380,13 @@ struct MusicHomeView: View {
     private var modePicker: some View {
         HStack(spacing: 2) {
             ForEach(MusicPlayerModel.PlaybackMode.allCases) { mode in
+                let pending = mode == .video && player.isPreparingVideo
                 let selected = player.mode == mode
                 Button { player.setPlaybackMode(mode) } label: {
-                    Text(mode == .audio ? "音频" : "视频")
+                    HStack(spacing: 4) {
+                        if pending { ProgressView().controlSize(.mini).tint(.white) }
+                        Text(mode == .audio ? "音频" : "视频")
+                    }
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -393,7 +397,8 @@ struct MusicHomeView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(mode == .audio ? "音频模式" : "视频模式")
+                .accessibilityLabel(pending ? "正在加载视频" : (mode == .audio ? "音频模式" : "视频模式"))
+                .accessibilityHint(player.isPreparingVideo && mode == .audio ? "取消视频加载" : "")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
