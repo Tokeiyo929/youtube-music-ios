@@ -1,5 +1,14 @@
 import SwiftUI
 
+struct MusicTabBackground: View {
+    var body: some View {
+        LinearGradient(colors: [.pink.opacity(0.12), .clear],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: 310)
+            .ignoresSafeArea(edges: .top)
+    }
+}
+
 struct HomeFeedView: View {
     @Environment(MusicPlayerModel.self) private var player
     var body: some View {
@@ -11,12 +20,7 @@ struct HomeFeedView: View {
                 }
                 .padding(.bottom, 24)
             }
-            .background(alignment: .top) {
-                LinearGradient(colors: [.pink.opacity(0.12), .clear],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 310)
-                    .ignoresSafeArea(edges: .top)
-            }
+            .background(alignment: .top) { MusicTabBackground() }
             .navigationTitle("首页")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
