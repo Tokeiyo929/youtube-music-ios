@@ -7,7 +7,7 @@ import Combine
 import Network
 
 enum PlayerSheet: Identifiable {
-    case queue, lyrics, cache, recap, diagnostics, preferences, account, about
+    case queue, lyrics, cache, diagnostics, preferences, account
     case history, liked, favorites, stats
     #if DEBUG
     case fixturePlaylist
@@ -27,11 +27,9 @@ enum PlayerSheet: Identifiable {
         case .queue: "queue"
         case .lyrics: "lyrics"
         case .cache: "cache"
-        case .recap: "recap"
         case .diagnostics: "diagnostics"
         case .preferences: "preferences"
         case .account: "account"
-        case .about: "about"
         case .history: "history"
         case .liked: "liked"
         case .favorites: "favorites"
@@ -108,13 +106,6 @@ final class MusicPlayerModel {
         set { setSheet(.account, isPresented: newValue) }
     }
 
-    /// 片5 (关于页): same model-side sheet contract as the account page —
-    /// 播放设置入口置旗,smoke probe 直接呈现同一面。
-    var isAboutPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.about.id }
-        set { setSheet(.about, isPresented: newValue) }
-    }
-
     /// feat 177 (扫码登录): AccountView 内部把 QR 页推上导航栈的旗 —
     /// 人点「扫码登录」入口和 smoke probe 走同一条 navigationDestination
     /// 呈现路径 (sheet-in-sheet 推进, 非独立 sheet, 不进 presentedSheet)。
@@ -122,7 +113,7 @@ final class MusicPlayerModel {
 
     var shouldLoadSubtitles: Bool {
         guard track.bvid != "0", track.cid != 0 else { return false }
-        return (mode == .video && isSubtitlesOn) || (track.lyrics.isEmpty && presentedSheet?.id == PlayerSheet.lyrics.id)
+        return track.lyrics.isEmpty && presentedSheet?.id == PlayerSheet.lyrics.id
     }
 
     var lyricsFace: [LyricLine] { track.lyrics.isEmpty ? subtitles.lyrics : track.lyrics }
@@ -154,7 +145,6 @@ final class MusicPlayerModel {
 
 
     let subtitles = SubtitleSession()
-    private(set) var isSubtitlesOn = UserDefaults.standard.object(forKey: "subtitle_cc_on") as? Bool ?? true
 
     /// CC 双语要求清单 ≥2 行;LRC 回退面没有语言清单,译文直注在
     /// translations 上,非空即视为双面可开。
@@ -1280,13 +1270,6 @@ final class MusicPlayerModel {
         presentedSheet = .season(season)
     }
 
-    func copyTrackLink(_ url: URL, at seconds: Double? = nil) {
-        let link = TrackLink.timeStamped(url, at: seconds)
-        UIPasteboard.general.string = link.absoluteString
-        note("track link copied: \(link)")
-        showAppendToast("链接已复制")
-    }
-
     var queuePlaybackOrder: [Int] { playbackOrder.indices }
 
     func queueIndex(for id: UUID) -> Int? { queueRowIDs.firstIndex(of: id) }
@@ -2147,17 +2130,6 @@ final class MusicPlayerModel {
         playlistEntries(playlistKeys(name))
     }
 
-    /// The season page's 复制链接 (feat 159): the outbound deep link
-    /// straight to the pasteboard with the copy toast — the artist
-    /// copy's sibling one host over. The anchor is one episode's bvid:
-    /// any member's view response folds back to the same ugc_season.
-    func copySeasonLink(_ bvid: String) {
-        let link = AppDeepLink.season(bvid)
-        UIPasteboard.general.string = link.absoluteString
-        note("season link copied: \(link)")
-        showAppendToast("链接已复制")
-    }
-
     /// One .m3u temp file per non-empty playlist (CacheView's 歌单备份
     /// section gains the interop export): the JSON backup is the app's
     /// own round-trip format, the m3u is the generic one any reader (VLC,
@@ -2652,16 +2624,6 @@ final class MusicPlayerModel {
         case .notLoggedIn: return PlaybackState.biliLoginHint
         case .rejected: return "删除失败 · 稍后再试"
         }
-    }
-
-    /// feat 57 CC 字幕开关: the settings drawer's chip writes through here,
-    /// persisted so the next launch keeps the choice. YTM shows captions by
-    /// default, so the initial value is on.
-    func setSubtitlesOn(_ value: Bool) {
-        guard value != isSubtitlesOn else { return }
-        isSubtitlesOn = value
-        UserDefaults.standard.set(value, forKey: "subtitle_cc_on")
-        note("subtitles \(value ? "on" : "off")")
     }
 
     /// feat 49 画面比例: the fullscreen controls' gravity chip writes
@@ -3292,27 +3254,6 @@ final class MusicPlayerModel {
                 advanceAfterTrack(fadeIn: fadeIn, allowRadio: false)
             }
         }
-    }
-
-    /// The lyrics font scale (YouTube Music's larger-lyrics setting):
-    /// persisted, and the LyricsView reads it live per render.
-    func setLyricScale(_ scale: Double) {
-        guard LyricScale.steps.contains(scale), lyricScale != scale else { return }
-        lyricScale = scale
-        LocalLyricScaleStore.save(scale)
-        note("lyric scale \(scale)")
-    }
-
-    /// The 外观 choice (YouTube Music's appearance setting): persisted, and
-    /// the home root reads it live per render — the @Observable model is
-    /// what re-tints the mounted player surface the moment it flips (the
-    /// @AppStorage-in-ViewModifier route proved inert: 30-scheme froze the
-    /// dark surface with the store already on light).
-    func setAppearance(_ option: LocalColorSchemeStore.Option) {
-        guard appearance != option else { return }
-        appearance = option
-        LocalColorSchemeStore.save(option)
-        note("appearance \(option.label)")
     }
 
     // MARK: 自动连播
@@ -7296,11 +7237,6 @@ extension MusicPlayerModel {
     var isCacheManagerPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.cache.id }
         set { setSheet(.cache, isPresented: newValue) }
-    }
-
-    var isRecapPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.recap.id }
-        set { setSheet(.recap, isPresented: newValue) }
     }
 
     var isNerdStatsPresented: Bool {

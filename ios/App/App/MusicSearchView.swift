@@ -633,23 +633,6 @@ struct SeasonDetailView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("完成") { dismiss() }
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                // feat 159 the season page's action menu: the 复制链接 is
-                // the anchor one episode's bvid — decode guarantees at
-                // least one playable row, so the empty case is the
-                // disabled surface, not a broken link.
-                Menu {
-                    Button {
-                        player.copySeasonLink(season.items.first?.item.bvid ?? "")
-                    } label: {
-                        Label("复制链接", systemImage: "link")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("合集操作")
-                .disabled(season.items.isEmpty)
-            }
         }
         .appColorScheme()
     }

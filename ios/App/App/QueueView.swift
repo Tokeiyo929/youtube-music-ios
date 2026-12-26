@@ -895,18 +895,6 @@ struct QueueRow: View {
             }
         }
         TrackMenuActions(track: item, context: .queue)
-        // 复制进度链接 (feat 97, YTM's copy link at current time): the
-        // playing row's clock rides the share link, so the recipient
-        // lands mid-song; the paused/bare clock keeps the plain link.
-        if isCurrent {
-            Button {
-                if isCurrentRow {
-                    player.copyTrackLink(item.bilibiliURL, at: player.livePlaybackSeconds)
-                }
-            } label: {
-                Label("复制进度链接", systemImage: "link.circle.fill")
-            }
-        }
         SleepTimerMenu()
         // 删除 (YouTube Music's History-page row removal): only the
         // 最近播放 host passes this in — the row drops out of the

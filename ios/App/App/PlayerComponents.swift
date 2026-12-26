@@ -5,7 +5,7 @@ import CoreImage.CIFilterBuiltins
 
 /// Two-layer color contract (feat 36): surface/muted/background are the
 /// BRAND-DARK layer, valid only on views with an explicit brand root
-/// (player page, LyricsView, RecapSheet, video layer). Sheet chrome uses
+/// (player page, LyricsView, video layer). Sheet chrome uses
 /// semantic colors instead — .primary/.secondary text, .quaternary
 /// fills, Color.primary.opacity fills — so preferredColorScheme can
 /// repaint those sheets in light mode.
@@ -341,31 +341,17 @@ struct SleepTimerLabel: View {
 }
 
 struct PlayerPreferencesView: View {
-    private enum Destination: String, Identifiable {
-        case cache, recap
-
-        var id: String { rawValue }
-    }
-
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     @State private var loudnessTarget = LocalLoudnessTargetStore.target()
-    @State private var destination: Destination?
 
     var body: some View {
         NavigationStack {
             Form {
                 playbackPreferences
                 networkPreferences
-                appearancePreferences
-                historyPreferences
-            }
-            .sheet(item: $destination) { destination in
-                switch destination {
-                case .cache:
-                    CacheView()
-                        .overlay(alignment: .bottom) { PlayerToast().padding(.bottom, 12) }
-                case .recap: RecapSheet()
+                Section {
+                    Button("账号") { player.isAccountPresented = true }
                 }
             }
             .navigationTitle("播放设置")
@@ -420,7 +406,7 @@ struct PlayerPreferencesView: View {
 
     private var networkPreferences: some View {
         @Bindable var player = player
-        return Section("网络与离线") {
+        return Section("网络") {
             Toggle("允许自动播放视频", isOn: Binding(
                 get: { player.isVideoPlaybackOn },
                 set: { player.setVideoPlayback($0) }
@@ -429,93 +415,6 @@ struct PlayerPreferencesView: View {
             // feat 243 低电量自动省流: 系统低电量与省流开关并联武装同一
             // 挂载门——只读行照真态, 不是开关 (状态由系统驱动)。
             LabeledContent("低电量自动省流", value: player.isLowPowerMode ? "开" : "关")
-            Toggle("仅 Wi-Fi 预缓存", isOn: $player.isPrecacheWifiOnly)
-            // feat 221 智能下载: 点赞把行排进离线暖身 (182 引擎), 关掉
-            // 则点赞停在收藏域。
-            Toggle("智能下载点赞歌曲", isOn: $player.isSmartDownloadsOn)
-            // feat 305 下载完成通知: post 静态门读同一存储, 关闭即刻静默。
-            Toggle("下载完成通知", isOn: Binding(
-                get: { player.isDownloadNotifyOn },
-                set: { player.setDownloadNotify($0) }
-            ))
-            LabeledContent("已缓存", value: StreamCache.formattedSize(player.cacheBytesUsed))
-            Button("管理缓存") { destination = .cache }
-        }
-    }
-
-    private var appearancePreferences: some View {
-        Section("显示") {
-            Toggle("字幕", isOn: Binding(
-                get: { player.isSubtitlesOn },
-                set: { player.setSubtitlesOn($0) }
-            ))
-            // feat 209: CC 字幕语言——清单 >1 行才露面(单语言视频没有
-            // 选择可言); 空串 tag = 跟随默认(zh 族优先), 选择持久化进
-            // LocalSubtitleLanguageStore 并强制重载清单重新挑选。
-            if player.subtitles.languages.count > 1 {
-                Picker("字幕语言", selection: Binding(
-                    get: { player.subtitles.pickerLanguage },
-                    set: { lan in Task { await player.setSubtitleLanguage(lan) } }
-                )) {
-                    Text("跟随默认").tag("")
-                    ForEach(player.subtitles.languages) { row in
-                        Text(row.lanDoc.isEmpty ? row.lan : row.lanDoc).tag(row.lan)
-                    }
-                }
-            }
-            // feat 112: 账号页入口——置旗走独立 sheet(同 smoke probe 的
-            // 呈现路径),不用 NavigationLink 嵌套栈。
-            Button("账号") { player.isAccountPresented = true }
-            // 片5: 关于页入口——同账号页的独立 sheet 旗,smoke probe
-            // 走同一条呈现路径。
-            Button("关于") { player.isAboutPresented = true }
-            Picker("歌词字号", selection: Binding(
-                get: { player.lyricScale },
-                set: { player.setLyricScale($0) }
-            )) {
-                ForEach(LyricScale.steps, id: \.self) { scale in
-                    Text(LyricScale.label(for: scale)).tag(scale)
-                }
-            }
-            Picker("外观", selection: Binding(
-                get: { player.appearance },
-                set: { player.setAppearance($0) }
-            )) {
-                ForEach(LocalColorSchemeStore.Option.allCases, id: \.self) { option in
-                    Text(option.label).tag(option)
-                }
-            }
-        }
-    }
-
-    private var historyPreferences: some View {
-        Section("播放记录") {
-            // feat 286 清除播放历史二次确认: 菜单项只挂起闸, 真清理在
-            // 确认键触发 (284 范式, 与曲库历史页菜单共用一把闸)。
-            Button("清除最近播放", role: .destructive) { player.beginHistoryClear() }
-            Button("查看我的回顾") { destination = .recap }
-            LabeledContent("累计播放", value: "\(player.listenStatsTotal) 次")
-            LabeledContent("最近 7 天收听", value: "\(player.listenStatsActiveDays(window: 7)) 天")
-            ForEach(player.listenStatsTop, id: \.bvid) { entry in
-                LabeledContent(player.historyTrack(bvid: entry.bvid)?.title ?? entry.bvid, value: "\(entry.count) 次")
-            }
-        }
-        .confirmationDialog(
-            Text(PlaybackState.HistoryClearPrompt.confirmTitle()),
-            isPresented: Binding(
-                get: { player.pendingHistoryClear },
-                set: { if !$0 { player.cancelHistoryClear() } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) {
-                player.confirmHistoryClear()
-            } label: {
-                Text(PlaybackState.HistoryClearPrompt.actionLabel())
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(PlaybackState.HistoryClearPrompt.confirmMessage(count: player.recentBvids.count))
         }
     }
 }
@@ -581,7 +480,7 @@ struct AccountView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Label("登录已过期", systemImage: "exclamationmark.circle")
                                 .font(.headline)
-                            Text("凭据可能已失效，登录后解锁的功能（CC 字幕/收藏/点赞）暂时不可用。")
+                            Text("凭据可能已失效，登录后解锁的功能（收藏/点赞）暂时不可用。")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                             if cloud.linked {
@@ -591,7 +490,7 @@ struct AccountView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("未登录").font(.headline)
-                            Text("扫码登录后解锁 CC 字幕、评论点赞与收藏。")
+                            Text("扫码登录后解锁 评论点赞与收藏。")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                         }
@@ -629,7 +528,7 @@ struct AccountView: View {
                     }
                 }
             } footer: {
-                Text("未登录也能浏览，扫码登录后解锁 CC 字幕、评论点赞与收藏。")
+                Text("未登录也能浏览，扫码登录后解锁 评论点赞与收藏。")
             }
             MusicSyncSection()
             }
@@ -791,44 +690,6 @@ struct BiliQRLoginView: View {
     }
 }
 
-/// 片5 (关于页): PlayerSheet.about 的内容面——版本行 + 数据来源说明。
-/// 自包 NavigationStack + 完成 按钮（sheet-bare-presentation 教训），
-/// 呈现契约与账号页同族：播放设置"关于"入口置旗，smoke probe 走
-/// 同一条独立 sheet 路径。
-struct AboutSheet: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
-
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("关于本应用") {
-                    LabeledContent("版本", value: Self.version)
-                    LabeledContent("数据来源", value: "哔哩哔哩")
-                    LabeledContent("界面参考", value: "YouTube Music")
-                }
-                Section {
-                    Text("本应用为个人使用而构建，音频与元数据均来自哔哩哔哩站内资源，仅供个人离线欣赏。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle("关于")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") {
-                        player.isAboutPresented = false
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-
 struct CoverZoomViewer: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
@@ -893,7 +754,6 @@ struct TrackMenuActions: View {
         if context != .cache {
             TrackDownloadButton(track: track) { player.downloadTracks([track]) }
         }
-        TrackLinkActions(url: track.bilibiliURL)
     }
 }
 
@@ -932,25 +792,6 @@ struct TrackDownloadButton: View {
                   systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
         }
         .disabled(cached || downloading)
-    }
-}
-
-struct TrackLinkActions: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.openURL) private var openURL
-    let url: URL
-
-    var body: some View {
-        Button {
-            player.copyTrackLink(url)
-        } label: {
-            Label("复制链接", systemImage: "link")
-        }
-        Button {
-            openURL(url)
-        } label: {
-            Label("在 B 站打开", systemImage: "safari")
-        }
     }
 }
 

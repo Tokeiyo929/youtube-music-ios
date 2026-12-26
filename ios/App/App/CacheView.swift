@@ -84,6 +84,7 @@ struct CacheView: View {
                 } header: {
                     Text("用量")
                 }
+                downloadPreferences
                 // feat 296 搜索+排序: 查询框与排序菜单一行两半, 绑定走模型
                 // 字段 (缓存清单投影单一真源)。空清单不渲染此节 (295 判例:
                 // 面只挂在有数据的形状上)。
@@ -332,7 +333,18 @@ struct CacheView: View {
         }
     }
 
-    /// 缓存上限 + 下载音质两个设置节 (283/154)。
+    private var downloadPreferences: some View {
+        @Bindable var player = player
+        return Section("下载设置") {
+            Toggle("智能下载点赞歌曲", isOn: $player.isSmartDownloadsOn)
+            Toggle("仅 Wi-Fi 预缓存", isOn: $player.isPrecacheWifiOnly)
+            Toggle("下载完成通知", isOn: Binding(
+                get: { player.isDownloadNotifyOn },
+                set: { player.setDownloadNotify($0) }
+            ))
+        }
+    }
+
     private var settingsSections: some View {
         Group {
             Section {
@@ -481,10 +493,8 @@ struct CacheView: View {
             if !isSelecting {
                 if let track {
                     TrackMenuActions(track: track, context: .cache)
-                } else {
-                    TrackLinkActions(url: TrackLink.url(for: id.bvid))
+                    Divider()
                 }
-                Divider()
                 removeAction(id)
             }
         }

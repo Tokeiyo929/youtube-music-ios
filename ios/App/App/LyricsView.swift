@@ -331,3 +331,13 @@ private struct LyricsTimeline: View {
         }
     }
 }
+
+private extension View {
+    @MainActor
+    func subtitleTranslation(_ player: MusicPlayerModel, enabled: Bool) -> some View {
+        let revision = enabled && player.subtitleDualAvailable ? player.subtitles.revision : nil
+        return task(id: revision) {
+            if revision != nil { await player.loadSubtitleTranslationIfNeeded() }
+        }
+    }
+}

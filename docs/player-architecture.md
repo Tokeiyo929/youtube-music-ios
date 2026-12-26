@@ -34,7 +34,7 @@
 
 ## 播放器与队列
 
-[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 将播放器放在根导航之上，默认进入曲库。iPhone 底栏和 iPad 侧栏共用曲库、搜索两个入口，收起播放器后回到原标签页。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。竖屏时进度、播放控件、队列和歌词入口固定在底部。手机横屏空间足够时，左侧显示封面或视频以及队列和歌词入口，右侧独立滚动详情，进度与播放控件固定。宽屏平板可在右侧常驻队列。迷你播放器、主播放器和全屏视频共用播放按钮，失败时可直接重新连接。放大封面和全屏视频共用一个呈现入口。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。字幕始终排在控制栏上方。播放菜单保留当前会话的操作，长期偏好在播放设置中调整。
+[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 将播放器放在根导航之上，默认进入曲库。iPhone 底栏和 iPad 侧栏共用曲库、搜索两个入口，收起播放器后回到原标签页。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。竖屏时进度、播放控件、队列和歌词入口固定在底部。手机横屏空间足够时，左侧显示封面或视频以及队列和歌词入口，右侧独立滚动详情，进度与播放控件固定。宽屏平板可在右侧常驻队列。迷你播放器、主播放器和全屏视频共用播放按钮，失败时可直接重新连接。放大封面和全屏视频共用一个呈现入口。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。视频不再显示字幕。播放菜单保留当前会话的操作，播放设置保留播放、网络与账号。下载偏好在曲库的缓存页调整，历史和统计由曲库独立管理。
 
 队列浏览时，当前播放行位于列表顶部。滚出视野后可点“回到当前”，切歌时自动回到顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。[PlaybackQueue.swift](../ios/App/App/PlaybackQueue.swift) 管理曲目、队列行 ID 和播放顺序。随机播放下拖动只改变播放顺序，去重时优先保留当前行，其余曲目保留播放顺序中第一次出现的分 P。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。长按非当前行进入多选，批量操作按队列行 ID 取出实际播放顺序中的曲目。从搜索进入多选时保留搜索词、筛选条件和结果，退出多选时保持键盘收起。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
@@ -70,7 +70,7 @@
 
 播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。A-B 循环、单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
 
-歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、收藏夹和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏、下载和链接操作。队列当前行另可复制进度链接。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
+歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、收藏夹和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏和下载操作。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
 
 展开播放器时按当前视频加载资料，收起再展开会复用已有分 P 清单。视频详情缺失时分开取统计与分 P，统计失败时仍可打开分 P 歌单。[InnerTune PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt)
 
@@ -111,4 +111,4 @@
 - Retro Music Player 分别处理自然结束和显式切歌，单曲循环仅在自然结束时复播。[MusicService.kt](https://github.com/RetroMusicPlayer/RetroMusicPlayer/blob/41af88df479c9571592327d0ccc53901f6a67b6e/app/src/main/java/code/name/monkey/retromusic/service/MusicService.kt)
 - BBDown 分别读取 B 站 DASH 音频和视频轨，并在输出时合并两者。[BBDownMuxer.cs](https://github.com/nilaoda/BBDown/blob/259a5558cee0a349a7ebb60bd31e40c88e5bc1ed/BBDown/BBDownMuxer.cs)
 
-- [SubtitleSession.swift](../ios/App/App/SubtitleSession.swift) 负责字幕清单、主字幕和译文。切换分 P 会清空旧会话，切换语言可复用清单。缓存保存语言列表、主轨和已有译文。切换语言后按新选择加载，只有需要补译文时才重新请求已过期的字幕地址。B 站没有可用歌词时再查网易云。歌词和全屏字幕共用翻译开关，按同一时间精度匹配译文。全屏字幕通过播放时钟的起止边界更新，拖动后同步到当前位置。歌词高亮、换行和点击跳转使用原始时间。歌词页只在显示和复制时去掉行首尾的装饰音符，保留原始字幕和时间轴。歌词打开时定位到当前句。前台阅读歌词时保持屏幕常亮，暂停也可继续阅读。关闭歌词页后仅在前台播放视频时保持常亮。手动滚动会暂停跟随，停下四秒后自动回到当前句，也可直接点歌词跳转。字幕作为歌词来源时，只在需要时请求，并区分加载、空结果和请求失败。[InnerTune Lyrics.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/Lyrics.kt) · [ViMusic Lyrics.kt](https://github.com/vfsfitvnm/ViMusic/blob/6e83b8b83da13b0c275702a0d6d5bff78e24c07/app/src/main/kotlin/it/vfsfitvnm/vimusic/ui/screens/player/Lyrics.kt)
+- [SubtitleSession.swift](../ios/App/App/SubtitleSession.swift) 负责字幕清单、主字幕和译文。切换分 P 会清空旧会话，切换语言可复用清单。缓存保存语言列表、主轨和已有译文。切换语言后按新选择加载，只有需要补译文时才重新请求已过期的字幕地址。B 站没有可用歌词时再查网易云。仅在打开歌词且没有内置歌词时按需加载，视频播放不触发字幕请求。歌词高亮、换行和点击跳转使用原始时间。歌词页只在显示和复制时去掉行首尾的装饰音符，保留原始字幕和时间轴。歌词打开时定位到当前句。前台阅读歌词时保持屏幕常亮，暂停也可继续阅读。关闭歌词页后仅在前台播放视频时保持常亮。手动滚动会暂停跟随，停下四秒后自动回到当前句，也可直接点歌词跳转。字幕作为歌词来源时，只在需要时请求，并区分加载、空结果和请求失败。[InnerTune Lyrics.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/Lyrics.kt) · [ViMusic Lyrics.kt](https://github.com/vfsfitvnm/ViMusic/blob/6e83b8b83da13b0c275702a0d6d5bff78e24c07/app/src/main/kotlin/it/vfsfitvnm/vimusic/ui/screens/player/Lyrics.kt)

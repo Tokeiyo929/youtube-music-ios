@@ -108,7 +108,7 @@ extension MusicHomeView {
             print("HARNESS lyricsImmersiveProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runLyricsImmersiveProbe() }
         }, recapProbe: {
-            // 23-recap: 回顾 sheet 的净零探测——播放计数/历史种入
+            // 23-listening-stats: 回顾 sheet 的净零探测——播放计数/历史种入
             // （bvid 从活队列解析，标题/时长随行渲染）→ 回顾 sheet
             // 呈现 → probe 内自驱 marker，ack 后两存储还原；本体在
             // runRecapProbe()（同悬崖契约）。
@@ -237,7 +237,7 @@ extension MusicHomeView {
             print("HARNESS nerdStatsProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runNerdStatsProbe() }
         }, subtitleProbe: {
-            // 57-captions: CC 字幕的净零探测——先等 56 的 ack 串行化,
+            // 57-fullscreen-controls: CC 字幕的净零探测——先等 56 的 ack 串行化,
             // 错峰 1.5s 等 56 的 sheet 还原窗收净, 置位字幕开关（模型
             // setter 持久化通道）+ 种 ASCII 字幕行（样例存档真实 CC
             // 清单为空, 无网络腿）, 拉起全屏 cover 截图冻结底部黑衬
@@ -522,7 +522,6 @@ extension MusicHomeView {
             // 94-link: the share-link window — waits for 93's restored
             // marker (two-gate contract), then drives the
             // WidgetCommand.parse track-host leg and TrackLink.url in the
-            // note chain, and executes copyTrackLink (the pasteboard
             // round-trip assert is the evidence, the 链接已复制 toast is
             // the surface). Free-streaming contract: queue and player
             // state stay untouched (82 rename precedent). Body in
@@ -544,7 +543,6 @@ extension MusicHomeView {
             // 97-ts: the timestamped-link window — waits for 96's
             // restored marker (two-gate contract), then drives the
             // TrackLink.timeStamped shapes in the note chain and
-            // copyTrackLink clipboard assertions
             // (free-streaming: no stream mount, no queue state, the
             // clipboard is OS-transient). Restores nothing — 94's
             // contract. Body in runTsProbe().
@@ -732,13 +730,13 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS polishProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPolishProbe() }
-        }, aboutZoomProbe: {
-            // 163-about-zoom (feat 163 片5) 尾窗: 161 移交链尾后走双拍——
+        }, settingsZoomProbe: {
+            // 163-settings-zoom (feat 163 片5) 尾窗: 161 移交链尾后走双拍——
             // 关于 sheet 面 (播放设置入口同一路径, 独立 sheet 旗) + 封面
             // 放大 viewer (单拍手势置的同一 model 旗, 全屏黑底 artwork);
             // done.txt 单点终局承接。
-            print("HARNESS aboutZoomProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runAboutZoomProbe() }
+            print("HARNESS settingsZoomProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSettingsZoomProbe() }
         }, statsProbe: {
             // 164-library-stats (feat 164) 尾窗: 163 移交链尾后走双拍——
             // 统计页 hero 三卡 + 艺人榜 + 四行异 bvid 榜; 种子走
@@ -980,7 +978,7 @@ extension MusicHomeView {
         }, overviewProbe: {
             // 232-overview (feat 232 收听概览) 尾窗: 231 移交链尾后的免挂
             // 流种子窗——历史腿复用 228 种子, 曲种腿走内存 playCounts 整
-            // 库替换 (23-recap 同门)。fire 消费门挂根层: 拍1「ovshot」证
+            // 库替换 (23-listening-stats 同门)。fire 消费门挂根层: 拍1「ovshot」证
             // ov:d2u2a1, 拍2「ovone」证 ov:d1u1a2。门走 231 restored
             // marker。
             print("HARNESS overviewProbe fired"); fflush(stdout)
@@ -1323,11 +1321,11 @@ extension MusicHomeView {
             // finishSmoke 单点兜底移交 306 (store 静态门镜像窗)。
             print("HARNESS downloadNotifyProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDownloadNotifyProbe() }
-        }, subtitleOverlayProbe: {
-            // 306-subtitle-overlay (feat 332 字幕原文优先+翻译开关) 尾窗:
+        }, settingsCacheProbe: {
+            // 306 播放设置与缓存页分开验证。
             // 305 承接链尾, finishSmoke 单点兜底随本窗 (overlay 双拍镜像窗)。
-            print("HARNESS subtitleOverlayProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSubtitleOverlayProbe() }
+            print("HARNESS settingsCacheProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSettingsCacheProbe() }
         }, commentDeleteProbe: {
             // 307-comment-delete (feat 333 删除自己的评论) 尾窗: 306 承接
             // 链尾, finishSmoke 单点兜底移交 334 (未登录回执镜像窗)。
@@ -1433,7 +1431,7 @@ extension MusicHomeView {
         player.note("lyrics immersive probe restored")
     }
 
-    /// 23-recap: self-driven probe on the recap sheet (YouTube Music's
+    /// 23-listening-stats: self-driven probe on the recap sheet (YouTube Music's
     /// Recap). Seeds the play tally and history with queue-resolvable
     /// bvids (so the rows render real titles, artists and durations, and
     /// the minutes card counts up), presents the sheet, writes its own
@@ -1478,14 +1476,14 @@ extension MusicHomeView {
         player.harnessSeedRecap(tally: tally, history: history)
         print("HARNESS recapProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal) minutes=\(player.listenStatsMinutes)"); fflush(stdout)
         // Present over the foreground player and freeze the seeded sheet.
-        player.isRecapPresented = true
+        player.presentedSheet = .stats
         try? await Task.sleep(nanoseconds: 2_500_000_000)
         print("HARNESS recapProbe probe: sheet settle elapsed, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "23-recap")
+        TestHarness.writeMarker(mode: "smoke", name: "23-listening-stats")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("23-recap") { cont.resume() }
+            TestHarness.waitForAck("23-listening-stats") { cont.resume() }
         }
-        player.isRecapPresented = false
+        player.presentedSheet = nil
         // Net-zero restore of both stores plus the captured mirror
         // snapshot, all through the model's test-only entry, so the probe
         // leaves zero residue on either layer.
@@ -1673,38 +1671,20 @@ extension MusicHomeView {
         player.note("history search probe restored")
     }
 
-    // 30-scheme: 外观切换的净零探测——setAppearance 存浅色（模型驱动重着色,
-    // 34 的 @AppStorage 版在已挂载面上失活, 30 截图冻在深色）→ probe 内自驱
-    // marker, ack 后把 tag 原样写回并把 player.appearance 拨回同款（nil 即
-    // 移除, 存储净零, 后续快照保持 dark 基线）; 本体无网络腿无导航, 20s 外窗
-    // 足够。浅色是否真的落到像素上由截图目检裁决, 这里先钉模型态。
+    // 兼容旧版保留的浅色偏好。
     func runColorSchemeProbe() async {
-        print("HARNESS colorSchemeProbe probe: saving old tag, flipping to light"); fflush(stdout)
-        let oldTag = UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey)
-        player.setAppearance(.light)
+        let savedAppearance = player.appearance
+        player.appearance = .light
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        // feat 36: the tag alone is not the acceptance — the chrome sheet
-        // must REPAINT. Present the queue sheet while light is live so the
-        // capture freezes its light surface (the same sheet 04 freezes in
-        // the default dark).
-        print("HARNESS colorSchemeProbe probe: light settled model=\(player.appearance.label) tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil"), presenting queue sheet"); fflush(stdout)
         player.isQueuePresented = true
         try? await Task.sleep(nanoseconds: 1_200_000_000)
-        print("HARNESS colorSchemeProbe probe: queue sheet presented, writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "30-scheme")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("30-scheme") { cont.resume() }
         }
         player.isQueuePresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
-        if let oldTag {
-            UserDefaults.standard.set(oldTag, forKey: LocalColorSchemeStore.storageKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: LocalColorSchemeStore.storageKey)
-        }
-        player.appearance = LocalColorSchemeStore.option(fromTag: oldTag ?? "")
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS colorSchemeProbe probe: restored tag=\(UserDefaults.standard.string(forKey: LocalColorSchemeStore.storageKey) ?? "nil") model=\(player.appearance.label)"); fflush(stdout)
+        player.appearance = savedAppearance
         player.note("scheme probe restored")
     }
 
@@ -1741,7 +1721,7 @@ extension MusicHomeView {
     func runShuffleAllProbe() async {
         print("HARNESS shuffleAllProbe probe: waiting for 57 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("57-captions-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("57-fullscreen-controls-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -3740,21 +3720,11 @@ extension MusicHomeView {
         let shareURL = TrackLink.url(for: "BV1FT30Orphan0")
         player.note("link share " + shareURL.absoluteString
                     + (shareURL.absoluteString == "https://www.bilibili.com/video/BV1FT30Orphan0" ? " OK" : " MISMATCH"))
-        print("HARNESS linkProbe: parse leg done, executing copyTrackLink"); fflush(stdout)
-        // 执行腿: copyTrackLink 走 model 方法 (row menu 同一入口), 剪贴板
-        // 回读断言是硬判据, 链接已复制 toast 随冻结截留下证据面 (写是
-        // 同步的, toast 在无 sheet 遮挡的主界面上完整可见)。
-        player.copyTrackLink(shareURL)
-        let copied = UIPasteboard.general.string ?? ""
-        player.note("link pasteboard " + copied
-                    + (copied == shareURL.absoluteString ? " OK" : " MISMATCH"))
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.note("link probe toast surfaced=" + String(copied == UIPasteboard.general.string))
+        precondition(shareURL.absoluteString == "https://www.bilibili.com/video/BV1FT30Orphan0")
         TestHarness.writeMarker(mode: "smoke", name: "94-link")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("94-link") { cont.resume() }
         }
-        // 还原腿: 剪贴板与 toast 都是 OS 级瞬态, 不在 app 自持状态里;
         // 队列与播放状态全程未碰, restore 只落回种子快照 (幂等写回,
         // 防 62 先例的种子残留)。
         try? await Task.sleep(nanoseconds: 800_000_000)
@@ -3862,25 +3832,10 @@ extension MusicHomeView {
         assertLink(0.5, expect: "https://www.bilibili.com/video/BV1FT30Orphan0")
         assertLink(130, expect: "https://www.bilibili.com/video/BV1FT30Orphan0?t=130")
         assertLink(123.9, expect: "https://www.bilibili.com/video/BV1FT30Orphan0?t=123")
-        print("HARNESS tsProbe: parse leg done, executing clipboard legs"); fflush(stdout)
-        // 执行腿: copyTrackLink 同一入口两拍——带时钟落 ?t=,
-        // 亚秒时钟回落裸链接 (剪贴板回读是硬判据, 复制进度链接 toast
-        // 随冻结截留在主界面证据面)。
-        player.copyTrackLink(url, at: 130)
-        let tsCopied = UIPasteboard.general.string ?? ""
-        player.note("ts pasteboard " + tsCopied
-                    + (tsCopied == "https://www.bilibili.com/video/BV1FT30Orphan0?t=130" ? " OK" : " MISMATCH"))
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.copyTrackLink(url, at: 0.5)
-        let bareCopied = UIPasteboard.general.string ?? ""
-        player.note("ts pasteboard bare " + bareCopied
-                    + (bareCopied == "https://www.bilibili.com/video/BV1FT30Orphan0" ? " OK" : " MISMATCH"))
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
         TestHarness.writeMarker(mode: "smoke", name: "97-ts")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("97-ts") { cont.resume() }
         }
-        // 还原腿: 剪贴板与 toast 都是 OS 级瞬态, 不在 app 自持状态里;
         // 队列与播放状态全程未碰, restore 只落回种子快照 (幂等写回,
         // 防 62 先例的种子残留)。
         try? await Task.sleep(nanoseconds: 800_000_000)
@@ -5107,14 +5062,14 @@ extension MusicHomeView {
         // 已从 161 逐窗移交至 167 链尾 (fa90ceb 契约)——此处只落 marker。
         TestHarness.writeMarker(mode: "smoke", name: "161-polish-repeat-restored")
     }
-    // 163-about-zoom: 片5 尾窗——关于 sheet 面 + 封面放大 viewer 双拍。
+    // 163-settings-zoom: 片5 尾窗——关于 sheet 面 + 封面放大 viewer 双拍。
     // 链门=161 的 restored marker (双门分离契约)。两拍零网络: 关于页是
     // 静态 Form, 放大 viewer 与舞台同一 CachedArtwork 载荷 (挂载失败也是
     // 同面: black+note 占位)。旗驱呈现与 112-account 同族 (probe 走
     // harness 侧同一呈现路径, 不模拟手势)。还原=两旗回填净零。
     // finishSmoke 单点终局从 161 移交到此再移交 164 (fa90ceb 契约)。
-    func runAboutZoomProbe() async {
-        print("HARNESS aboutZoomProbe: waiting for 161 restored marker"); fflush(stdout)
+    func runSettingsZoomProbe() async {
+        print("HARNESS settingsZoomProbe: waiting for 161 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("161-polish-repeat-restored", retries: 7200) { cont.resume() }
         }
@@ -5122,23 +5077,23 @@ extension MusicHomeView {
         player.presentedSheet = nil
         playerCover = nil
 
-        // 拍1: 关于 sheet 面——版本+数据来源说明。
-        player.isAboutPresented = true
+        // 拍1 检查精简后的播放设置。
+        player.presentedSheet = .preferences
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        player.note("about sheet presented about=\(player.isAboutPresented)")
-        TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom")
+        precondition(player.presentedSheet?.id == PlayerSheet.preferences.id)
+        TestHarness.writeMarker(mode: "smoke", name: "163-settings-zoom")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("163-about-zoom") { cont.resume() }
+            TestHarness.waitForAck("163-settings-zoom") { cont.resume() }
         }
 
-        player.isAboutPresented = false
+        player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         playerCover = .artwork
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         player.note("cover zoom presented zoom=\(playerCover == .artwork)")
-        TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom-2")
+        TestHarness.writeMarker(mode: "smoke", name: "163-settings-zoom-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("163-about-zoom-2") { cont.resume() }
+            TestHarness.waitForAck("163-settings-zoom-2") { cont.resume() }
         }
 
         // 还原: 关放大面净零。
@@ -5147,7 +5102,7 @@ extension MusicHomeView {
         player.note("about zoom probe restored")
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名)。
         // done.txt 终局移交 164: finishSmoke 摘调用随链尾生长迁移。
-        TestHarness.writeMarker(mode: "smoke", name: "163-about-zoom-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "163-settings-zoom-restored")
     }
     // 164-library-stats: 片6 尾窗——曲库统计页单面双判据。链门=163 的
     // restored marker (双门分离契约)。种子走 harnessSeedStatsQueue (四行
@@ -5158,7 +5113,7 @@ extension MusicHomeView {
     func runStatsProbe() async {
         print("HARNESS statsProbe: waiting for 163 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("163-about-zoom-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("163-settings-zoom-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil
@@ -6907,7 +6862,7 @@ extension MusicHomeView {
 
     // 232-overview: 收听概览三真源探测 (免挂流纯种子态零网络腿)——跨度
     // 走 LocalPlayHistory (复用 228 种子), 曲种与日均走内存 playCounts
-    // (23-recap 同门整库替换, 镜像视图侧不可写由模型代写)。拍1 双腿齐
+    // (23-listening-stats 同门整库替换, 镜像视图侧不可写由模型代写)。拍1 双腿齐
     // 备判 ov:d2u2a1, 拍2 摘昨日+曲种缩一枚判 ov:d1u1a2, 还原 trend 净
     // 零面盖住 overview 三键+曲种镜像写回。
     func runOverviewProbe() async {
@@ -11236,107 +11191,31 @@ extension MusicHomeView {
         player.note("download notify probe restored mirror=\(player.isDownloadNotifyOn) restored=\(restored) expected restored=true")
         print("HARNESS downloadNotifyProbe: restored ok=\(restored)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "305-notify-restored")
-        // 链尾 finishSmoke 已移交 306-subtitle-overlay (摘调用不是写注释)。
+        // 链尾 finishSmoke 已移交 306-settings-cache (摘调用不是写注释)。
     }
 
-    /// 306-subtitle-overlay (feat 332 字幕原文优先+翻译开关) 尾窗: 305
-    /// 移交链尾后的视频全屏字幕 overlay 双拍净零探测 (免挂流契约)。等
-    /// 305 restored marker (双门分离铁律, 不吃 305 的 ack); 快照队列→
-    /// 换种 bvid=0/cid=0/lyrics:[] 的合成轨 (duration 12s, CC 种子按
-    /// 2.5s 步进出 CC00..CC04), 切 video 模式进全屏。种字幕时间轴+
-    /// 已吸附译文行 (秒键对齐 cue.from 0/2.5/5), 拍1 钉门双读: 暂停态
-    /// livePlaybackSeconds=0 命中 CC00、译文表 0.0 键直读 t zero、双语
-    /// 门开 (mode==.video+isSubtitlesOn) → overlay 面 CC00 上层 t zero;
-    /// 拍2 关翻译偏好 (feat 210 存储腿同颗), overlay 面只剩主轨行。
-    /// 还原=偏好复位+全屏退出+mode 回原+全量 reset 清时间轴+队列快照
-    /// 回写。无网络腿。
-    func runSubtitleOverlayProbe() async {
-        print("HARNESS subtitleOverlayProbe: waiting for 305 restored marker"); fflush(stdout)
+    /// 播放设置和曲库缓存页分别截图，确认下载选项只在缓存页出现。
+    func runSettingsCacheProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("305-notify-restored", retries: 7200) { cont.resume() }
         }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        // 快照→换轨: 合成单行 (bvid=0/cid=0/lyrics 空), 曲名 ASCII。
-        let (preRows, preIndex, preTrack) = player.harnessSnapshotQueue()
-        let preMode = player.mode
-        let base = DemoTrack.bilibiliSample
-        let synthetic = DemoTrack(
-            title: "ovl",
-            artist: base.artist,
-            artworkURL: base.artworkURL,
-            lyrics: [LyricLine](),
-            bilibiliURL: base.bilibiliURL,
-            bvid: "0",
-            cid: 0,
-            duration: 12.0,
-            version: base.version,
-            lyricsTranslation: base.lyricsTranslation
-        )
-        player.harnessRestoreQueue(storedRows: [synthetic], storedIndex: 0, storedTrack: synthetic)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // 进视频全屏: mode 先切 (subtitleDualAvailable 的 video 腿),
-        // isVideoFullscreen 是宿主 @State (4139 同款直接赋值先例)。
-        player.mode = .video
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // 种子: 时间轴先 (harnessSeedSubtitles 内含 reset), 译文行秒键
-        // 对齐 cue.from (0/2.5/5 → 直读命中), 翻译偏好开。
-        player.subtitles.harnessSeedSubtitles(duration: 12.0)
-        // subtitleDualAvailable 门要求词行非空 (translations 非空只是
-        // 第二条腿), 种单行主轨喂词面; overlay 渲染门 (VideoViews) 同查。
-        player.subtitles.harnessSeedSubtitleLyrics([
-            LyricLine(time: "00:00.00", text: "CC00"),
-            LyricLine(time: "00:02.50", text: "CC01"),
-            LyricLine(time: "00:05.00", text: "CC02"),
-        ])
-        player.subtitles.harnessSeedSubtitleTranslationLines([
-            LyricLine(time: "00:00.00", text: "t zero"),
-            LyricLine(time: "00:02.50", text: "t two five"),
-            LyricLine(time: "00:05.00", text: "t five"),
-        ])
-        LyricsTranslationPreference.set(true)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // 拍1: 钉门双读——暂停态命中 CC00 (livePlaybackSeconds=0 免挂流),
-        // 译文表 0.0 键直读, 双语门开。
-        let cue1 = player.subtitles.timeline.cue(at: 0.0)
-        let hit = player.subtitles.translations[0.0] ?? "nil"
-        let dual = player.subtitleDualAvailable
-        player.note("overlay baseline cue=\(cue1?.text ?? "nil") trans0=\(hit) dual=\(dual) expected cue=CC00 trans0=t zero dual=true")
-        TestHarness.writeMarker(mode: "smoke", name: "306-subtitle-overlay")
+        player.presentedSheet = .preferences
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "306-settings-cache")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("306-subtitle-overlay") { cont.resume() }
+            TestHarness.waitForAck("306-settings-cache") { cont.resume() }
         }
-        // 拍2: 关翻译偏好——overlay 面只剩主轨行, 开关存储腿翻转。
-        LyricsTranslationPreference.set(false)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let prefOff = LyricsTranslationPreference.isOn()
-        player.note("overlay translation off pref=\(prefOff) expected pref=false")
-        TestHarness.writeMarker(mode: "smoke", name: "306-subtitle-overlay-2")
+        player.showTab(.library)
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        player.presentedSheet = .cache
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "306-settings-cache-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("306-subtitle-overlay-2") { cont.resume() }
+            TestHarness.waitForAck("306-settings-cache-2") { cont.resume() }
         }
-        // 还原净零: 偏好复位 (feat 210 默认真) → 全屏退出+mode 回原 →
-        // 全量 reset 清时间轴 (残留会挡真实曲目下次 load 的 isEmpty 门)
-        // + 译文/语言行清空 → 队列快照回写 (播表+在播曲原样)。
-        LyricsTranslationPreference.set(true)
-        isVideoFullscreen = false
-        player.mode = preMode
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.subtitles.harnessSeedSubtitles(duration: 0)
-        player.subtitles.harnessSeedSubtitleLyrics([])
-        player.subtitles.harnessSeedSubtitleTranslationLines([])
-        player.subtitles.harnessSeedSubtitleLans([])
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let modeOK = player.mode == preMode
-        player.note("overlay probe done restored mode=\(modeOK) expected mode=true")
-        TestHarness.writeMarker(mode: "smoke", name: "306-subtitle-overlay-restored")
-        // done.txt 单点终局承接 (307 承接 306), finishSmoke 移交新链尾。
+        player.presentedSheet = nil
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        TestHarness.writeMarker(mode: "smoke", name: "306-settings-cache-restored")
     }
 
     /// 307-comment-delete:删除自己的评论净零单拍——306 移交链尾后开
@@ -11351,7 +11230,7 @@ extension MusicHomeView {
         // 链门: 306 的 restored marker (双门分离契约)。
         print("HARNESS commentDeleteProbe: waiting for 306 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("306-subtitle-overlay-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("306-settings-cache-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -11403,7 +11282,7 @@ extension MusicHomeView {
         let oldHistory = defaults.object(forKey: LocalPlayHistory.storageKey)
         let oldCounts = player.playCounts
         let oldRecent = player.recentBvids
-        // 跨 launch 残留净化: 覆盖式种 23-recap 同款计数种子 (合成 bvid 三键)。
+        // 跨 launch 残留净化: 覆盖式种 23-listening-stats 同款计数种子 (合成 bvid 三键)。
         player.harnessSeedRecap(tally: ["BV334SeedA": 12, "BV334SeedB": 5, "BV334SeedC": 4], history: [:])
         try? await Task.sleep(nanoseconds: 800_000_000)
         if player.listenStatsTotal != 21 || player.playCounts.count != 3 {
@@ -12345,14 +12224,7 @@ extension MusicHomeView {
     /// 双门等 348 restored marker; 种子走 337-339 同款曲库字母种子锚行
     /// BV1FT30HLetterA0 (libraryTrack(bvid:cid:) 免网络命中, 点赞镜像/队列/
     /// 字母快照三还原)。拍1 直呼菜单 label 同款动作证接线形状 (A1 当前曲目
-    /// 域 TrackFeedbackActions/TrackLinkActions 直挂 + A5 「加入队列」
-    /// isQueued 门): appendToQueue 门关面 (队列 +1) → isQueued mediaID 镜像
-    /// 翻真 (禁用态同款谓词) → toggleLike 逐字同款 on/off → copyTrackLink
-    /// 剪贴板 (113 车道同款证据) → favToBilibili 直呼 (pushVideoFav 带
-    /// -autoSmoke 豁免零网络 no-op, 镜像恒 off 证 CI 面净零); Menu 禁用态
-    /// 无程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (队列快照行 +1
-    /// +门镜像真+未点赞+剪贴板原样); 还原净零 (点赞清+shuffle/origin 复位
-    /// +队列快照回写+曲库种子还原)。本体无网络腿。
+    /// 域的点赞、收藏和加入队列操作。
     private func runQueueRowMenuProbe() async {
         print("HARNESS queueRowMenuProbe: waiting for 348 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -12406,17 +12278,14 @@ extension MusicHomeView {
         let likeOnOK = player.likedBvids.contains("BV1FT30HLetterA0")
         player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
         let likeOffOK = !player.likedBvids.contains("BV1FT30HLetterA0")
-        let linkURL = anchorTrack.bilibiliURL
-        player.copyTrackLink(linkURL)
-        let copyOK = UIPasteboard.general.string == linkURL.absoluteString
         let favMirrorBefore = player.bilibiliFavBvids.contains("BV1FT30HLetterA0")
         player.favToBilibili(bvid: "BV1FT30HLetterA0")
         try? await Task.sleep(nanoseconds: 300_000_000)
         let favMirrorAfter = player.bilibiliFavBvids.contains("BV1FT30HLetterA0")
         let favOK = !favMirrorBefore && !favMirrorAfter
-        let actionsOK = gateOK && appendOK && likeOnOK && likeOffOK && copyOK && favOK
-        player.note("queue row menu probe gate=\(gateOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK) copy=\(copyOK) fav=\(favOK)")
-        print("HARNESS queueRowMenuProbe: actions=\(actionsOK) gate=\(gateOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK) copy=\(copyOK) fav=\(favOK)"); fflush(stdout)
+        let actionsOK = gateOK && appendOK && likeOnOK && likeOffOK && favOK
+        player.note("queue row menu probe gate=\(gateOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK) fav=\(favOK)")
+        print("HARNESS queueRowMenuProbe: actions=\(actionsOK) gate=\(gateOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK) fav=\(favOK)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("349-queue-row-menu") { cont.resume() }
@@ -12426,7 +12295,6 @@ extension MusicHomeView {
         let frozenOK = gateAfter
             && player.queue.count == baseQueueCount + 1
             && !player.likedBvids.contains("BV1FT30HLetterA0")
-            && UIPasteboard.general.string == linkURL.absoluteString
         player.note("queue row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
         TestHarness.writeMarker(mode: "smoke", name: "349-queue-row-menu-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -12934,17 +12802,7 @@ extension MusicHomeView {
         player.note("stats for nerds probe restored")
     }
 
-    /// 57-captions smoke lane: waits for 56's ack (serial ack chain),
-    /// staggers out the stats sheet's restore window, arms the persisted
-    /// subtitle switch through the model setter and seeds ASCII cues every
-    /// 2.5s (the sample archive's real CC list is empty — no network leg),
-    /// presents the fullscreen cover (the overlay mounts there only —
-    /// 11360: the inline artwork square is too cramped — and the restored
-    /// surface here is the standard player, so run 47828336936's capture
-    /// showed artwork with no caption despite a live seed), freezes the
-    /// bottom scrim caption at the marker and clears the seed after the
-    /// ack. Zero-state: switch flip + in-memory seed only; the cover is
-    /// closed before the seed clears so the final window ends drained.
+    /// 验证无字幕的视频全屏控件。
     func runSubtitleProbe() async {
         // Deep-drain budget: this wait also
         // anchors at 56's +3 dispatch and spans the whole 37→56 chain
@@ -12957,30 +12815,22 @@ extension MusicHomeView {
         // (47801218688: presenting into a live dismissal window swallows
         // the next presentation), so stagger before arming.
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        if !player.isSubtitlesOn { player.setSubtitlesOn(true) }
-        player.subtitles.harnessSeedSubtitles(duration: player.duration)
-        // Same affordance presentFullscreen uses: the caption overlay only
-        // mounts inside the fullscreen cover, so present it or the capture
-        // lands on the artwork surface with nothing to show.
+        precondition(!player.shouldLoadSubtitles)
         isVideoFullscreen = true
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS subtitleProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "57-captions")
+        TestHarness.writeMarker(mode: "smoke", name: "57-fullscreen-controls")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("57-captions") { cont.resume() }
+            TestHarness.waitForAck("57-fullscreen-controls") { cont.resume() }
         }
-        // Drain the cover before the seed clears (smoke-final-window
-        // contract: the last window must end with an empty stack).
         isVideoFullscreen = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.subtitles.reset()
         try? await Task.sleep(nanoseconds: 800_000_000)
         print("HARNESS subtitleProbe probe: restored"); fflush(stdout)
         player.note("captions probe restored")
         // Gate 1 of the two-gate handoff (see TestHarness.waitForMarker):
-        // 60 gates on this restored marker instead of ack-57-captions,
+        // 60 gates on this restored marker instead of ack-57-fullscreen-controls,
         // which would resume 60 at the same instant this restore leg runs.
-        TestHarness.writeMarker(mode: "smoke", name: "57-captions-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "57-fullscreen-controls-restored")
     }
 }
 #endif

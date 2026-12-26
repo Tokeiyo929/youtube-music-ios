@@ -1,7 +1,6 @@
 import SwiftUI
 import AVFoundation
 import AVKit
-import Combine
 import UIKit
 
 struct RemoteVideoView: UIViewRepresentable {
@@ -64,60 +63,6 @@ final class VideoPlayerView: UIView {
     }
 }
 
-extension View {
-    @MainActor
-    func subtitleTranslation(_ player: MusicPlayerModel, enabled: Bool) -> some View {
-        let revision = enabled && player.subtitleDualAvailable ? player.subtitles.revision : nil
-        return task(id: revision) {
-            if revision != nil { await player.loadSubtitleTranslationIfNeeded() }
-        }
-    }
-}
-
-private struct SubtitleOverlayView: View {
-    let model: MusicPlayerModel
-    let translationOn: Bool
-    @State private var observer: AnyCancellable?
-    @State private var cue: SubtitleCue?
-
-    var body: some View {
-        let timeline = model.subtitles.timeline
-        if !timeline.isEmpty {
-            ZStack {
-                if let cue {
-                    let translation = translationOn ? model.subtitles.translations[cue.lyricSeconds] : nil
-                    VStack(spacing: 2) {
-                        Text(cue.text)
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                        if let translation {
-                            Text(translation)
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.7))
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
-                    .padding(.horizontal, 24)
-                    .transition(.opacity)
-                    .animation(.easeInOut(duration: 0.2), value: cue.text)
-                }
-            }
-            .allowsHitTesting(false)
-            .onAppear {
-                observer = PlaybackClock.observeBoundaries(on: model.videoPlayer, at: timeline.boundaries) {
-                    cue = timeline.cue(at: model.livePlaybackSeconds)
-                }
-            }
-            .onChange(of: model.elapsedSeconds, initial: true) { _, _ in
-                cue = timeline.cue(at: model.livePlaybackSeconds)
-            }
-            .onDisappear { observer = nil }
-        }
-    }
-}
-
 struct VideoFullscreenView: View {
     let model: MusicPlayerModel
     @Environment(\.dismiss) private var dismiss
@@ -143,10 +88,6 @@ struct VideoFullscreenView: View {
     @State private var isTimelineScrubbing = false
     @GestureState private var isSurfaceDragging = false
     @State private var lastControlTap = UUID()
-    /// CC 叠加层译文开关 (feat 210 歌词面同颗偏好): 全屏控制条 chip,
-    /// 仅 CC 承载词面且双面可用时露面。
-    @AppStorage(LyricsTranslationPreference.storageKey) private var translationOn = true
-
     private var hideControlsRequest: UUID? {
         guard showsControls, model.isPlaying, !model.isBuffering,
               !isTimelineScrubbing, surfaceScrub == nil else { return nil }
@@ -262,12 +203,6 @@ struct VideoFullscreenView: View {
                     .transition(.opacity)
             }
             Spacer(minLength: 0)
-            if model.isSubtitlesOn {
-                SubtitleOverlayView(model: model, translationOn: translationOn)
-                    .id(model.subtitles.revision)
-                    .subtitleTranslation(model, enabled: translationOn)
-                    .padding(.bottom, showsControls ? 8 : 24)
-            }
             if showsControls {
                 footer
                     .simultaneousGesture(TapGesture().onEnded { lastControlTap = UUID() })
@@ -317,10 +252,6 @@ struct VideoFullscreenView: View {
                         .accessibilityValue(loop)
                         .accessibilityHint(model.abLoopEnd != nil ? "取消循环" : model.abLoopStart != nil ? "设置终点" : "设置起点")
 
-                    if model.isSubtitlesOn && model.subtitleDualAvailable {
-                        option("翻译", active: translationOn) { translationOn.toggle() }
-                            .accessibilityLabel(translationOn ? "关闭字幕翻译" : "开启字幕翻译")
-                    }
                 }
             }
             .scrollIndicators(.hidden)

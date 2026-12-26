@@ -263,6 +263,5 @@ struct VideoMenuActions: View {
         .disabled(isQueued)
         TrackFeedbackActions(bvid: item.bvid, track: track, title: item.title)
         TrackDownloadButton(track: track) { perform(.download) }
-        TrackLinkActions(url: track?.bilibiliURL ?? TrackLink.url(for: item.bvid))
     }
 }

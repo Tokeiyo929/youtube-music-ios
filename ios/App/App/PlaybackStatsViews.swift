@@ -37,79 +37,6 @@ struct NerdStatsSheet: View {
     }
 }
 
-/// The recap sheet (YouTube Music's Recap): the three stat cards (total
-/// plays, estimated listening minutes, active days inside the trailing
-/// week) over the top-played tracks resolved to titles. Extracted as its
-/// own struct so the settings List and this body stay outside each
-/// other's type-check cliff; all the numbers come from the pure
-/// `ListenStats` layer the core tests pin.
-
-struct RecapSheet: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        @Bindable var player = player
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    HStack(spacing: 14) {
-                        recapCard(value: player.listenStatsTotal, label: "累计播放")
-                        recapCard(value: player.listenStatsMinutes, label: "估算分钟")
-                        recapCard(value: player.listenStatsActiveDays(window: 7), label: "7 天活跃")
-                    }
-                    let top = player.listenStatsTopRows
-                    if top.isEmpty {
-                        Text("还没有收听记录")
-                            .foregroundStyle(PlayerStyle.muted)
-                            .padding(.top, 32)
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(top.enumerated()), id: \.element.bvid) { rank, row in
-                                RecapRow(rank: rank + 1, row: row)
-                                if rank < top.count - 1 {
-                                    Divider().padding(.leading, 44)
-                                }
-                            }
-                        }
-                        .background(PlayerStyle.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                    }
-                }
-                .padding(18)
-            }
-            .background(PlayerStyle.background.ignoresSafeArea())
-            .navigationTitle("我的回顾")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .appColorScheme()
-    }
-
-    /// One stat card: the number speaks, the caption labels it. `.gauge`
-    /// keeps the three cards visually distinct from rows.
-    private func recapCard(value: Int, label: String) -> some View {
-        VStack(spacing: 6) {
-            Text("\(value)")
-                .font(.system(size: 30, weight: .bold).monospacedDigit())
-                .foregroundStyle(.white)
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(PlayerStyle.muted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-        .background(PlayerStyle.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-    }
-}
-
-/// One recap rank row: the rank chip, the resolved title/artist (a bvid
-/// that never queued renders as its raw id), and the play-count badge.
 private struct RecapRow: View {
     let rank: Int
     let row: (bvid: String, count: Int, title: String, artist: String, duration: Int?)
@@ -151,12 +78,6 @@ private struct RecapRow: View {
     }
 }
 
-/// The library stats page (the account-level statistics surface YTM keeps
-/// behind its account sheet, this app keeps beside the library's cache/
-/// artists row): the same three recap hero cards, then the
-/// top-artists ranking and the uncapped top-tracks list. All numbers come
-/// from the pure `ListenStats` layer; rows reuse RecapRow so the rank
-/// chip and count badge stay one visual family with the recap sheet.
 struct LibraryStatsPage: View {
     @Environment(MusicPlayerModel.self) private var player
 
@@ -305,8 +226,6 @@ struct LibraryStatsPage: View {
         .appColorScheme()
     }
 
-    /// Same stat-card family as RecapSheet's recapCard; kept local because
-    /// that one is private to its struct.
     private func statsCard(value: Int, label: String) -> some View {
         VStack(spacing: 6) {
             Text("\(value)")
