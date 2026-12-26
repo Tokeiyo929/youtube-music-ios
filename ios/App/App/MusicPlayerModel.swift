@@ -18,9 +18,6 @@ enum PlayerSheet: Identifiable {
     /// playlist row opens its detail page here — the same host
     /// playerDetailSheet gives the queue-family page sheets.
     case playlist(String)
-    /// feat 200 详情卡 UP 主直达：生产路由（feat 106 smoke 面共用），
-    /// mid 是已知走直入、nil 走名字解析兜底。
-    case spaceVideos(String, UInt64?)
     case season(BiliSeason)
     case pages(PagesSheetData)
     case comments(String)
@@ -44,7 +41,6 @@ enum PlayerSheet: Identifiable {
         case .playlistsPage: "playlistsPage"
         #endif
         case let .playlist(name): "playlist-\(name)"
-        case let .spaceVideos(name, mid): "spaceVideos-\(name)-\(mid ?? 0)"
         case .season: "season"
         case let .pages(data): "pages-\(data.bvid)"
         case let .comments(bvid): "comments-\(bvid)"
@@ -5033,12 +5029,6 @@ final class MusicPlayerModel {
     /// capture can drive the production enqueue path from the model — the
     /// view's own + button is unreachable from the harness.
     var harnessSearchResults: [BiliSearchItem]?
-
-    /// Test-only: 133-search-duration's duration-filter seed (the
-    /// harnessSearchQuery contract — state exists before presentation,
-    /// consumed exactly once at the search view's onAppear). nil leaves
-    /// the 全部时长 default untouched.
-    var harnessSearchDuration: Int?
 
     /// Test-only: feat 350's restore-observation door (outbound, not a
     /// seed): the search view writes the restored term here when

@@ -7,7 +7,7 @@ import Foundation
 /// 即留痕、消费即清，同一个查询不会重放。
 struct PlayMusicIntent: AppIntent {
     static var title: LocalizedStringResource = "播放歌曲"
-    static var description = IntentDescription("按歌名或 UP 主关键词直接开播")
+    static var description = IntentDescription("按歌曲关键词直接开播")
     /// 空查询也要前台化 App——恢复最近播放由 App 端自己判断，桥里不写值。
     static var openAppWhenRun = true
 
@@ -204,7 +204,7 @@ struct PlaySourceIntent: AppIntent {
 /// 进程仍能读 UserDefaults，陈旧窗负责把措辞降级。
 struct PlaybackInfoIntent: AppIntent {
     static var title: LocalizedStringResource = "查询当前播放"
-    static var description = IntentDescription("返回正在播放的歌名与 UP 主")
+    static var description = IntentDescription("返回正在播放的歌名与作者")
     static var openAppWhenRun = false
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {

@@ -149,19 +149,13 @@ struct BiliSearchItem: Equatable {
     let play: Int
 }
 
-/// search_type=bili_user 的单条 UP 主结果。mid 是空间页主键
-/// （space.bilibili.com/<mid>）；用户行不带任何视频内容——点进
-/// UP 主要先经 space 接口拉投稿列表，再走视频搜索同一条入队链。
-struct BiliSearchUser: Equatable {
-    let mid: UInt64
-    let name: String
-    let signature: String
-    let fans: Int
-    let videos: Int
-    let pic: URL?
-}
-
 enum BiliSearch {
+    static func videoParams(keyword: String, page: Int, order: String = "") -> [String: String] {
+        var params = ["search_type": "video", "keyword": keyword, "page": String(page)]
+        if !order.isEmpty { params["order"] = order }
+        return params
+    }
+
     /// 高亮标记会污染 UI 与排序匹配（中文按码点比较），解析期剥净。
     static func stripEmTags(_ text: String) -> String {
         var out = text
@@ -272,52 +266,6 @@ enum BiliSearch {
                 durationSeconds: seconds,
                 pic: item.pic.flatMap(httpsPic),
                 play: item.play ?? 0
-            )
-        }
-    }
-
-    /// search_type=bili_user 的行解码。用户行字段同样类型漂移：
-    /// mid/fans/videos 在不同响应里数字或字符串形状都有，任一形状
-    /// 都收（同视频行的宽容化）；缺 mid 或 uname 的行整行丢弃，
-    /// 缺粉丝/投稿数只归零该项，不陪葬整组结果。
-    static func decodeUsers(_ data: Data) -> [BiliSearchUser]? {
-        struct Payload: Decodable {
-            struct PayloadData: Decodable {
-                struct User: Decodable {
-                    let mid: UInt64?
-                    let uname: String?
-                    let usign: String?
-                    let fans: Int?
-                    let videos: Int?
-                    let upic: String?
-
-                    enum CodingKeys: String, CodingKey { case mid, uname, usign, fans, videos, upic }
-
-                    init(from decoder: Decoder) throws {
-                        let c = try decoder.container(keyedBy: CodingKeys.self)
-                        mid = BiliVideoDetail.flexibleUInt64(c, .mid)
-                        uname = try c.decodeIfPresent(String.self, forKey: .uname)
-                        usign = try c.decodeIfPresent(String.self, forKey: .usign)
-                        upic = try c.decodeIfPresent(String.self, forKey: .upic)
-                        fans = BiliVideoDetail.flexibleInt(c, .fans)
-                        videos = BiliVideoDetail.flexibleInt(c, .videos)
-                    }
-                }
-                let result: [User]?
-            }
-            let data: PayloadData?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let rows = payload.data?.result else { return nil }
-        return rows.compactMap { user in
-            guard let mid = user.mid, let name = user.uname, !name.isEmpty else { return nil }
-            return BiliSearchUser(
-                mid: mid,
-                name: stripEmTags(name),
-                signature: stripEmTags(user.usign ?? ""),
-                fans: user.fans ?? 0,
-                videos: user.videos ?? 0,
-                pic: user.upic.flatMap(httpsPic)
             )
         }
     }
@@ -450,8 +398,7 @@ struct BiliVideoDetail: Equatable {
     /// 分P 列表（view 响应的 data.pages）。单 P 视频同样返回一行，
     /// 入口判断 count > 1；默认值让降级腿构造点零改动。
     var pages: [BiliPage] = []
-    /// UP 主 mid（feat 106 关注入口寻址）。archive/stat 降级腿没有
-    /// owner，默认 nil 让构造点零改动；sheet 缺 mid 时隐藏关注按钮。
+    /// 用于整理视频署名信息。
     var ownerMid: UInt64? = nil
     /// 话题标签（view 响应的 data.tags，feat 143 详情卡 chips）。
     /// 降级腿没有 tags，默认空数组让构造点零改动。
@@ -845,82 +792,6 @@ struct BiliSeason: Equatable, Decodable, Identifiable {
     }
 }
 
-// feat 138 UP主合集货架：seasons_list 响应 data.list[] 的一行——
-/// 货架 chip 只需要点开锚 + 展示三件套（season_id/标题/封面/集数），
-/// bvid 是抓取锚（seasons_list 自带一集 bvid，view(bvid:) 响应的
-/// ugc_season 即整季，136/137 同一条解码通路零新增解析）。宽容解码
-/// 同 BiliSeason 族：数值双兼容、缺字段归缺省；bvid 缺失的行丢弃
-///（没有锚就点不开，同 Episode 的 bvid 门卫——抛错即丢行，游标由
-/// unkeyed 垫步推进）。
-struct BiliSeasonSummary: Equatable, Decodable {
-    let seasonId: Int64
-    let title: String
-    let cover: String?
-    let total: Int
-    let bvid: String
-
-    enum CodingKeys: String, CodingKey {
-        case seasonId = "season_id", title, cover, total, bvid
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        seasonId = Int64(BiliVideoDetail.flexibleInt(c, .seasonId) ?? 0)
-        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        cover = (try? c.decodeIfPresent(String.self, forKey: .cover)) ?? nil
-        total = BiliVideoDetail.flexibleInt(c, .total) ?? 0
-        bvid = (try? c.decodeIfPresent(String.self, forKey: .bvid)) ?? ""
-        if bvid.isEmpty {
-            throw DecodingError.dataCorrupted(
-                DecodingError.Context(codingPath: decoder.codingPath,
-                                      debugDescription: "seasons_list row without bvid anchor"))
-        }
-    }
-
-    /// seasons_list 的静态入口（core 测试 fixture 走同一入口）。
-    /// data.list 逐行宽容化：坏行垫游标跳过而不是炸整个货架（unkeyed
-    /// 容器 decode 失败不前进游标，AnyElement 垫一步防死循环，同
-    /// BiliSeason.Episode 的 AnyElement 形状）；list 缺失归空货架
-    /// ——空货架是合法降级态，不挡投稿页。
-    static func decodeList(_ data: Data) -> [BiliSeasonSummary] {
-        struct PayloadData: Decodable {
-            let list: [BiliSeasonSummary]
-            enum PayloadKeys: String, CodingKey { case list }
-            private struct AnyElement: Decodable { init(from decoder: Decoder) throws {} }
-            init(from decoder: Decoder) throws {
-                let c = try decoder.container(keyedBy: PayloadKeys.self)
-                var rows: [BiliSeasonSummary] = []
-                if var unkeyed = try? c.nestedUnkeyedContainer(forKey: .list) {
-                    while !unkeyed.isAtEnd {
-                        if let row = try? unkeyed.decode(BiliSeasonSummary.self) {
-                            rows.append(row)
-                        } else {
-                            _ = try? unkeyed.decode(AnyElement.self)
-                        }
-                    }
-                }
-                list = rows
-            }
-        }
-        struct Payload: Decodable {
-            let data: PayloadData?
-        }
-        return (try? JSONDecoder().decode(Payload.self, from: data))?.data?.list ?? []
-    }
-}
-
-extension BiliSeasonSummary {
-    /// 显式成员构造器：init(from:) 写在主体里杀掉隐式 memberwise 合成
-    ///（137 同坑），probe/钉测直接构造货架行全靠它。cover 缺省 nil。
-    init(seasonId: Int64, title: String, cover: String? = nil, total: Int, bvid: String) {
-        self.seasonId = seasonId
-        self.title = title
-        self.cover = cover
-        self.total = total
-        self.bvid = bvid
-    }
-}
-
 // MARK: - 分P
 
 /// view 响应 data.pages[] 的一行：同一 bvid 下的分P（YTM 碟片多音轨的
@@ -1174,7 +1045,7 @@ enum BiliFav {
             "tid": "0",
             "platform": "web",
         ]
-        for (name, value) in BiliSpace.fingerprint { params[name] = value }
+        for (name, value) in fingerprint { params[name] = value }
         return params
     }
 
@@ -1224,15 +1095,8 @@ enum BiliFav {
         let hasMore = body.has_more ?? (page * 20 < total)
         return (items, total, hasMore && body.medias?.isEmpty == false)
     }
-}
 
-// MARK: - UP 主投稿
-
-/// space/wbi/arc/search 的风控指纹参数。space 搜索端点在缺这些 SPA
-/// 遥测字段时回 code -352（tests/fetch_space_catalog.py 用真实请求
-/// 逐一验证过）；值是一次页面访问截获的静态串，B 站目前不校验内容。
-enum BiliSpace {
-    static let fingerprint: [String: String] = [
+    private static let fingerprint: [String: String] = [
         "dm_cover_img_str":
             "QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgR1RYIDEwNTAgVGkgKDB4MDAwMDFDODIpIERpcmVjdDNEMTEgdnNfNV8wIHBzXzVfMCwgRDNEMTEpR29vZ2xlIEluYy4gKE5WSURJQS",
         "dm_img_inter": "{\"ds\":[],\"wh\":[4246,4482,82],\"of\":[290,580,290]}",
@@ -1244,65 +1108,6 @@ enum BiliSpace {
         "x-bili-locale-json":
             "{\"c_locale\":{\"language\":\"zh\",\"script\":\"Hans\"},\"always_translate\":false}",
     ]
-
-    /// vlist 行解码成 BiliSearchItem——投稿列表与搜索结果同一形状，
-    /// UI 的入队/详情路径整条复用，不需要第二套行模型。字段宽容化
-    /// 同视频搜索行；缺 bvid 或时长的行丢掉（播放链必需键）。
-    static func decodeVideos(_ data: Data) -> [BiliSearchItem]? {
-        struct Payload: Decodable {
-            struct PayloadData: Decodable {
-                struct List: Decodable {
-                    struct Video: Decodable {
-                        let bvid: String?
-                        let title: String?
-                        let author: String?
-                        let length: String?
-                        let pic: String?
-                        let play: Int?
-
-                        enum CodingKeys: String, CodingKey {
-                            case bvid, title, author, length, pic, play
-                        }
-
-                        init(from decoder: Decoder) throws {
-                            let c = try decoder.container(keyedBy: CodingKeys.self)
-                            bvid = try c.decodeIfPresent(String.self, forKey: .bvid)
-                            title = try c.decodeIfPresent(String.self, forKey: .title)
-                            author = try c.decodeIfPresent(String.self, forKey: .author)
-                            pic = try c.decodeIfPresent(String.self, forKey: .pic)
-                            // 与搜索行同款宽容化：length 可能漂移成数字秒数
-                            // （live 等形状各异），硬类型断言失败会炸掉整个
-                            // vlist 的解码；坏形状只丢自己，空串在
-                            // durationSeconds 处归 nil。
-                            if let seconds = BiliVideoDetail.flexibleInt(c, .length) {
-                                length = String(seconds)
-                            } else {
-                                length = try c.decodeIfPresent(String.self, forKey: .length)
-                            }
-                            play = BiliVideoDetail.flexibleInt(c, .play)
-                        }
-                    }
-                    let vlist: [Video]?
-                }
-                let list: List?
-            }
-            let data: PayloadData?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let rows = payload.data?.list?.vlist else { return nil }
-        return rows.compactMap { video in
-            guard let bvid = video.bvid, !bvid.isEmpty,
-                  let seconds = video.length.flatMap(BiliSearch.durationSeconds) else { return nil }
-            return BiliSearchItem(
-                bvid: bvid,
-                title: BiliSearch.stripEmTags(video.title ?? ""),
-                author: video.author ?? "",
-                durationSeconds: seconds,
-                pic: video.pic.flatMap(BiliSearch.httpsPic),
-                play: video.play ?? 0
-            )
-        }
-    }
 }
 
 // MARK: - 搜索联想
@@ -1454,9 +1259,9 @@ final class BiliDirectClient {
         buvidCookie = "buvid3=\(uuid)infoc"
     }
 
-    func search(keyword: String, page: Int = 1, order: String = "", duration: Int = 0) async throws -> [BiliSearchItem] {
+    func search(keyword: String, page: Int = 1, order: String = "") async throws -> [BiliSearchItem] {
         let key = try await wbiKeyWithRefresh()
-        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key, order: order, duration: duration)
+        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key, order: order)
         if let items = BiliSearch.decode(signedData), !items.isEmpty { return items }
         let challenge = BiliSearch.isChallenge(signedData)
         // The response body is the only evidence of which shape broke the
@@ -1468,7 +1273,7 @@ final class BiliDirectClient {
         print("SEARCH signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         // gaia 挑战只认传输指纹，与签名无关：同一 headers 走 unsigned 老
         // 接口（runner 探针证实同网络放行），响应形状相同、decode 共用。
-        let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil, order: order, duration: duration)
+        let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil, order: order)
         if let items = BiliSearch.decode(fallbackData) {
             if items.isEmpty {
                 // A genuinely empty unsigned page is legitimate for an
@@ -1482,26 +1287,6 @@ final class BiliDirectClient {
         throw BiliDirectError.badSearchResponse
     }
 
-    /// 用户搜索：同一 search/type 端点换 search_type=bili_user，
-    /// 响应形状与视频搜索同构，降级腿也完全同构（gaia 挑战只认
-    /// 传输指纹，与 search_type 无关）。
-    func searchUsers(keyword: String, page: Int = 1) async throws -> [BiliSearchUser] {
-        let key = try await wbiKeyWithRefresh()
-        let signedData = try await searchData(keyword: keyword, page: page, signed: true, key: key, searchType: "bili_user")
-        if let users = BiliSearch.decodeUsers(signedData), !users.isEmpty { return users }
-        let challenge = BiliSearch.isChallenge(signedData)
-        print("SEARCHU signed decode fail challenge=\(challenge): \(String(data: signedData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        let fallbackData = try await searchData(keyword: keyword, page: page, signed: false, key: nil, searchType: "bili_user")
-        if let users = BiliSearch.decodeUsers(fallbackData) {
-            if users.isEmpty {
-                print("SEARCHU fallback empty: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            }
-            return users
-        }
-        print("SEARCHU fallback decode fail: \(String(data: fallbackData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        throw BiliDirectError.badSearchResponse
-    }
-
     /// 搜索联想：suggest 端点免签名免 buvid，浏览器 UA + Referer 即过。
     /// 解码层不抛错（坏载荷归空数组），传输错误才向上抛，由 UI 静默
     /// 吞掉——联想是锦上添花，不值得打断搜索主流程。
@@ -1511,35 +1296,6 @@ final class BiliDirectClient {
             request(url: url, referer: "https://www.bilibili.com/")
         )
         return BiliSuggest.decode(data)
-    }
-
-    /// UP 主投稿列表：x/space/wbi/arc/search。四道门禁全要——wbi 签名
-    /// （unsigned 版本 2022 起回错误页）、SPA 指纹参数（缺了 -352）、
-    /// 真 buvid 对（伪造的 -352）、浏览器 UA。没有 unsigned 降级腿可换
-    /// （同端点画像只有这一条），失败交给调用方降级 UI；Python 探针
-    /// fetch_space_catalog.py 用真实请求验证过全部门禁。order 同搜索侧：
-    /// pubdate=最新发布（缺省）、click=最多播放，随签名一起进门禁。
-    func spaceVideos(mid: UInt64, page: Int = 1, order: String = "pubdate") async throws -> [BiliSearchItem] {
-        let key = try await wbiKeyWithRefresh()
-        let cookie = try await realBuvidCookie()
-        var params: [String: String] = [
-            "mid": String(mid),
-            "pn": String(page),
-            "ps": "30",
-            "order": order,
-        ]
-        for (name, value) in BiliSpace.fingerprint { params[name] = value }
-        params["wts"] = String(Int(Date().timeIntervalSince1970))
-        let query = WbiSign.signedQuery(params, key: key)
-        let url = URL(string: "https://api.bilibili.com/x/space/wbi/arc/search?\(query)")!
-        let (data, _) = try await fetch(
-            request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: cookie)
-        )
-        guard let items = BiliSpace.decodeVideos(data) else {
-            print("SPACE decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badSpaceResponse
-        }
-        return items
     }
 
     // feat 333 自评删除判定用会话级 mid 缓存: nav 腿一次成功后本会话
@@ -1766,56 +1522,6 @@ final class BiliDirectClient {
 
     private func radioCookie() -> String { "buvid3=\(LocalBuvidStore.ensure())" }
 
-    /// UP主合集货架（feat 138）：x/polymer/web-space/home/seasons_list。
-    /// 免签名端点（wbi 不拦），referer 挂
-    /// space 域对齐 web 前台。每页 page_size=20（feat 280 翻页：调用
-    /// 侧传 pageNum 拉后续页，页 1 缺省兼容旧调用面）。行解析失败归
-    /// 空货架由调用侧降级。
-    func seasonsList(mid: UInt64, pageNum: Int = 1) async throws -> [BiliSeasonSummary] {
-        var comps = URLComponents(string: "https://api.bilibili.com/x/polymer/web-space/home/seasons_list")!
-        comps.queryItems = [
-            URLQueryItem(name: "mid", value: String(mid)),
-            URLQueryItem(name: "page_num", value: String(max(1, pageNum))),
-            URLQueryItem(name: "page_size", value: String(SeasonShelfPlan.pageSize)),
-        ]
-        guard let url = comps.url else { throw BiliDirectError.badSpaceResponse }
-        let (data, _) = try await fetch(
-            request(url: url, referer: "https://space.bilibili.com/\(mid)/")
-        )
-        let rows = BiliSeasonSummary.decodeList(data)
-        if rows.isEmpty {
-            print("SEASONS empty: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        }
-        return rows
-    }
-
-    /// feat 280 合集货架翻页纯计划（同 BestMatchPlan 家族）：下一页
-    /// 并进货架的合并与续页判定。seasonId keep-first 去重——重叠页/
-    /// 重复合集不产生重复 chip（ForEach id: \.seasonId 面已天然防
-    /// 重渲染，本层管数据面）；续页判定 = 下一页满页（count ≥
-    /// page_size）才有更多，短页即 API 末页信号，空页归无更多且货
-    /// 架原样。loadSeasonShelf 首页侧同用此判定。
-    enum SeasonShelfPlan {
-        /// 与 seasonsList 的 page_size 同一真源。
-        static let pageSize = 20
-
-        struct Append: Equatable {
-            let merged: [BiliSeasonSummary]
-            let hasMore: Bool
-        }
-
-        static func append(current: [BiliSeasonSummary], next: [BiliSeasonSummary],
-                           pageSize: Int = SeasonShelfPlan.pageSize) -> Append {
-            var seen = Set(current.map(\.seasonId))
-            var fresh: [BiliSeasonSummary] = []
-            for row in next where !seen.contains(row.seasonId) {
-                seen.insert(row.seasonId)
-                fresh.append(row)
-            }
-            return Append(merged: current + fresh, hasMore: next.count >= pageSize)
-        }
-    }
-
     /// finger/spi 领真 buvid 对并缓存。返回 cookie 头串。
     private func realBuvidCookie() async throws -> String {
         if let realBuvid { return realBuvid }
@@ -1848,7 +1554,7 @@ final class BiliDirectClient {
     }
 
     /// feat 222 写腿统一 cookie：真 buvid 对优先。gaia 对伪造 buvid 在
-    /// 敏感端点直接挑战（space -352 实证同族），收藏/点赞/评论/关注全
+    /// 敏感端点直接挑战（space -352 实证同族），收藏/点赞/评论全
     /// 挂同一张伪造 buvid 上读账——swap 成 finger/spi 领的真对。领对失
     /// 败不拦写：回退伪造继续走（与旧行为等价，诊断面负责报真腿）。
     private func authedCookie(sessdata: String, jct: String) async -> String {
@@ -1859,23 +1565,8 @@ final class BiliDirectClient {
     }
 
     /// signed 走 wbi/search/type（query 自带 w_rid），unsigned 走老接口。
-    /// searchType 缺省 video；用户搜索传 bili_user。
-    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, searchType: String = "video", order: String = "", duration: Int = 0) async throws -> Data {
-        var params: [String: String] = [
-            "search_type": searchType,
-            "keyword": keyword,
-            "page": String(page),
-        ]
-        // 排序筛选：综合排序是空串缺省，只有显式选了最多播放(click)或
-        // 最新发布(pubdate)才带 order 参数；签名腿与降级腿同享。
-        if !order.isEmpty {
-            params["order"] = order
-        }
-        // 时长筛选：0（全部）是空参数缺省，只有显式选档才带 duration
-        // 参数；签名腿与降级腿同享（与 order 同构）。
-        if duration > 0 {
-            params["duration"] = String(duration)
-        }
+    private func searchData(keyword: String, page: Int, signed: Bool, key: String?, order: String = "") async throws -> Data {
+        var params = BiliSearch.videoParams(keyword: keyword, page: page, order: order)
         var path = "search/type"
         if signed {
             params["wts"] = String(Int(Date().timeIntervalSince1970))
@@ -2621,44 +2312,6 @@ final class BiliDirectClient {
         print("COMMENT-REPLY reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
         return .rejected
     }
-
-    /// feat 106 关注/取关 UP 主：POST x/relation/modify。与评论同族
-    /// mutations 门禁（SESSDATA + bili_jct），按 mid 寻址（调用侧从
-    /// owner 信息携带）。拒绝不抛错返回 outcome，与评论发送同契约。
-    func followUser(mid: UInt64, follow: Bool) async throws -> BiliLikeOutcome {
-        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
-            return .notLoggedIn
-        }
-        let url = URL(string: "https://api.bilibili.com/x/relation/modify")!
-        var r = request(url: url, referer: "https://space.bilibili.com/\(mid)/",
-                        cookie: await authedCookie(sessdata: sessdata, jct: jct))
-        r.httpMethod = "POST"
-        r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        r.httpBody = RelationModify.payload(fid: mid, act: follow ? RelationModify.actFollow : RelationModify.actUnfollow, csrf: jct).data(using: .utf8)
-        let (data, _) = try await fetch(r)
-        // 形状与评论同族 {code: 0, ...}；gaia 挑战体没有 code。
-        struct Envelope: Decodable { let code: Int? }
-        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
-            print("FOLLOW-USER challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return .rejected
-        }
-        if code == 0 { return .ok }
-        if code == -101 { return .notLoggedIn }
-        print("FOLLOW-USER reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        return .rejected
-    }
-
-    /// feat 106 查询与某 UP 主的关注关系：GET x/relation。查不到/未登录
-    /// (-101)/挑战体一律返回 nil，调用侧降级为"未关注"乐观态——查询
-    /// 失败不该挡住 sheet 呈现。
-    func queryRelation(mid: UInt64) async -> BiliRelation? {
-        let url = URL(string: "https://api.bilibili.com/x/relation?fid=\(mid)")!
-        let r = request(url: url, referer: "https://space.bilibili.com/\(mid)/", cookie: buvidCookie)
-        guard let (data, _) = try? await fetch(r) else { return nil }
-        if let relation = BiliRelation.decode(data) { return relation }
-        print("RELATION decode/挑战: \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        return nil
-    }
 }
 
 /// feat 101 点赞结果的确定形态，View 层乐观回退按 outcome 分支。
@@ -3190,45 +2843,6 @@ enum CommentPost {
     static func isSendable(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-}
-
-/// feat 106 关注/取关 UP 主 body。fid=UP 主 mid，act=1 关注、2 取消
-/// 关注（B 站 relation/modify 的现行枚举），re_src=11 是 web 端来源
-/// 约定。响应 {code:0}；未登录 -101，与评论发送同一回报模式。
-enum RelationModify {
-    static func payload(fid: UInt64, act: Int, csrf: String) -> String {
-        "fid=\(fid)&act=\(act)&re_src=11&csrf=\(csrf)"
-    }
-
-    static let actFollow = 1
-    static let actUnfollow = 2
-
-    /// 动作中文名：未知值落"关注"（写侧默认）。
-    static func actName(for act: Int) -> String {
-        act == actUnfollow ? "取消关注" : "关注"
-    }
-}
-
-/// feat 106 x/relation 的 data 节：attribute 0=未关注、2=已关注、
-/// 3=特别关注（都算关注面）、128=拉黑。mtime 等字段宽容忽略。
-struct BiliRelation {
-    let attribute: Int
-
-    static func decode(_ data: Data) -> BiliRelation? {
-        struct Payload: Decodable {
-            struct Data_: Decodable {
-                // int8 直连无引号问题；漂移字段走宽容解码（tolerant-decode 先例）。
-                let attribute: Int?
-            }
-            let data: Data_?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let attribute = payload.data?.attribute else { return nil }
-        return BiliRelation(attribute: attribute)
-    }
-
-    /// 关注面派生：2 已关注、3 特别关注都算"已关注"。
-    var isFollowed: Bool { attribute == 2 || attribute == 3 }
 }
 
 /// 一页评论 + 翻页游标。nextCursor 为 nil 或 isEnd 为真表示没有下一页。

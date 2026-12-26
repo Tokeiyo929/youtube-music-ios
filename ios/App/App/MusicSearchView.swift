@@ -94,7 +94,7 @@ struct MusicSearchView: View {
     @State private var videoLookup = VideoLookup()
     @State private var query = ""
     @State private var results = MusicSearchSession()
-    @State private var filters = MusicSearchFilters()
+    @State private var sort: MusicSearchSort = .comprehensive
     @Environment(SearchHistory.self) private var history
     @FocusState private var fieldFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
@@ -104,7 +104,7 @@ struct MusicSearchView: View {
     private func resetSearchResults(_ term: String = "") {
         results.cancel()
         videoLookup.cancel()
-        results = MusicSearchSession(term: term, filters: filters)
+        results = MusicSearchSession(term: term, sort: sort)
     }
 
     private func fillSearch(_ term: String) {
@@ -120,7 +120,7 @@ struct MusicSearchView: View {
         query = keyword
         fieldFocused = false
         videoLookup.cancel()
-        if results.term == keyword, results.filters == filters, !results.isLink, results.phase != .failed {
+        if results.term == keyword, results.sort == sort, !results.isLink, results.phase != .failed {
             history.record(keyword)
             return
         }
@@ -134,8 +134,6 @@ struct MusicSearchView: View {
             // 350 查询面持久化: plain keyword 路径是唯一写点——
             // link/shortcode 执行不是查询面,还原时也不该重跑。
             LocalSearchFaceStore.save(term: keyword)
-            LocalSearchFaceStore.save(duration: filters.duration)
-            LocalSearchFaceStore.save(kind: filters.kind)
             results.loadPage(using: player)
         }
     }
@@ -156,8 +154,6 @@ struct MusicSearchView: View {
         let term = LocalSearchFaceStore.term()
         guard !term.isEmpty, results.term != term else { return }
         query = term
-        filters.duration = LocalSearchFaceStore.duration()
-        filters.kind = LocalSearchFaceStore.kind()
         resetSearchResults(term)
         results.loadPage(using: player)
         #if DEBUG
@@ -276,7 +272,6 @@ struct MusicSearchView: View {
                 player.harnessBestMatchRows = nil
                 player.harnessBestMatchQuery = nil
                 query = seed
-                filters.kind = .videos
                 resetSearchResults(seed)
                 _ = results.appendVideos(rows)
             }
@@ -286,20 +281,11 @@ struct MusicSearchView: View {
             // wbi-signed result list instead of the empty state.
             if let seed = player.harnessSearchQuery, !seed.isEmpty {
                 player.harnessSearchQuery = nil
-                // 133-search-duration rides the same seed contract: the
-                // probe can't reach this sheet's internal @State, so the
-                // duration chip is armed before presentation and consumed
-                // exactly once here.
-                if let duration = player.harnessSearchDuration {
-                    filters.duration = MusicSearchDuration(rawValue: max(0, duration)) ?? .all
-                    player.harnessSearchDuration = nil
-                }
                 runSearch(seed)
             }
             if let seed = player.harnessLyricsQuery {
                 player.harnessLyricsQuery = nil
                 query = seed
-                filters.kind = .videos
                 resetSearchResults(seed)
                 _ = results.appendVideos([])
                 player.harnessLyricsOut = "hits:\(results.lyrics.count)"
@@ -379,7 +365,7 @@ struct MusicSearchView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .padding(.trailing, 8)
-                TextField("搜索歌曲或 UP 主", text: $query)
+                TextField("搜索歌曲", text: $query)
                     .focused($fieldFocused)
                     .submitLabel(.search)
                     .onSubmit { runSearch(query) }
@@ -449,7 +435,7 @@ struct MusicSearchView: View {
         return ZStack {
             VStack(spacing: 0) {
                 if !results.term.isEmpty && !results.isLink {
-                    searchFilters
+                    searchSort
                 }
                 resultsList
             }
@@ -506,13 +492,7 @@ struct MusicSearchView: View {
         } else if results.isLink, let item = results.videos.first {
             List { searchRow(item) }
                 .listStyle(.plain)
-        } else if filters.kind == .users && !results.users.isEmpty {
-            List {
-                ForEach(results.users, id: \.mid) { user in userRow(user) }
-                moreFooter
-            }
-            .listStyle(.plain)
-        } else if filters.kind == .videos && (results.bestMatch != nil || !results.videos.isEmpty) {
+        } else if results.bestMatch != nil || !results.videos.isEmpty {
             List {
                 if let top = results.bestMatch {
                     Section("最佳匹配") {
@@ -597,70 +577,22 @@ struct MusicSearchView: View {
         }
     }
 
-    private var searchFilters: some View {
-        HStack {
-            Picker("结果类型", selection: $filters.kind) {
-                ForEach(MusicSearchKind.allCases, id: \.self) { candidate in
+    private var searchSort: some View {
+        Menu {
+            Picker("排序", selection: $sort) {
+                ForEach(MusicSearchSort.allCases, id: \.self) { candidate in
                     Text(candidate.label).tag(candidate)
                 }
             }
-            .pickerStyle(.segmented)
-
-            if filters.kind == .videos {
-                Menu {
-                    Picker("排序", selection: $filters.sort) {
-                        ForEach(MusicSearchSort.allCases, id: \.self) { candidate in
-                            Text(candidate.label).tag(candidate)
-                        }
-                    }
-                } label: {
-                    Label(filters.sort.label, systemImage: "arrow.up.arrow.down")
-                        .frame(minHeight: 44)
-                }
-                .accessibilityLabel("搜索结果排序，\(filters.sort.label)")
-                Menu {
-                    Picker("时长", selection: $filters.duration) {
-                        ForEach(MusicSearchDuration.allCases, id: \.self) { candidate in
-                            Text(candidate.label).tag(candidate)
-                        }
-                    }
-                } label: {
-                    Label(filters.duration.label, systemImage: "clock")
-                        .frame(minHeight: 44)
-                }
-                .accessibilityLabel("搜索结果时长筛选，\(filters.duration.label)")
-            }
-        }
-        .onChange(of: filters) { _, _ in runSearch(results.term) }
-        .padding(.horizontal, PlayerStyle.sidePadding)
-        .padding(.top, 6)
-    }
-
-    private func userRow(_ user: BiliSearchUser) -> some View {
-        NavigationLink {
-            SpaceVideosView(artistName: user.name, knownMID: user.mid)
         } label: {
-            HStack(spacing: 12) {
-                AsyncImage(url: user.pic) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Circle().fill(.quaternary)
-                }
-                .frame(width: 40, height: 40)
-                .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(user.name)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Text("\(BiliVideoDetail.countText(user.fans))粉丝 · \(BiliVideoDetail.countText(user.videos))个视频")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .frame(minHeight: 44)
+            Label(sort.label, systemImage: "arrow.up.arrow.down")
+                .font(.subheadline)
+                .frame(minHeight: 44)
         }
-        .accessibilityHint("查看投稿")
+        .accessibilityLabel("搜索结果排序，\(sort.label)")
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.horizontal, PlayerStyle.sidePadding)
+        .onChange(of: sort) { _, _ in runSearch(results.term) }
     }
 }
 
@@ -807,509 +739,6 @@ private struct RemotePlaylistRows: View {
                            playlistRow: (isCurrent: current == index, isQueued: queued.contains(tracks[index].mediaID), play: {
                 Task { await player.selectListRow(at: index, in: tracks, origin: origin) }
             }))
-        }
-    }
-}
-
-struct SpaceVideosView: View {
-    @Environment(MusicPlayerModel.self) private var player
-    let artistName: String
-    var knownMID: UInt64? = nil
-    @State private var pageDetail: PagesSheetData?
-    @State private var videoLookup = VideoLookup()
-
-    @State private var mid: UInt64?
-    @State private var rows: [BiliSearchItem] = []
-    @State private var page = 1
-    @State private var hasMoreResults = false
-    @State private var isLoadingMore = false
-    @State private var paginationFailed = false
-    @State private var isResolving = true
-    @State private var failureDetail: String?
-    @State private var order: SpaceVideoSort = .pubdate
-    @State private var pendingOrder: SpaceVideoSort?
-    @State private var request: Task<Void, Never>?
-    // feat 106 关注行状态：relation 查询失败降级未关注（nil 查询不该
-    // 挡住投稿页呈现）；busy 防连点；hint 承载关注/取关成败文案（含
-    // 未登录指引，同 103/104 行内 hint 风格）。
-    @State private var isFollowed = false
-    @State private var isFollowBusy = false
-    @State private var followHint: String?
-    // feat 138 合集货架：seasons_list 一页 chips；点开经 view(bvid:)
-    // 拿整季（136 同通路），呈现走视图本地 sheet-over-sheet（78 详情
-    // 页同契，关内层回投稿页不回根）。
-    @State private var seasons: [BiliSeasonSummary] = []
-    @State private var detailPicker = PlaylistPicker()
-    @State private var seasonDetail: BiliSeason?
-    // feat 280 货架翻页：当前页号（首页=1）、「更多合集」chip 旗、
-    // 翻页防重入。hasMore 由 SeasonShelfPlan 判定，种子侧门可覆写。
-    @State private var seasonPageNum = 1
-    @State private var seasonsHasMore = false
-    @State private var isLoadingMoreSeasons = false
-
-    private enum SpaceVideoSort: String, CaseIterable {
-        case pubdate
-        case click
-
-        var label: String { self == .pubdate ? "最新发布" : "最多播放" }
-    }
-
-    var body: some View {
-        Group {
-            if let failureDetail {
-                ContentUnavailableView {
-                    Label("无法加载UP主投稿", systemImage: "person.crop.square.badge.xmark")
-                } description: {
-                    Text(failureDetail)
-                } actions: {
-                    Button("重试") { request = Task { await resolveAndLoad() } }
-                }
-            } else if isResolving {
-                ProgressView()
-            } else {
-                VStack(spacing: 0) {
-                    if mid != nil {
-                        followHeader
-                            .padding(.horizontal, PlayerStyle.sidePadding)
-                            .padding(.top, 8)
-                    }
-                    if !seasons.isEmpty {
-                        seasonShelf
-                            .padding(.top, 6)
-                    }
-                    orderChips
-                    if rows.isEmpty {
-                        ContentUnavailableView("暂无投稿", systemImage: "person.crop.square")
-                    } else {
-                        List {
-                            ForEach(rows, id: \.bvid) { item in
-                                RemoteTrackRow(item: item, showsAuthor: knownMID != nil,
-                                               showsMenu: knownMID != nil, videoAction: { action in
-                                    await videoLookup.resolve(item, using: player, action: action) { pageDetail = $0 }
-                                })
-                            }
-                            if hasMoreResults {
-                                paginationRow
-                                    .id(order)
-                            }
-                        }
-                        .listStyle(.plain)
-                    }
-                }
-            }
-        }
-        .navigationTitle(artistName)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
-        .sheet(item: $seasonDetail) { season in
-            // 内层 sheet 显式包 NavigationStack（sheet 裸呈现工具栏死
-            // 接线铁律：无宿主 .navigationTitle 恒不渲染）。
-            NavigationStack { SeasonDetailView(season: season) }.playlistPickerHost(detailPicker)
-        }
-        .task {
-            if mid == nil && failureDetail == nil { await resolveAndLoad() }
-        }
-        .onDisappear {
-            videoLookup.cancel()
-            request?.cancel()
-            request = nil
-            pendingOrder = nil
-            isLoadingMore = false
-        }
-        .appColorScheme()
-    }
-
-    private var paginationRow: some View {
-        HStack {
-            Spacer()
-            if isLoadingMore {
-                ProgressView()
-            } else {
-                Button(paginationFailed ? "重试加载更多" : "加载更多") { loadMore() }
-                    .disabled(pendingOrder != nil)
-            }
-            Spacer()
-        }
-        .onAppear { if !paginationFailed { loadMore() } }
-    }
-
-    /// feat 138 合集货架：横滚 chips（封面 120x68 + 标题 + 集数角标）。
-    /// 禁 minimumScaleFactor（CJK 字形会被丢，chip 标题只 lineLimit(1)）。
-    private var seasonShelf: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("合集")
-                .font(.footnote)
-                .foregroundColor(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(seasons, id: \.seasonId) { summary in
-                        Button { openSeason(summary) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    CachedArtwork(url: summary.cover.flatMap { URL(string: $0) }) { image in
-                                        image.resizable().scaledToFill()
-                                    } placeholder: {
-                                        Color.secondary.opacity(0.12)
-                                    }
-                                    .frame(width: 120, height: 68)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    Text("\(summary.total) 集")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 5))
-                                        .padding(4)
-                                }
-                                Text(summary.title)
-                                    .font(.caption)
-                                    .lineLimit(1)
-                                    .foregroundColor(.primary)
-                                    .frame(width: 120, alignment: .leading)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        #if DEBUG
-                        .onAppear {
-                            // 138 尾窗 trigger：首个 chip onAppear 注册
-                            //（同 106 关注行），probe 现场调用走真点开
-                            // 路径。首胜注册——后续 chip 不覆盖。
-                            if TestHarness.seasonShelfTrigger == nil {
-                                TestHarness.seasonShelfTrigger = { openSeason(summary) }
-                            }
-                            TestHarness.seasonShelfReport?("shelf-chip \(summary.seasonId) total=\(summary.total)")
-                        }
-                        #endif
-                    }
-                    // feat 280「更多合集」chip：满页才有（hasMore），
-                    // 点按拉下一页经 SeasonShelfPlan 并入；翻页中转
-                    // ProgressView。probe 走 onAppear 注册的 trigger
-                    // 真点按路径（138 seasonShelfTrigger 同形状）。
-                    if seasonsHasMore {
-                        Button {
-                            Task { await loadMoreSeasons() }
-                        } label: {
-                            VStack(spacing: 4) {
-                                if isLoadingMoreSeasons {
-                                    ProgressView()
-                                } else {
-                                    Image(systemName: "square.grid.2x2")
-                                        .font(.title3)
-                                    Text("更多合集")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-                            .frame(width: 64, height: 68)
-                            .background(Color.secondary.opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-                        #if DEBUG
-                        .onAppear {
-                            if TestHarness.seasonShelfMoreTrigger == nil {
-                                TestHarness.seasonShelfMoreTrigger = { Task { await loadMoreSeasons() } }
-                            }
-                            TestHarness.seasonShelfReport?("more-chip on")
-                        }
-                        #endif
-                    }
-                }
-            }
-            #if DEBUG
-            .onDisappear {
-                TestHarness.seasonShelfTrigger = nil
-                TestHarness.seasonShelfMoreTrigger = nil
-            }
-            #endif
-        }
-        .padding(.horizontal, PlayerStyle.sidePadding)
-    }
-
-    private func openSeason(_ summary: BiliSeasonSummary) {
-        guard !summary.bvid.isEmpty else { return }
-        Task { await openSeasonFromEntry(summary) }
-    }
-
-    private func openSeasonFromEntry(_ summary: BiliSeasonSummary) async {
-        let season = await MusicPlayerModel.loadSeason(bvid: summary.bvid)
-        guard let season, !season.items.isEmpty else {
-            #if DEBUG
-            TestHarness.seasonShelfReport?("open-empty \(summary.seasonId)")
-            #endif
-            return
-        }
-        seasonDetail = season
-        #if DEBUG
-        TestHarness.seasonShelfReport?("opened \(summary.seasonId) items=\(season.items.count)")
-        #endif
-    }
-
-    /// 货架加载：CI 侧门种子优先；失败归空数组不挡投稿页。feat 280：
-    /// 同时落首页续页旗（满页 pageSize 才有点「更多合集」，种子侧门
-    /// 用 harnessSpaceSeasonsHasMore 覆写让烟窗免造 20 行满页）。
-    private func loadSeasonShelf(mid: UInt64) async -> [BiliSeasonSummary] {
-        #if DEBUG
-        if let seeded = TestHarness.harnessSpaceSeasons {
-            seasonsHasMore = TestHarness.harnessSpaceSeasonsHasMore
-                ?? (seeded.count >= BiliDirectClient.SeasonShelfPlan.pageSize)
-            return seeded
-        }
-        #endif
-        do {
-            let rows = try await BiliDirectClient.shared.seasonsList(mid: mid)
-            let first = BiliDirectClient.SeasonShelfPlan.append(current: [], next: rows)
-            seasonsHasMore = first.hasMore
-            return rows
-        } catch {
-            seasonsHasMore = false
-            return []
-        }
-    }
-
-    /// feat 280 货架翻页加载更多：拉下一页经 SeasonShelfPlan 并进货架
-    /// （keep-first 去重，重叠页/重复合集不产生重复 chip）；短页即末
-    /// 页，hasMore=false 收掉「更多合集」chip。翻页失败静默保留 chip
-    /// 可重试——货架并行可失败姿态，绝不挡投稿页。
-    private func loadMoreSeasons() async {
-        guard !isLoadingMoreSeasons, seasonsHasMore, let mid else { return }
-        isLoadingMoreSeasons = true
-        defer { isLoadingMoreSeasons = false }
-        let next: [BiliSeasonSummary]?
-        #if DEBUG
-        next = TestHarness.harnessSpaceSeasonsNext
-        #else
-        next = nil
-        #endif
-        let rows: [BiliSeasonSummary]
-        if let next {
-            rows = next
-        } else {
-            do {
-                rows = try await BiliDirectClient.shared.seasonsList(mid: mid, pageNum: seasonPageNum + 1)
-            } catch {
-                return
-            }
-        }
-        applySeasonPage(next: rows)
-    }
-
-    /// 翻页应用：plan 合并落货架/续页旗/页号。DEBUG 回报合并面（烟
-    /// 窗判据走 seasonShelfReport 同一通道：完整 id 序 + hasMore 定谳）。
-    private func applySeasonPage(next: [BiliSeasonSummary]) {
-        let plan = BiliDirectClient.SeasonShelfPlan.append(current: seasons, next: next,
-                                                     pageSize: BiliDirectClient.SeasonShelfPlan.pageSize)
-        seasons = plan.merged
-        seasonsHasMore = plan.hasMore
-        seasonPageNum += 1
-        #if DEBUG
-        TestHarness.seasonShelfReport?(
-            "merged [\(plan.merged.map { String($0.seasonId) }.joined(separator: ","))] hasMore=\(plan.hasMore)")
-        #endif
-    }
-
-    private func resolveAndLoad() async {
-        failureDetail = nil
-        isResolving = true
-        defer { if !Task.isCancelled { isResolving = false } }
-        do {
-            let resolved: UInt64?
-            if let knownMID {
-                resolved = knownMID
-            } else {
-                let users = try await BiliDirectClient.shared.searchUsers(keyword: artistName)
-                resolved = (users.first { $0.name == artistName } ?? users.first)?.mid
-            }
-            guard !Task.isCancelled else { return }
-            guard let resolved, resolved != 0 else {
-                failureDetail = "没有找到「\(artistName)」的 UP 主空间"
-                return
-            }
-            let fetched = try await BiliDirectClient.shared.spaceVideos(mid: resolved)
-            guard !Task.isCancelled else { return }
-            mid = resolved
-            rows = fetched
-            hasMoreResults = !fetched.isEmpty
-            // feat 138: 货架与投稿列表并行可失败——拉取失败给空货架，
-            // 绝不挡投稿页呈现（106 relation 查询同姿态）。
-            if !Task.isCancelled {
-                seasons = await loadSeasonShelf(mid: resolved)
-            }
-            // feat 106: mid 落定后补拉关注关系（查询失败降级未关注）。
-            await refreshRelation()
-        } catch {
-            guard !Task.isCancelled else { return }
-            #if DEBUG
-            if let seeded = TestHarness.harnessSpaceSeasons {
-                seasons = seeded
-                return
-            }
-            #endif
-            failureDetail = PlaybackState.failureText(for: error)
-        }
-    }
-
-    /// feat 106 关注行（B 站空间页的"关注 UP主"）：左侧 UP主身份、右侧
-    /// 关注/已关注胶囊。先查 x/relation 落初始态；点按走 relation/modify，
-    /// 未登录/风控给行内 hint（同 103/104 回报模式）。
-    private var followHeader: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "person.crop.circle")
-                .font(.system(size: 22))
-                .foregroundStyle(Color.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(artistName)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                if let followHint {
-                    Text(followHint)
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(2)
-                }
-            }
-            Spacer(minLength: 0)
-            Button {
-                toggleFollow()
-            } label: {
-                HStack(spacing: 6) {
-                    if isFollowBusy {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: isFollowed ? "person.checkmark" : "person.badge.plus")
-                        Text(isFollowed ? "已关注" : "关注")
-                    }
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.primary)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 34)
-                .background(.quaternary, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(isFollowBusy)
-            .accessibilityLabel(isFollowed ? "已关注UP主" : "关注UP主")
-            #if DEBUG
-            // 106 尾窗 trigger：关注行 onAppear 注册、probe 现场调用走
-            // 真提交路径（CI 无 SESSDATA，未登录分支给确定文案并单次回报）。
-            .onAppear { TestHarness.followUpTrigger = { toggleFollow() } }
-            .onDisappear { TestHarness.followUpTrigger = nil }
-            #endif
-        }
-        .padding(.vertical, 8)
-    }
-
-    private func refreshRelation() async {
-        guard let mid else { return }
-        let relation = await BiliDirectClient.shared.queryRelation(mid: mid)
-        isFollowed = relation?.isFollowed ?? false
-    }
-
-    private func toggleFollow() {
-        guard !isFollowBusy, let mid else { return }
-        let follow = !isFollowed
-        isFollowBusy = true
-        Task { await submitFollow(mid: mid, follow: follow) }
-    }
-
-    /// 与 CommentsView.send 同族：await 后直接写行内状态（View 方法
-    /// 已在主上下文），outcome 三分支各给确定文案与单次回报。
-    private func submitFollow(mid: UInt64, follow: Bool) async {
-        let outcome: BiliLikeOutcome
-        do {
-            outcome = try await BiliDirectClient.shared.followUser(mid: mid, follow: follow)
-        } catch {
-            outcome = .rejected
-        }
-        isFollowBusy = false
-        switch outcome {
-        case .ok:
-            isFollowed = follow
-            followHint = follow ? "已关注「\(artistName)」" : "已取消关注"
-            #if DEBUG
-            TestHarness.followUpReport?(follow ? "followed" : "unfollowed")
-            #endif
-        case .notLoggedIn:
-            followHint = PlaybackState.biliLoginHint
-            #if DEBUG
-            TestHarness.followUpReport?("not-logged-in hint")
-            #endif
-        case .rejected:
-            followHint = "请求被拒绝（风控或服务端），稍后再试"
-            #if DEBUG
-            TestHarness.followUpReport?("rejected")
-            #endif
-        }
-    }
-
-    private var orderChips: some View {
-        HStack(spacing: 8) {
-            ForEach(SpaceVideoSort.allCases, id: \.self) { candidate in
-                Button { switchOrder(candidate) } label: {
-                    Text(candidate.label)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(order == candidate ? Color.primary : Color.secondary)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 32)
-                        .background(order == candidate ? Color.primary.opacity(0.15) : Color(uiColor: .quaternarySystemFill),
-                                    in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(order == candidate ? [.isSelected] : [])
-                .disabled(pendingOrder != nil)
-            }
-            if pendingOrder != nil { ProgressView() }
-            Spacer()
-        }
-        .padding(.horizontal, PlayerStyle.sidePadding)
-        .padding(.top, 6)
-    }
-
-    private func switchOrder(_ candidate: SpaceVideoSort) {
-        guard candidate != order, let mid, pendingOrder == nil else { return }
-        request?.cancel()
-        isLoadingMore = false
-        pendingOrder = candidate
-        request = Task {
-            do {
-                let fetched = try await BiliDirectClient.shared.spaceVideos(mid: mid, page: 1, order: candidate.rawValue)
-                guard !Task.isCancelled else { return }
-                page = 1
-                rows = fetched
-                hasMoreResults = !fetched.isEmpty
-                paginationFailed = false
-                pendingOrder = nil
-                order = candidate
-            } catch {
-                guard !Task.isCancelled else { return }
-                pendingOrder = nil
-            }
-        }
-    }
-
-    private func loadMore() {
-        guard hasMoreResults, !isLoadingMore, let mid, pendingOrder == nil else { return }
-        let nextPage = page + 1
-        let currentOrder = order
-        isLoadingMore = true
-        paginationFailed = false
-        request = Task {
-            do {
-                let fetched = try await BiliDirectClient.shared.spaceVideos(mid: mid, page: nextPage,
-                                                                         order: currentOrder.rawValue)
-                guard !Task.isCancelled else { return }
-                var known = Set(rows.map(\.bvid))
-                let fresh = fetched.filter { known.insert($0.bvid).inserted }
-                rows += fresh
-                page = nextPage
-                hasMoreResults = !fresh.isEmpty
-            } catch {
-                guard !Task.isCancelled else { return }
-                paginationFailed = true
-            }
-            isLoadingMore = false
         }
     }
 }

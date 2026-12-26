@@ -33,7 +33,6 @@ struct CorePlaybackTests {
         gaiaChallengeChecks()
         commentLikeChecks()
         commentPostChecks()
-        relationChecks()
         dataSaverChecks()
         queueReorderChecks()
         sleepTimerChecks()
@@ -242,7 +241,6 @@ struct CorePlaybackTests {
         uniquePlaylistNameChecks()
         playbackInfoSnapshotChecks()
         songMatchPlanChecks()
-        seasonShelfPlanChecks()
         routeResumeChecks()
         networkResumeChecks()
         karaokeSweepChecks()
@@ -344,38 +342,6 @@ struct CorePlaybackTests {
         precondition(SongMatchPlan.verdictText(failure) == "识别失败：网络中断", "失败带说明")
         precondition(SongMatchPlan.verdictText(noMatch) == "没听出这是什么歌", "无 match 落未识别")
         precondition(SongMatchPlan.verdictText(SongMatchPlan.parseSeed("err|  ")) == "识别失败：服务不可用", "err 空说明落兜底文案")
-    }
-
-    /// feat 280 合集货架翻页纯计划：keep-first seasonId 去重盖重叠页
-    /// 与同页内重复两支（计数按原始页算续页判定，去重不减输入）；
-    /// hasMore >= 语义三边钉——短页(pageSize-1)假、恰等满页真、超满
-    /// 页真（满页=API 末页信号只看下一页行数，与去重无关）；空页货
-    /// 架原样判无更多；pageSize 参数穿透钉（种子侧门覆写小页容量）。
-    static func seasonShelfPlanChecks() {
-        func row(_ id: Int64, _ title: String) -> BiliSeasonSummary {
-            BiliSeasonSummary(seasonId: id, title: title, total: 1, bvid: "BV\(id)")
-        }
-        let base = [row(1, "A"), row(2, "B")]
-        let fullPage = Array(0..<BiliDirectClient.SeasonShelfPlan.pageSize).map { row(Int64($0), "s\($0)") }
-        precondition(BiliDirectClient.SeasonShelfPlan.append(current: [], next: fullPage).hasMore,
-                     "恰等满页判续页（>= 语义）")
-        precondition(BiliDirectClient.SeasonShelfPlan.append(current: [], next: Array(fullPage.dropLast())).hasMore == false,
-                     "短页即末页信号")
-        precondition(BiliDirectClient.SeasonShelfPlan.append(current: [], next: fullPage + [row(99, "x")]).hasMore,
-                     "超满页判续页")
-        let overlap = BiliDirectClient.SeasonShelfPlan.append(
-            current: base, next: [row(2, "B"), row(3, "C"), row(4, "D")])
-        precondition(overlap.merged.map(\.seasonId) == [1, 2, 3, 4], "重叠页 keep-first 去重保序")
-        precondition(!overlap.hasMore, "短页并入不判续页")
-        let dupInside = BiliDirectClient.SeasonShelfPlan.append(
-            current: [], next: [row(7, "X"), row(7, "Y")], pageSize: 5)
-        precondition(dupInside.merged.map(\.seasonId) == [7], "同页重复留首")
-        precondition(!dupInside.hasMore, "续页判定按原始页行数（去重不减输入）")
-        let empty = BiliDirectClient.SeasonShelfPlan.append(current: base, next: [])
-        precondition(empty.merged.map(\.seasonId) == [1, 2], "空页货架原样")
-        precondition(!empty.hasMore, "空页判无更多")
-        precondition(BiliDirectClient.SeasonShelfPlan.append(current: [], next: fullPage, pageSize: 2).hasMore,
-                     "小页容量覆写生效")
     }
 
     /// feat 184 逐字歌词卡拉OK扫光：行窗=下一行起点(LRC 语义)，尾行
@@ -537,10 +503,12 @@ struct CorePlaybackTests {
         var legacy = remote
         legacy["local_fav_subscriptions"] = ["42": ["name": "A"]]
         legacy["favsync_auto_on"] = true
+        legacy["local_search_face_kind"] = "users"
+        legacy["local_search_face_duration"] = 2
         try MusicCloudState.restore(legacy, defaults: defaults)
         precondition(defaults.object(forKey: "local_fav_subscriptions") == nil)
         let upgraded = try MusicCloudState.merged(local: remote, remote: legacy, base: legacy)
-        precondition(MusicCloudState.equal(upgraded, remote), "old subscriptions retire without changing saved music")
+        precondition(MusicCloudState.equal(upgraded, remote), "retired fields are ignored without changing saved music")
         try MusicCloudState.restore(remote, defaults: defaults)
         precondition(LocalQueueStore.load(defaults: defaults)?.tracks.first?.continuesVideo == true)
         precondition(LocalTrackVideoStore.pairs(defaults: defaults) == [[video, "Video"]])
@@ -1676,31 +1644,6 @@ struct CorePlaybackTests {
         precondition(CommentPost.isSendable(" hi ") == true, "trimmed non-empty is sendable")
         precondition(CommentPost.isSendable("   ") == false, "whitespace-only is not sendable")
         precondition(CommentPost.isSendable("") == false, "empty is not sendable")
-    }
-
-    /// feat 106 关注 UP主：RelationModify 纯函数面（fid/act/re_src 字段
-    /// 顺序、act 枚举与兜底名）+ BiliRelation 的关注面派生（attribute
-    /// 2/3 算已关注、0 未关注）与宽容解码（缺 data 归 nil）。
-    static func relationChecks() {
-        precondition(RelationModify.payload(fid: 3, act: 1, csrf: "jct") == "fid=3&act=1&re_src=11&csrf=jct", "follow body field order")
-        precondition(RelationModify.payload(fid: 999999999999, act: 2, csrf: "j") == "fid=999999999999&act=2&re_src=11&csrf=j", "unfollow body carries mid act two")
-        precondition(RelationModify.actFollow == 1 && RelationModify.actUnfollow == 2, "relation act enum follows bilibili")
-        precondition(RelationModify.actName(for: 1) == "关注", "actName hits follow")
-        precondition(RelationModify.actName(for: 2) == "取消关注", "actName hits unfollow")
-        precondition(RelationModify.actName(for: 9) == "关注", "actName falls back for unknown")
-
-        precondition(BiliRelation(attribute: 0).isFollowed == false, "attribute zero is not followed")
-        precondition(BiliRelation(attribute: 2).isFollowed == true, "attribute two is followed")
-        precondition(BiliRelation(attribute: 3).isFollowed == true, "special-follow attribute three counts as followed")
-        precondition(BiliRelation(attribute: 128).isFollowed == false, "blocked attribute is not followed")
-
-        // 宽容解码：正常形状命中；data 缺失/形状漂移归 nil 不陪葬。
-        func json(_ text: String) -> Data { text.data(using: .utf8)! }
-        precondition(BiliRelation.decode(json(#"{"code":0,"data":{"attribute":2,"mtime":1700000000}}"#))?.isFollowed == true, "decode hits normal shape")
-        precondition(BiliRelation.decode(json(#"{"code":0,"data":{"attribute":0}}"#))?.isFollowed == false, "decode hits attribute-only shape")
-        precondition(BiliRelation.decode(json(#"{"code":-101}"#)) == nil, "missing data decodes to nil")
-        precondition(BiliRelation.decode(json(#"{"code":0,"data":{"attribute":"2"}}"#)) == nil, "drifted attribute type decodes to nil")
-        precondition(BiliRelation.decode(json("not json")) == nil, "non-json body decodes to nil")
     }
 
     /// 数据节省 + 视频开关: the video gate folds both controls — the user's
@@ -5881,34 +5824,19 @@ struct CorePlaybackTests {
         suite.removePersistentDomain(forName: name)
     }
 
-    /// feat 350 搜索查询面持久化 (LocalSearchFaceStore, 298 隔离套件
-    /// 同族): 缺席回落、往返保真、脏 rawValue 过滤。kind 的宽容规则
-    /// 单独钉——"users" 之外一切字符串都读回 .videos,字面量拼写漂移
-    /// 不让查询面落到 UP主。
     static func searchFaceStoreChecks() {
+        let query = BiliSearch.videoParams(keyword: "晴天", page: 1)
+        precondition(query == ["search_type": "video", "keyword": "晴天", "page": "1"])
+        let sorted = BiliSearch.videoParams(keyword: "晴天", page: 2, order: MusicSearchSort.byDate.rawValue)
+        precondition(sorted == ["search_type": "video", "keyword": "晴天", "page": "2", "order": "pubdate"])
         let name = "local-search-face-store-checks"
         let suite = UserDefaults(suiteName: name)!
         suite.removePersistentDomain(forName: name)
 
         precondition(LocalSearchFaceStore.term(defaults: suite).isEmpty, "absent term reads empty")
-        precondition(LocalSearchFaceStore.duration(defaults: suite) == .all, "absent duration falls back to all")
-        precondition(LocalSearchFaceStore.kind(defaults: suite) == .videos, "absent kind falls back to videos")
 
         LocalSearchFaceStore.save(term: "周杰伦", defaults: suite)
-        LocalSearchFaceStore.save(duration: .mid10to30, defaults: suite)
-        LocalSearchFaceStore.save(kind: .users, defaults: suite)
         precondition(LocalSearchFaceStore.term(defaults: suite) == "周杰伦", "round trip keeps the term text")
-        precondition(LocalSearchFaceStore.duration(defaults: suite) == .mid10to30, "round trip keeps the duration tier")
-        precondition(LocalSearchFaceStore.kind(defaults: suite) == .users, "round trip keeps the kind chip")
-
-        suite.set("nonsense", forKey: LocalSearchFaceStore.durationStorageKey)
-        suite.set("UpZhu", forKey: LocalSearchFaceStore.kindStorageKey)
-        precondition(LocalSearchFaceStore.duration(defaults: suite) == .all, "unknown duration rawValue reads as all, never a crash")
-        precondition(LocalSearchFaceStore.kind(defaults: suite) == .videos, "unknown kind string reads as videos, never UP主")
-
-        LocalSearchFaceStore.save(duration: .all, defaults: suite)
-        precondition(LocalSearchFaceStore.duration(defaults: suite) == .all, "saving the zero tier persists 0, not a key delete")
-
         suite.removePersistentDomain(forName: name)
     }
 
@@ -7565,59 +7493,6 @@ struct CorePlaybackTests {
             "unsigned query shares the signed ordering without w_rid"
         )
 
-        // User search decode (search_type=bili_user): rows keep mid/uname,
-        // drop rows without either, and tolerate the number/string drift
-        // the video rows already exhibit.
-        let usersJSON = """
-        {"code":0,"data":{"numResults":2,"result":[
-          {"type":"bili_user","mid":546195,"uname":"老番茄","usign":"游戏区一哥",
-           "fans":10523456,"videos":2333,"upic":"//i0.hdslb.com/bfs/face/a.jpg","level":6},
-          {"type":"bili_user","mid":"987654","uname":"<em class=\\"keyword\\">周杰伦</em>","usign":"",
-           "fans":"12345","videos":87,"upic":"//i0.hdslb.com/bfs/face/b.jpg","level":5},
-          {"type":"bili_user","mid":111,"uname":"无粉丝数"},
-          {"type":"bili_user","uname":"无ID用户","fans":9,"videos":9},
-          {"type":"bili_user","mid":222,"uname":"","fans":1}
-        ]}}
-        """
-        let users = BiliSearch.decodeUsers(Data(usersJSON.utf8))
-        precondition(users?.count == 3, "rows without mid or non-empty uname drop; fans-less rows survive")
-        guard let user0 = users?.first else { preconditionFailure("one user survives decode") }
-        precondition(user0.mid == 546195 && user0.name == "老番茄", "numeric mid and clean name decode")
-        precondition(user0.fans == 10523456, "numeric fans survive decode")
-        guard let user1 = users?[1] else { preconditionFailure("the second user survives") }
-        precondition(user1.mid == 987654 && user1.fans == 12345, "string mid and fans coerce")
-        precondition(user1.name == "周杰伦", "highlight tags strip from user names")
-        guard let user2 = users?.last else { preconditionFailure("the fans-less user survives") }
-        precondition(user2.mid == 111 && user2.fans == 0, "missing fans zero the field, not the row")
-
-        // A gaia challenge body has data but no result — user decode must
-        // return nil (not an empty array) so the fallback leg still runs.
-        precondition(BiliSearch.decodeUsers(Data(challengeJSON.utf8)) == nil,
-                     "challenge bodies decode nil for users")
-
-        // Space uploads decode: vlist rows reuse the search item model so
-        // the queue path is identical; length-less rows drop like the
-        // search rows do.
-        let spaceJSON = """
-        {"code":0,"data":{"list":{"vlist":[
-          {"bvid":"BV1spaceOK","title":"投稿一","author":"老番茄","length":"4:30",
-           "pic":"//i0.hdslb.com/bfs/archive/s1.jpg","play":"556677"},
-          {"bvid":"BV1spaceInt","title":"投稿二","author":"老番茄","length":419,
-           "pic":"//i0.hdslb.com/bfs/archive/s2.jpg","play":12},
-          {"bvid":"BV1spaceNoLen","title":"无时长","author":"老番茄","length":"",
-           "pic":"//i0.hdslb.com/bfs/archive/s3.jpg","play":3}
-        ]},"page":{"count":3}}}
-        """
-        let spaceItems = BiliSpace.decodeVideos(Data(spaceJSON.utf8))
-        precondition(spaceItems?.count == 2, "numeric length coerces to seconds; only the empty length drops")
-        guard let spaceFirst = spaceItems?.first else { preconditionFailure("one space item survives") }
-        precondition(spaceFirst.bvid == "BV1spaceOK", "space bvid survives decode")
-        precondition(spaceFirst.durationSeconds == 270, "space length parses to seconds")
-        precondition(spaceFirst.play == 556677, "string play coerces in space rows")
-        guard let spaceSecond = spaceItems?.last else { preconditionFailure("the numeric-length row survives") }
-        precondition(spaceSecond.bvid == "BV1spaceInt" && spaceSecond.durationSeconds == 419,
-                     "numeric length is already seconds")
-
         // finger/spi buvid pair: both halves must exist or the space leg
         // trips the -352 risk control that a fabricated buvid triggers.
         let buvidJSON = """
@@ -7678,25 +7553,6 @@ struct CorePlaybackTests {
                                                         MusicSearchSort.byPlay.label,
                                                         MusicSearchSort.byDate.label]).count == 3,
                      "chip labels are non-empty and distinct")
-
-        // Duration filter (YouTube Music's duration chip): rawValue IS the
-        // search/type `duration` API value with 0 = omit the param (same
-        // default-omission idiom as the empty order string). Pin all five
-        // documented values — a typo here silently filters nothing while
-        // the chip claims it did.
-        precondition(MusicSearchDuration.allCases.count == 5, "five duration chips")
-        precondition(MusicSearchDuration.all.rawValue == 0 && MusicSearchDuration.under10.rawValue == 1
-                     && MusicSearchDuration.mid10to30.rawValue == 2
-                     && MusicSearchDuration.long30to60.rawValue == 3
-                     && MusicSearchDuration.over60.rawValue == 4,
-                     "rawValues match the search/type duration param spellings")
-        precondition([MusicSearchDuration.all.label, MusicSearchDuration.under10.label,
-                      MusicSearchDuration.mid10to30.label, MusicSearchDuration.long30to60.label,
-                      MusicSearchDuration.over60.label].allSatisfy { !$0.isEmpty }
-                     && Set([MusicSearchDuration.all.label, MusicSearchDuration.under10.label,
-                             MusicSearchDuration.mid10to30.label, MusicSearchDuration.long30to60.label,
-                             MusicSearchDuration.over60.label]).count == 5,
-                     "duration chip labels are non-empty and distinct")
 
         // Pagelist decode: search items carry no cid, so this is the
         // single source of it before enqueue.
@@ -7803,43 +7659,6 @@ struct CorePlaybackTests {
         let synthesized = BiliSeason(id: 9, title: "合成", items: [])
         precondition(synthesized.sections.isEmpty && synthesized.id == 9,
                      "the initializer defaults sections empty")
-
-        // feat 138 seasons_list 货架解码：真实形状全字段落位，数值
-        // 双兼容沿 flexible 助手（season_id/total 字符串漂移照落）。
-        let shelfJSON = """
-        {"code":0,"data":{"total":2,"list":[
-        {"season_id":901,"title":"季节一","cover":"http://i0.hdslb.com/a.jpg","total":12,"bvid":"BV1a"},
-        {"season_id":"902","title":"季节二","cover":"http://i0.hdslb.com/b.jpg","total":"7","bvid":"BV1b"}]}}
-        """
-        let shelf = BiliSeasonSummary.decodeList(Data(shelfJSON.utf8))
-        precondition(shelf.count == 2, "both shelf rows decode; int/string drift rides the flexible helpers")
-        precondition(shelf[0].seasonId == 901 && shelf[0].title == "季节一" && shelf[0].cover == "http://i0.hdslb.com/a.jpg"
-                     && shelf[0].total == 12 && shelf[0].bvid == "BV1a", "first shelf row fields land")
-        precondition(shelf[1].seasonId == 902 && shelf[1].total == 7 && shelf[1].bvid == "BV1b",
-                     "string-drifted season_id/total still land")
-
-        // bvid 门卫 + 坏行垫步：空 bvid 的行丢弃（没有锚就点不开），
-        // 非对象行 AnyElement 垫游标跳过而不是炸整个货架；list 缺失
-        // /data 缺失归空货架（空货架是合法降级态，不挡投稿页）。
-        let driftShelfJSON = """
-        {"code":0,"data":{"list":[
-        {"season_id":910,"title":"无锚行","total":3},
-        42,
-        {"season_id":911,"title":"锚行","total":5,"bvid":"BV1c"}]}}
-        """
-        let driftShelf = BiliSeasonSummary.decodeList(Data(driftShelfJSON.utf8))
-        precondition(driftShelf.count == 1 && driftShelf[0].seasonId == 911 && driftShelf[0].bvid == "BV1c",
-                     "the anchor-less row drops and the non-object row is stepped over")
-        precondition(BiliSeasonSummary.decodeList(Data(#"{"code":0,"data":{"list":null}}"#.utf8)).isEmpty,
-                     "a null list is an empty shelf, not a crash")
-        precondition(BiliSeasonSummary.decodeList(Data(#"{"code":-404,"message":"not found"}"#.utf8)).isEmpty,
-                     "a degraded payload is an empty shelf")
-
-        // 显式 memberwise 构造器（137 同坑）：cover 缺省 nil，probe
-        // 构造货架行全靠 extension 这份。
-        let shelfRow = BiliSeasonSummary(seasonId: 920, title: "合成行", total: 4, bvid: "BV1d")
-        precondition(shelfRow.cover == nil && shelfRow.seasonId == 920,
-                     "the extension memberwise init defaults cover nil")
 
         // 分P（view 的 data.pages）decode：同一 bvid 下的页列表。真实
         // 形状实证（BV1fx411N7bU 周杰伦演唱会 200 P）：每页顶层带

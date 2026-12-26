@@ -200,11 +200,6 @@ struct MusicHomeView: View {
             }
         #endif
         case let .playlist(name): playerDetailSheet { PlaylistDetailView(name: name) }
-        case let .spaceVideos(name, mid): playerDetailSheet {
-            // feat 200 详情卡 UP 主直达路由(feat 106 smoke 面共用):
-            // knownMID 非零免 resolve 网络腿, nil 走名字解析兜底。
-            SpaceVideosView(artistName: name, knownMID: mid)
-        }
         case let .season(season): NavigationStack { SeasonDetailView(season: season) }
         case let .pages(data): playerDetailSheet { PagesDetailView(sheet: data) }
         case let .comments(bvid): CommentsView(bvid: bvid, onSeekStamp: { seconds in
@@ -684,10 +679,6 @@ struct MusicHomeView: View {
                     .foregroundStyle(PlayerStyle.muted)
                     .padding(.horizontal, PlayerStyle.sidePadding)
                     #if DEBUG
-                    .onAppear { TestHarness.detailOwnerTrigger = { openOwnerSpace() } }
-                        .onDisappear { TestHarness.detailOwnerTrigger = nil }
-                    #endif
-                    #if DEBUG
                     Text(player.diagnostics)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.45))
@@ -743,20 +734,6 @@ struct MusicHomeView: View {
             await player.loadPlayingArchive(bvid: bvid)
         }
         .background { trackBackdrop }
-    }
-
-    // feat 200 单一真源:详情卡 UP 主名按钮与 harness 触发器共用。mid 已知
-    // 直入 .spaceVideos 免解析免网络腿;detail 未到(解码前)静默不动。
-    private func openOwnerSpace() {
-        if let d = player.playingArchive?.detail {
-            player.presentedSheet = .spaceVideos(d.ownerName, d.ownerMid)
-        }
-    }
-
-    // feat 208 贡献者行直开:mid 已在行里,免查详情;行门卫侧已保证
-    // 名字非空、mid 非零。
-    private func openOwnerSpace(mid: UInt64, name: String) {
-        player.presentedSheet = .spaceVideos(name, mid)
     }
 
     private var trackDetails: some View {
@@ -920,21 +897,10 @@ struct MusicHomeView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            // feat 200 UP 主直达:名字本身可点,直开该 UP
-                            // 的空间页 sheet(播放器 overlay 无导航栈,sheet
-                            // 是本上下文的空间页路由);mid 已知直入免解析。
-                            Button {
-                                openOwnerSpace()
-                            } label: {
-                                Text(detail.ownerName)
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .underline()
-                                    .lineLimit(1)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(detail.ownerName.isEmpty)
-                            .accessibilityLabel("打开 UP 主 \(detail.ownerName) 的空间")
+                            Text(detail.ownerName)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
                             Text("\(BiliVideoDetail.countText(detail.view)) 播放 · \(BiliVideoDetail.countText(detail.like)) 点赞 · \(BiliVideoDetail.countText(detail.reply)) 评论")
                                 .font(.caption2)
                                 .foregroundStyle(PlayerStyle.muted)
@@ -984,10 +950,6 @@ struct MusicHomeView: View {
                             }
                         }
                     }
-                    // feat 208 联合投稿贡献者：对齐 YouTube Music 播放页的
-                    // credits 区。联合视频列 staff（每行标角色），单主视频
-                    // 回退 owner 一行「UP主」；行可点直开对应 UP 主的空间
-                    // 页 sheet，无 owner mid 的降级腿净零不显示。
                     let credits = BiliVideoDetail.creditsRows(detail: detail)
                     if !credits.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -995,37 +957,17 @@ struct MusicHomeView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(PlayerStyle.muted)
                             ForEach(credits, id: \.mid) { row in
-                                Button {
-                                    openOwnerSpace(mid: row.mid, name: row.name)
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Text(row.name)
-                                            .font(.footnote.weight(.semibold))
-                                            .foregroundStyle(.white)
-                                            .underline()
-                                        Text(row.role)
-                                            .font(.caption2)
-                                            .foregroundStyle(PlayerStyle.muted)
-                                    }
-                                    .lineLimit(1)
+                                HStack(spacing: 8) {
+                                    Text(row.name)
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                    Text(row.role)
+                                        .font(.caption2)
+                                        .foregroundStyle(PlayerStyle.muted)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("打开 UP 主 \(row.name) 的空间")
+                                .lineLimit(1)
                             }
                         }
-                        #if DEBUG
-                        .onAppear {
-                            // feat 208 harness 武装：贡献者区在详情卡上常驻，
-                            // 触发器挂区块自身，闭包直进首行同一真源
-                            // openOwnerSpace(mid:name:)（200 同构）。
-                            if let first = credits.first {
-                                TestHarness.staffCreditsTrigger = {
-                                    openOwnerSpace(mid: first.mid, name: first.name)
-                                }
-                            }
-                        }
-                        .onDisappear { TestHarness.staffCreditsTrigger = nil }
-                        #endif
                     }
                 }
             }

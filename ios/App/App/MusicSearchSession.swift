@@ -1,21 +1,12 @@
 import Foundation
 import Observation
 
-// MusicSearchKind 已迁 CatalogModels.swift (350: 与 Sort/Duration 聚族,
-// 让 LocalSearchFaceStore 进 core 车道清单)。
-
-struct MusicSearchFilters: Equatable {
-    var kind: MusicSearchKind = .videos
-    var sort: MusicSearchSort = .comprehensive
-    var duration: MusicSearchDuration = .all
-}
-
 @MainActor @Observable
 final class MusicSearchSession {
     enum Phase { case loading, failed, more, loadingMore, moreFailed, complete }
 
     let term: String
-    let filters: MusicSearchFilters
+    let sort: MusicSearchSort
     private(set) var phase = Phase.complete
     private(set) var isLink = false
     var pageLists: [String: [BiliPage]] = [:]
@@ -23,9 +14,9 @@ final class MusicSearchSession {
     @ObservationIgnored private var page = 0
     @ObservationIgnored var autoOpenLink = false
 
-    init(term: String = "", filters: MusicSearchFilters = .init()) {
+    init(term: String = "", sort: MusicSearchSort = .comprehensive) {
         self.term = term
-        self.filters = filters
+        self.sort = sort
     }
 
     func cancel() {
@@ -39,21 +30,12 @@ final class MusicSearchSession {
         phase = next == 1 ? .loading : .loadingMore
         request = Task {
             do {
-                let more: Bool
-                switch filters.kind {
-                case .videos:
-                    let hits = try await BiliDirectClient.shared.search(keyword: term, page: next,
-                        order: filters.sort.rawValue, duration: filters.duration.rawValue)
-                    try Task.checkCancellation()
-                    more = appendVideos(hits)
-                    #if DEBUG
-                    if next == 1 { player.harnessSearchResults = hits }
-                    #endif
-                case .users:
-                    let hits = try await BiliDirectClient.shared.searchUsers(keyword: term, page: next)
-                    try Task.checkCancellation()
-                    more = appendUsers(hits)
-                }
+                let hits = try await BiliDirectClient.shared.search(keyword: term, page: next, order: sort.rawValue)
+                try Task.checkCancellation()
+                let more = appendVideos(hits)
+                #if DEBUG
+                if next == 1 { player.harnessSearchResults = hits }
+                #endif
                 page = next
                 phase = more ? .more : .complete
             } catch {
@@ -90,11 +72,9 @@ final class MusicSearchSession {
     }
 
     private(set) var videos: [BiliSearchItem] = []
-    private(set) var users: [BiliSearchUser] = []
     private(set) var bestMatch: BiliSearchItem?
     private(set) var lyrics: [LyricsSearch.Match] = []
     @ObservationIgnored private var videoIDs: Set<String> = []
-    @ObservationIgnored private var userIDs: Set<UInt64> = []
 
     func appendVideos(_ hits: [BiliSearchItem]) -> Bool {
         let firstPage = videoIDs.isEmpty
@@ -111,11 +91,5 @@ final class MusicSearchSession {
         }
         videos += fresh
         return true
-    }
-
-    private func appendUsers(_ hits: [BiliSearchUser]) -> Bool {
-        let fresh = hits.filter { userIDs.insert($0.mid).inserted }
-        users += fresh
-        return !fresh.isEmpty
     }
 }

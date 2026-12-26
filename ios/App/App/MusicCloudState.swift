@@ -13,7 +13,7 @@ enum MusicCloudState {
         "local_cellular_quality_id", "local_repeat_mode", "local_shuffle_on",
         "local_volume", "local_volume_muted", "local_precache_wifi_only",
         "local_smart_downloads_enabled", "local_cache_list_sort", "local_cache_list_query",
-        "local_search_face_term", "local_search_face_duration", "local_search_face_kind",
+        "local_search_face_term",
         "local_crossfade_seconds", "local_data_saver_on", "local_video_playback_on",
         "local_lyric_scale", "local_track_video_modes", "local_color_scheme",
         "local_queue_snapshot", "local_queue_cursor", "local_queue_origin",
@@ -28,8 +28,10 @@ enum MusicCloudState {
         "local_loudness_lufs", "local_silence_windows", "local_lyrics_text", "local_lyrics_payload"
     ]
     static let fields = keys.union(["library", "cover_images"])
-    // 旧版快照可读。合并和恢复都只消费现用字段，不重新启用订阅。
-    private static let readableFields = fields.union(["local_fav_subscriptions", "favsync_auto_on"])
+    // 兼容旧版快照，合并和恢复时忽略已删除的订阅和搜索筛选设置。
+    private static let readableFields = fields.union([
+        "local_fav_subscriptions", "favsync_auto_on", "local_search_face_duration", "local_search_face_kind"
+    ])
     enum Failure: Error { case invalid, stale, identity, unavailable, size, unauthorized }
 
     static func data(_ value: Any) throws -> Data {
