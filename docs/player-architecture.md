@@ -37,9 +37,9 @@
 
 [MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 将播放器放在根导航之上，默认进入曲库。iPhone 底栏和 iPad 侧栏共用曲库、搜索两个入口，收起播放器后回到原标签页。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。竖屏时进度、播放控件、队列和歌词入口固定在底部。手机横屏空间足够时，左侧显示封面或视频以及队列和歌词入口，右侧独立滚动详情，进度与播放控件固定。宽屏平板可在右侧常驻队列。迷你播放器、主播放器和全屏视频共用播放按钮，失败时可直接重新连接。放大封面和全屏视频共用一个呈现入口。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。视频不再显示字幕。播放菜单保留当前会话的操作，播放设置保留播放、网络与账号。下载偏好在曲库的缓存页调整，历史和统计由曲库独立管理。
 
-手机播放器底栏和展开队列的标题区域分别接收上拉、下拉手势。手指移动时展示同一份 [QueueView](../ios/App/App/QueueView.swift)，松手时根据距离、速度和方向决定是否切换。列表内部保留滚动、移除和排序。收起播放器或使用 iPad 分栏时，快捷入口沿用系统弹窗。两种呈现共用播放器的队列状态。
+所有队列入口共用播放器里的 [QueueView](../ios/App/App/QueueView.swift)。手机上的「播放队列 / 歌词」栏随手指从底部移到顶部，下拉或再点一次可收起。iPad 宽屏直接将同一列表摆在右侧。键盘和快捷操作也只改变同一队列的状态。
 
-队列浏览时，当前播放行位于列表顶部。滚出视野后可点“回到当前”，切歌时自动回到顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。[PlaybackQueue.swift](../ios/App/App/PlaybackQueue.swift) 管理曲目、队列行 ID 和播放顺序。随机播放下拖动只改变播放顺序，去重时优先保留当前行，其余曲目保留播放顺序中第一次出现的分 P。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。长按非当前行进入多选，批量操作按队列行 ID 取出实际播放顺序中的曲目。从搜索进入多选时保留搜索词、筛选条件和结果，退出多选时保持键盘收起。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+手机队列顶部固定显示当前曲目、进度及播放控制。待播和自动续播共用一份列表及行菜单，无穷符号标记自动续播候选。点选候选时使用已有的 CID 在当前曲目后插入并立即播放，保留原有待播顺序。切歌后列表滚回顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。[PlaybackQueue.swift](../ios/App/App/PlaybackQueue.swift) 管理曲目、队列行 ID 和播放顺序。随机播放下拖动只改变播放顺序，去重时优先保留当前行，其余曲目保留播放顺序中第一次出现的分 P。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。长按非当前行进入多选，批量操作按队列行 ID 取出实际播放顺序中的曲目。从搜索进入多选时保留搜索词、筛选条件和结果，退出多选时保持键盘收起。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
 队列自然播完后，播放键按当前顺序从第一首重播。点当前曲目行只控制这一首。失败跳过与自然结束分开处理，只有正常到达队尾才等待自动接续。[InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt) · [MiniPlayer.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/MiniPlayer.kt)
 
@@ -73,7 +73,7 @@
 
 播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。A-B 循环、单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
 
-歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、收藏夹和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏和下载操作。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
+歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索和收藏夹使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏和下载操作。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
 
 展开播放器时按当前视频加载资料，收起再展开会复用已有分 P 清单。视频详情缺失时分开取统计与分 P，统计失败时仍可打开分 P 歌单。[InnerTune PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt)
 

@@ -965,6 +965,13 @@ struct CorePlaybackTests {
         precondition(queue.order.indices == [1, 0, 2] && queue.tracks[2].bvid == "BV3")
         precondition(!queue.appendRelated(part("BV4", 1), from: "BV3", mode: .off, sleep: .off),
                      "never displace upcoming queue entries")
+        for shuffled in [true, false] {
+            var chosen = PlaybackQueue([a1, b, suggestion], at: 0, shuffle: shuffled, order: [0, 2, 1])
+            let waiting = chosen.order.upcoming.map { chosen.ids[$0] }
+            chosen.insert([part("BV4", 1)], next: true, selectInserted: true)
+            precondition(chosen.tracks[chosen.order.current].bvid == "BV4")
+            precondition(chosen.order.upcoming.map { chosen.ids[$0] } == waiting)
+        }
         var explicit = PlaybackQueue([a2, a1], at: 0)
         precondition(!explicit.continueVideo(with: a3) && explicit.tracks[0].cid == 2)
         library.prefer(3, for: "BV1")

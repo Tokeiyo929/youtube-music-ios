@@ -8,7 +8,7 @@ private struct QueueDurationLabel: View {
     init(player: MusicPlayerModel) {
         self.player = player
         var durations = player.queue.map(\.duration)
-        durations[player.queueIndex] = player.duration
+        if durations.indices.contains(player.queueIndex) { durations[player.queueIndex] = player.duration }
         summary = PlaybackState.queueDurationSummary(order: player.queuePlaybackOrder,
                                                      durations: durations, currentIndex: player.queueIndex)
     }
@@ -31,8 +31,7 @@ struct QueueView: View {
 
     @Environment(MusicPlayerModel.self) private var player
     @Environment(SearchHistory.self) private var searchHistory
-    @Environment(\.dismiss) private var dismiss
-    var onClose: (() -> Void)?
+    let docked: Bool
 
     @FocusState private var searchFocused: Bool
     @State private var mode = Mode.browse
@@ -134,71 +133,43 @@ struct QueueView: View {
     var body: some View {
         let selectable = isSelecting ? selectableIndices : []
         let searchTerm = isSearching ? keyword : ""
-        return NavigationStack {
-            VStack(spacing: 0) {
-                // feat 256: multiselect controls left the strip above the
-                // list for the bottom action bar (HistoryPage's bar).
-                if mode == .search { searchBar }
-                ScrollViewReader { proxy in
-                    queueList(selectable: selectable)
-                        .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
-                        // feat 352: 开队即定位当前行—— LyricsView 同款 appear
-                        // 滚动 (269), 但 List 首帧行未布好时 scrollTo 会空转,
-                        // 等 150ms 再定位。animated:false 直接落位, 不做从
-                        // 顶部滑到当前行的动画。search/select 模式由 guard 拦。
-                        .task {
-                            try? await Task.sleep(nanoseconds: 150_000_000)
-                            scrollToCurrent(proxy, animated: false)
-                        }
-                        .onChange(of: player.currentQueueRowID) { _, id in
-                            selection.remove(id)
-                            if mode == .reorder { mode = .browse }
-                            scrollToCurrent(proxy)
-                        }
-                        .onChange(of: player.isShuffle) { scrollToCurrent(proxy) }
+        return VStack(spacing: 0) {
+            if mode == .browse, !docked { nowPlaying }
+            if mode != .browse {
+                HStack {
+                    Text(editTitle).font(.headline)
+                    Spacer()
+                    Button("完成", action: finishEditing).frame(minHeight: 44)
                 }
+                .padding(.horizontal, 18)
             }
-            .task(id: searchTerm) { await searchCatalog(searchTerm) }
-            .onChange(of: isSearching) { _, active in
-                #if DEBUG
-                if player.harnessQueueFilter || player.harnessQueueAdd { return }
-                #endif
-                searchFocused = active
-            }
-            .navigationTitle(isSelecting ? "已选 \(selection.count) 首" : "播放队列")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(mode == .browse ? "关闭" : "完成", action: closeOrFinish)
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if mode == .browse {
-                        Button("随机播放", systemImage: player.isShuffle ? "shuffle.circle.fill" : "shuffle") {
-                            player.toggleShuffle()
-                        }
-                        .labelStyle(.iconOnly)
-                        .accessibilityValue(player.isShuffle ? "开启" : "关闭")
-                        .disabled(player.queue.count < 2)
-                        Button("搜索队列", systemImage: "magnifyingglass") { mode = .search }
-                            .labelStyle(.iconOnly)
-                            .disabled(player.queue.isEmpty)
-                        queueMenu
+            if mode == .search { searchBar }
+            ScrollViewReader { proxy in
+                queueList(selectable: selectable)
+                    .overlay(alignment: .bottomTrailing) { queueJumpPill(proxy) }
+                    .onChange(of: player.currentQueueRowID) { _, id in
+                        selection.remove(id)
+                        if mode == .reorder { mode = .browse }
+                        scrollToCurrent(proxy)
                     }
-                }
+                    .onChange(of: player.isShuffle) { scrollToCurrent(proxy) }
             }
-            .sheet(isPresented: $showsHistory) { HistoryPage() }
-            #if DEBUG
-            .onAppear(perform: openSmokeFixture)
-            .onDisappear { player.harnessQueueFilter = false }
-            .onChange(of: player.harnessScrollHistory) { _, show in
-                if show { openSmokeFixture() }
-            }
-            #endif
         }
-        .appColorScheme()
-        .presentationDragIndicator(.visible)
-        // feat 256: the multiselect bottom action bar rides the same
-        // bottom inset as the undo pill — bar first, pill under it.
+        .task(id: searchTerm) { await searchCatalog(searchTerm) }
+        .onChange(of: isSearching) { _, active in
+            #if DEBUG
+            if player.harnessQueueFilter || player.harnessQueueAdd { return }
+            #endif
+            searchFocused = active
+        }
+        .sheet(isPresented: $showsHistory) { HistoryPage() }
+        #if DEBUG
+        .onAppear(perform: openSmokeFixture)
+        .onDisappear { player.harnessQueueFilter = false }
+        .onChange(of: player.harnessScrollHistory) { _, show in
+            if show { openSmokeFixture() }
+        }
+        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if isSelecting { selectionBar(indices: selectable) }
@@ -209,13 +180,18 @@ struct QueueView: View {
         }
     }
 
-    private func scrollToCurrent(_ proxy: ScrollViewProxy, animated: Bool = true) {
-        guard mode == .browse, !player.queue.isEmpty else { return }
-        if animated {
-            withAnimation(reduceMotion ? nil : .default) {
-                proxy.scrollTo(Anchor.current, anchor: .top)
-            }
-        } else {
+    private var editTitle: String {
+        switch mode {
+        case .select: return "已选 \(selection.count) 首"
+        case .search: return "搜索队列"
+        case .reorder: return "调整顺序"
+        case .browse: return ""
+        }
+    }
+
+    private func scrollToCurrent(_ proxy: ScrollViewProxy) {
+        guard mode == .browse else { return }
+        withAnimation(reduceMotion ? nil : .snappy) {
             proxy.scrollTo(Anchor.current, anchor: .top)
         }
     }
@@ -227,7 +203,7 @@ struct QueueView: View {
             Button {
                 scrollToCurrent(proxy)
             } label: {
-                Label("回到当前", systemImage: "arrow.up.to.line")
+                Label("回到顶部", systemImage: "arrow.up.to.line")
                     .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 14)
                     .frame(minHeight: 44)
@@ -274,48 +250,40 @@ struct QueueView: View {
                 }
             case .browse, .reorder:
                 let upcoming = order.upcoming
-                if mode == .browse, !player.queue.isEmpty {
-                    nowPlaying
-                        .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
+                let showsRelated = mode == .browse && player.relatedSeed != nil
+                if mode == .browse {
+                    queueTools
+                        .listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 12))
                         .id(Anchor.current)
                         .onAppear { currentRowVisible = true }
                         .onDisappear { currentRowVisible = false }
                 }
-                let showsRelated = mode == .browse && player.relatedSeed != nil
-                if !upcoming.isEmpty || !showsRelated {
-                    Section {
-                        if upcoming.isEmpty {
-                            Text(queueEndLabel(current: player.queueIndex, next: next))
-                                .foregroundStyle(.secondary)
-                        }
-                        queueRows(upcoming, upcomingIndex: next)
-                            .onMove(perform: mode == .reorder ? { offsets, destination in
-                                guard revision == player.queueRevision, order.current == player.queueIndex else { return }
-                                let start = order.position + 1
-                                player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
-                            } : nil)
-                    } header: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("接下来播放")
-                            if mode == .browse {
-                                QueueDurationLabel(player: player)
-                            }
-                        }
-                    }
+                if upcoming.isEmpty && !showsRelated {
+                    Text(queueEndLabel(current: player.queueIndex, next: next))
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
                 }
+                queueRows(upcoming, upcomingIndex: nil)
+                    .onMove(perform: mode == .reorder ? { offsets, destination in
+                        guard revision == player.queueRevision, order.current == player.queueIndex else { return }
+                        let start = order.position + 1
+                        player.moveQueue(from: IndexSet(offsets.map { start + $0 }), to: start + destination)
+                    } : nil)
                 if showsRelated { RelatedSongsView() }
                 if mode == .browse && order.position > 0 {
                     Section {
                         DisclosureGroup("已播 \(order.position) 首", isExpanded: $showsPlayed) {
                             queueRows(order.played, isPlayed: { _ in true })
                         }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .tint(.white)
         .contentMargins(.bottom, mode == .browse && player.queue.count > 1 ? 64 : 0, for: .scrollContent)
         .environment(\.editMode, .constant(mode == .reorder ? EditMode.active : EditMode.inactive))
         .scrollDismissesKeyboard(.interactively)
@@ -331,6 +299,8 @@ struct QueueView: View {
         let rows = indices.lazy.map { (index: $0, id: ids[$0]) }
         return ForEach(rows, id: \.id) { row in
             queueRow(tracks[row.index], id: row.id, isUpcoming: row.index == upcomingIndex, isPlayed: isPlayed(row.index))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 .id(row.id)
         }
     }
@@ -353,16 +323,68 @@ struct QueueView: View {
     }
 
     private var nowPlaying: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("正在播放")
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 16)
-            MiniPlayerBar {
+        HStack(spacing: 4) {
+            Button {
                 player.isPlayerPresented = true
-                closeQueue()
+                withAnimation(reduceMotion ? nil : .snappy) { player.presentedSheet = nil }
+            } label: {
+                HStack(spacing: 12) {
+                    CachedArtwork(url: player.track.artworkURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color.white.opacity(0.1)
+                    }
+                    .frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(player.track.title).font(.subheadline.bold())
+                        Text(player.track.artist).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
+            .accessibilityHint("返回播放器")
+            PlaybackToggleButton(model: player, size: 44, iconSize: 19)
+            Button { player.skipForward() } label: {
+                Image(systemName: "forward.end.fill")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!player.canSkipForward)
+            .accessibilityLabel("下一首")
         }
-        .padding(.top, 8)
+        .buttonStyle(.plain)
+        .padding(.leading, 18)
+        .padding(.trailing, 12)
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) { MiniPlayerProgress() }
+    }
+
+    private var queueTools: some View {
+        HStack(spacing: 0) {
+            Text(player.playbackOrder.upcomingCount == 0 && player.relatedSeed != nil ? "自动续播" : "接下来播放")
+                .font(.subheadline.bold()).lineLimit(1)
+            Spacer(minLength: 0)
+            Button { player.toggleShuffle() } label: {
+                Image(systemName: "shuffle")
+                    .foregroundStyle(player.isShuffle ? Color.yellow : Color.primary)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("随机播放")
+            .accessibilityValue(player.isShuffle ? "开启" : "关闭")
+            .disabled(player.queue.count < 2)
+            Button { mode = .search } label: {
+                Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("搜索队列")
+            .disabled(player.queue.isEmpty)
+            queueMenu
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private var searchBar: some View {
@@ -409,6 +431,8 @@ struct QueueView: View {
 
     private var queueMenu: some View {
         Menu {
+            QueueDurationLabel(player: player)
+            SleepTimerLabel(timer: player.sleepTimer)
             Section {
                 Button("排序接下来的歌曲", systemImage: "arrow.up.arrow.down") { mode = .reorder }
                     .disabled(player.playbackOrder.upcomingCount < 2)
@@ -466,20 +490,13 @@ struct QueueView: View {
                 .disabled(player.queue.count < 2)
             }
         } label: {
-            Label("队列操作", systemImage: "ellipsis.circle")
+            Label("队列操作", systemImage: "ellipsis")
                 .labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
         }
     }
 
-    private func closeQueue() {
-        if let onClose { onClose() } else { dismiss() }
-    }
-
-    private func closeOrFinish() {
-        guard mode != .browse else {
-            closeQueue()
-            return
-        }
+    private func finishEditing() {
         if isSelecting {
             exitSelection()
             return
@@ -591,107 +608,16 @@ struct QueueView: View {
     }
 }
 
-/// feat 38 iPad split layout: the right-hand pane replacing the compact
-/// up-next strip. Always-on queue beside the player column in the
-/// regular size class. Painted in the brand player face — this pane is
-/// part of the player page (not sheet chrome), so it keeps the dark
-/// palette under the feat 36 contract, and the rows use the player-face
-/// white/gray ladder instead of QueueRow's scheme-adaptive absolute
-/// colors (which would render black-on-dark in light mode).
 private func queueEndLabel(current: Int, next: Int?) -> String {
     guard let next else { return "没有下一首" }
     return next == current ? "将继续循环当前曲目" : "将从队列开头继续播放"
-}
-
-struct PlayerQueuePane: View {
-    @Environment(MusicPlayerModel.self) private var player
-
-    var body: some View {
-        let upcoming = player.playbackOrder.upcoming
-        let tracks = player.queue
-        let ids = player.queueRowIDs
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text("接下来播放")
-                    .font(.footnote.weight(.bold))
-                Text(PlaybackState.queueRemainder(
-                    count: upcoming.count,
-                    totalSeconds: upcoming.reduce(0) { $0 + tracks[$1].duration }
-                ))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(PlayerStyle.muted)
-                Spacer()
-                Button {
-                    player.presentedSheet = .queue
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("打开播放队列")
-            }
-            .foregroundStyle(Color.white)
-            .padding(.horizontal, 16)
-            .frame(height: 44)
-            if !upcoming.isEmpty {
-                let rows = upcoming.lazy.map { (index: $0, id: ids[$0]) }
-                List(rows, id: \.id) { row in
-                    paneRow(id: row.id, track: tracks[row.index])
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-            } else if player.relatedSeed != nil {
-                List { RelatedSongsView() }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .environment(\.colorScheme, .dark)
-            } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "music.note.list")
-                        .font(.title2)
-                    Text(queueEndLabel(current: player.queueIndex, next: player.upcomingIndex))
-                        .font(.footnote.weight(.semibold))
-                }
-                .foregroundStyle(PlayerStyle.muted)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .background(PlayerStyle.background)
-    }
-
-    private func paneRow(id: UUID, track: DemoTrack) -> some View {
-        Button {
-            Task { await player.playQueueRow(id) }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "music.note")
-                    .font(.footnote)
-                    .foregroundStyle(PlayerStyle.muted)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .font(.body)
-                        .lineLimit(1)
-                        .foregroundStyle(Color.white)
-                    Text(track.artist)
-                        .font(.footnote)
-                        .lineLimit(1)
-                        .foregroundStyle(PlayerStyle.muted)
-                }
-                Spacer()
-                Text("\(player.playCount(for: track.bvid))\u{00A0}次")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(PlayerStyle.muted.opacity(0.7))
-            }
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 struct QueueRow: View {
     enum Interaction {
         case queue(select: (() -> Void)?)
         case collection(onTap: () -> Void)
+        case related
         case reorder
         case select(checked: Bool, toggle: () -> Void)
     }
@@ -707,7 +633,7 @@ struct QueueRow: View {
 
     private var showsMenuButton: Bool {
         switch interaction {
-        case .queue, .collection: return true
+        case .queue, .collection, .related: return true
         default: return false
         }
     }
@@ -763,6 +689,8 @@ struct QueueRow: View {
             // of playing (the library multiselect's tap semantics).
             if case let .select(_, toggle) = interaction {
                 toggle()
+            } else if case .related = interaction {
+                Task { await player.playQueueSuggestion(item) }
             } else if let queueID {
                 Task { await player.playQueueRow(queueID) }
             } else if case let .collection(onTap) = interaction {
@@ -803,7 +731,7 @@ struct QueueRow: View {
                         Text(item.title)
                             .font(isCurrent ? .body.bold() : .body)
                             .foregroundStyle(Color.primary)
-                            .lineLimit(2)
+                            .lineLimit(1)
                         if let badge = TrackVersion(raw: item.version) {
                             Text(badge.label)
                                 .font(.caption2)
@@ -814,10 +742,14 @@ struct QueueRow: View {
                                 .fixedSize()
                         }
                     }
-                    Text(item.artist)
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if case .related = interaction {
+                            Image(systemName: "infinity").accessibilityLabel("自动续播")
+                        }
+                        Text(item.artist).lineLimit(1)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Color.secondary)
                 }
                 if isUpcoming {
                     Text("接下来")
@@ -832,7 +764,7 @@ struct QueueRow: View {
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
                 }
-                if showsMenuButton {
+                if showsMenuButton && item.duration > 0 {
                     Text(PlaybackState.clockText(item.duration))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)

@@ -1302,6 +1302,15 @@ final class MusicPlayerModel {
 
     func queueIndex(for id: UUID) -> Int? { queueRowIDs.firstIndex(of: id) }
 
+    // Radio rows already have a resolved CID. Play the choice immediately,
+    // preserving the upcoming queue even when its order is shuffled.
+    func playQueueSuggestion(_ song: DemoTrack) async {
+        guard profileActive, song.hasPlaybackSource,
+              playerRelatedRows?.contains(where: { $0.item.bvid == song.bvid && $0.cid == song.cid }) == true else { return }
+        insertQueueRows([song], next: true, selectInserted: true)
+        await play(at: queueIndex)
+    }
+
     func playQueueRow(_ id: UUID) async {
         guard let index = queueIndex(for: id) else { return }
         if index == queueIndex {

@@ -38,11 +38,10 @@ struct MusicHomeView: View {
     private var queueDrag: PanelDrag? = nil
 
     var showsPlayerQueue: Bool {
-        player.isPlayerPresented && !usesSidebar && player.presentedSheet?.id == PlayerSheet.queue.id
+        player.presentedSheet?.id == PlayerSheet.queue.id
     }
 
-    // Keep one queue route for taps, shortcuts and gestures. The collapsed
-    // player and the iPad split layout still use the system sheet.
+    // Every queue entry point drives the same in-player surface.
     private var modalSheet: Binding<PlayerSheet?> {
         Binding(get: { showsPlayerQueue ? nil : player.presentedSheet }, set: { sheet in
             if !showsPlayerQueue { player.presentedSheet = sheet }
@@ -64,6 +63,7 @@ struct MusicHomeView: View {
     private func setPlayerExpanded(_ expanded: Bool) {
         guard player.isPlayerPresented != expanded else { return }
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy) {
+            if !expanded && showsPlayerQueue { player.presentedSheet = nil }
             player.isPlayerPresented = expanded
         }
     }
@@ -118,8 +118,8 @@ struct MusicHomeView: View {
                     SplitSidebarColumn(player: player)
                     tabContent(player.selectedTab)
                 }
-                .allowsHitTesting(!player.isPlayerPresented)
-                .accessibilityHidden(player.isPlayerPresented)
+                .allowsHitTesting(!player.isPlayerPresented && !showsPlayerQueue)
+                .accessibilityHidden(player.isPlayerPresented || showsPlayerQueue)
             } else {
                 TabView(selection: $player.selectedTab) {
                     ForEach(SplitSidebar.items, id: \.tab) { item in
@@ -128,13 +128,13 @@ struct MusicHomeView: View {
                             .tabItem { Label(item.title, systemImage: item.icon) }
                     }
                 }
-                .allowsHitTesting(!player.isPlayerPresented)
-                .accessibilityHidden(player.isPlayerPresented)
+                .allowsHitTesting(!player.isPlayerPresented && !showsPlayerQueue)
+                .accessibilityHidden(player.isPlayerPresented || showsPlayerQueue)
             }
 
             playerSurface
-                .allowsHitTesting(player.isPlayerPresented)
-                .accessibilityHidden(!player.isPlayerPresented)
+                .allowsHitTesting(player.isPlayerPresented || showsPlayerQueue)
+                .accessibilityHidden(!player.isPlayerPresented && !showsPlayerQueue)
                 .zIndex(1)
         }
         // feat 115 键盘快捷键: 硬件键盘的隐藏代理挂根层——按键在窗口
@@ -156,9 +156,7 @@ struct MusicHomeView: View {
                 .playlistPickerHost(sheetPicker)
                 #endif
                 .overlay(alignment: .bottom) {
-                    if sheet.id != PlayerSheet.queue.id || player.queueUndoOffer == nil {
-                        PlayerToast().padding(.bottom, 12)
-                    }
+                    PlayerToast().padding(.bottom, 12)
                 }
                 .environment(player)
         }
@@ -192,7 +190,7 @@ struct MusicHomeView: View {
     @ViewBuilder
     private func sheetContent(_ sheet: PlayerSheet) -> some View {
         switch sheet {
-        case .queue: QueueView()
+        case .queue: EmptyView() // Handled in playerSurface.
         case .lyrics: LyricsView()
         case .cache: CacheView()
         case .diagnostics: NerdStatsSheet()
@@ -245,30 +243,23 @@ struct MusicHomeView: View {
         }
     }
 
+    private let queueBarHeight: CGFloat = 60
+
     private var playerSurface: some View {
         GeometryReader { proxy in
-            let expanded = player.isPlayerPresented
+            let expanded = player.isPlayerPresented || showsPlayerQueue
             let offset = panelOffset(height: proxy.size.height + proxy.safeAreaInsets.bottom)
+            let docked = usesSidebar && proxy.size.width >= 720 && player.isPlayerPresented
             if expanded || offset < 0 {
-                Group {
-                    if usesSidebar && proxy.size.width >= 720 {
-                        HStack(spacing: 0) {
-                            GeometryReader { column in playerColumn(proxy: column, showsQueuePane: true) }
-                            PlayerQueuePane()
-                                .frame(width: 340)
-                        }
-                    } else {
-                        playerColumn(proxy: proxy, showsQueuePane: false)
-                    }
+                ZStack(alignment: .trailing) {
+                    GeometryReader { column in playerColumn(proxy: column) }
+                        .padding(.trailing, docked ? 350 : 0)
+                        .padding(.bottom, docked ? 0 : queueBarHeight)
+                        .accessibilityHidden(showsPlayerQueue && !docked)
+                    queueShelf(in: proxy, docked: docked)
+                        .frame(width: docked ? 350 : proxy.size.width)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(PlayerStyle.background.ignoresSafeArea())
-                .accessibilityHidden(showsPlayerQueue)
-                .overlay {
-                    if !usesSidebar && expanded {
-                        queueOverlay(in: proxy)
-                    }
-                }
                 .offset(y: expanded ? max(0, offset) : proxy.size.height + proxy.safeAreaInsets.bottom + offset)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
@@ -715,7 +706,7 @@ struct MusicHomeView: View {
         }
     }
 
-    private func playerColumn(proxy: GeometryProxy, showsQueuePane: Bool) -> some View {
+    private func playerColumn(proxy: GeometryProxy) -> some View {
         let bvid = player.track.bvid
         return VStack(spacing: 0) {
             topBar
@@ -731,15 +722,13 @@ struct MusicHomeView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        playerBottomActions(showsQueuePeek: true)
                     }
                     .frame(width: proxy.size.width / 2)
                     playerControls(artworkSize: nil)
                 }
             } else {
-                let side = max(1, min(proxy.size.width - 48, proxy.size.height - 278, 420))
+                let side = max(1, min(proxy.size.width - 48, proxy.size.height - 218, 420))
                 playerControls(artworkSize: CGSize(width: side, height: side))
-                playerBottomActions(showsQueuePeek: !showsQueuePane)
             }
         }
         .task(id: player.isPlayerPresented ? bvid : nil) {
@@ -833,73 +822,81 @@ struct MusicHomeView: View {
             .animation(.easeInOut(duration: 0.5), value: player.artworkColor)
     }
 
-    private func playerBottomActions(showsQueuePeek: Bool) -> some View {
-        HStack(spacing: 8) {
-            if showsQueuePeek {
-                upNextStrip
+    // Only this bar moves between the bottom of the player and the top of
+    // the queue. Keep its gesture alive for the entire drag, including reversal.
+    private func queueShelf(in proxy: GeometryProxy, docked: Bool) -> some View {
+        let open = docked || showsPlayerQueue
+        let travel = max(0, proxy.size.height - queueBarHeight)
+        let drag = docked ? 0 : queueDragDistance
+        let offset = min(travel, max(0, (open ? 0 : travel) + drag))
+        return VStack(spacing: 0) {
+            queueTabs(open: open, docked: docked)
+                .simultaneousGesture(queueSwipe(opening: !open), including: docked ? .subviews : .all)
+            if open || drag < 0 {
+                QueueView(docked: docked)
+                    .overlay(alignment: .bottom) {
+                        if showsPlayerQueue && player.queueUndoOffer == nil {
+                            PlayerToast().padding(.bottom, 12)
+                        }
+                    }
+                    .transition(.opacity)
+                    .allowsHitTesting(open)
             } else {
                 Spacer(minLength: 0)
             }
-            Button {
-                player.presentedSheet = .lyrics
-            } label: {
-                Label("歌词", systemImage: "text.quote")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .frame(minWidth: 70, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if !showsQueuePeek { Spacer(minLength: 0) }
         }
-        .padding(.horizontal, PlayerStyle.sidePadding)
-        .padding(.top, showsQueuePeek ? 9 : 0)
-        .overlay(alignment: .top) {
-            if showsQueuePeek {
-                Capsule().fill(PlayerStyle.muted.opacity(0.6))
-                    .frame(width: 36, height: 4).padding(.top, 6)
-            }
-        }
+        .frame(maxHeight: .infinity)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
         .background {
-            if showsQueuePeek {
-                UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
-                    .fill(Color.white.opacity(0.09))
-                    .ignoresSafeArea(edges: .bottom)
-            }
+            UnevenRoundedRectangle(topLeadingRadius: docked ? 0 : 20, topTrailingRadius: docked ? 0 : 20)
+                .fill(Color(white: 0.115))
+                .ignoresSafeArea(edges: .bottom)
         }
-        .contentShape(Rectangle())
-        .simultaneousGesture(queueSwipe(opening: true), including: showsQueuePeek ? .all : .subviews)
+        .accessibilityAction(.escape) {
+            if !docked && showsPlayerQueue { setQueueOpen(false) }
+        }
+        .offset(y: offset)
     }
 
-    private var upNextStrip: some View {
-        Button {
-            setQueueOpen(true)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "list.bullet")
-                Text("播放队列").fontWeight(.semibold).foregroundStyle(.white).layoutPriority(1)
-                if let next = player.upcomingIndex, next != player.queueIndex,
-                   player.queue.indices.contains(next) {
-                    let item = player.queue[next]
-                    Text("·")
-                    Text(item.title)
-                        .lineLimit(1)
-                } else if player.relatedSeed != nil {
-                    Text("·")
-                    Text(player.playerRelatedRows?.first?.item.title ?? "自动续播相关歌曲")
-                        .lineLimit(1)
+    private func queueTabs(open: Bool, docked: Bool) -> some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(docked ? 0 : 0.4))
+                .frame(width: 34, height: 4)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { if !docked { setQueueOpen(!open) } }
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                Button {
+                    if !docked { setQueueOpen(!open) }
+                } label: {
+                    Text("播放队列")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .bottom) {
+                            if open { Capsule().frame(width: 64, height: 2) }
+                        }
                 }
-                SleepTimerLabel(timer: player.sleepTimer)
+                .accessibilityAddTraits(open ? .isSelected : [])
+                .accessibilityHint(docked ? "" : (open ? "向下滑动收起" : "向上滑动展开"))
+                .disabled(docked)
+                Button {
+                    player.presentedSheet = .lyrics
+                } label: {
+                    Text("歌词")
+                        .foregroundStyle(.white.opacity(open ? 0.65 : 1))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
             }
-            .font(.footnote)
-            .foregroundStyle(PlayerStyle.muted)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("点按或向上滑动展开播放队列")
+        .frame(height: queueBarHeight)
+        .contentShape(Rectangle())
     }
 
     private func setQueueOpen(_ open: Bool) {
@@ -909,13 +906,12 @@ struct MusicHomeView: View {
         }
     }
 
-    private func queueSwipe(opening: Bool, headerBottom: CGFloat = .infinity) -> some Gesture {
+    private func queueSwipe(opening: Bool) -> some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .updating($queueDrag) { value, drag, transaction in
                 if case .ignored = drag { return }
                 let delta = value.translation
-                if drag == nil && (value.startLocation.y > headerBottom ||
-                    abs(delta.width) >= abs(delta.height) || (delta.height < 0) != opening) {
+                if drag == nil && (abs(delta.width) >= abs(delta.height) || (delta.height < 0) != opening) {
                     drag = .ignored
                     return
                 }
@@ -929,51 +925,6 @@ struct MusicHomeView: View {
                           velocityY: value.velocity.height) else { return }
                 setQueueOpen(opening)
             }
-    }
-
-    @ViewBuilder
-    private func queueOverlay(in proxy: GeometryProxy) -> some View {
-        let height = proxy.size.height + proxy.safeAreaInsets.bottom
-        let open = showsPlayerQueue
-        let distance = queueDragDistance
-        let travel = max(1, height - 12)
-        let offset = min(travel, max(0, (open ? 0 : travel) + distance))
-        ZStack(alignment: .bottom) {
-            if open || (distance < 0 && player.presentedSheet == nil) {
-                Color.black.opacity(0.4 * (1 - Double(offset / travel)))
-                    .ignoresSafeArea()
-                    .onTapGesture { setQueueOpen(false) }
-                    .accessibilityHidden(true)
-                VStack(spacing: 0) {
-                    Capsule()
-                        .fill(.secondary.opacity(0.5))
-                        .frame(width: 38, height: 5)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 32)
-                        .contentShape(Rectangle())
-                        .onTapGesture { setQueueOpen(false) }
-                        .accessibilityHidden(true)
-                    QueueView(onClose: { setQueueOpen(false) })
-                        .overlay(alignment: .bottom) {
-                            if player.queueUndoOffer == nil { PlayerToast().padding(.bottom, 12) }
-                        }
-                }
-                .background {
-                    UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
-                        .fill(Color(uiColor: .systemBackground))
-                        .ignoresSafeArea(edges: .bottom)
-                }
-                // The handle and navigation bar own the pull. Leave list scrolling,
-                // row reordering, and swipe actions to the queue.
-                .simultaneousGesture(queueSwipe(opening: false, headerBottom: proxy.frame(in: .global).minY + 88))
-                .padding(.top, 12)
-                .offset(y: offset)
-                .accessibilityAddTraits(.isModal)
-                .accessibilityAction(.escape) { setQueueOpen(false) }
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom))
-            }
-        }
-        .allowsHitTesting(open)
     }
 
     private var queueDragDistance: CGFloat {

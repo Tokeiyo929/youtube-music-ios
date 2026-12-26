@@ -277,7 +277,7 @@ struct MiniPlayerBar: View {
     }
 }
 
-private struct MiniPlayerProgress: View {
+struct MiniPlayerProgress: View {
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
