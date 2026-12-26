@@ -687,13 +687,9 @@ extension MusicHomeView {
             // done.txt 单点终局承接。
             print("HARNESS polishProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runPolishProbe() }
-        }, settingsZoomProbe: {
-            // 163-settings-zoom (feat 163 片5) 尾窗: 161 移交链尾后走双拍——
-            // 关于 sheet 面 (播放设置入口同一路径, 独立 sheet 旗) + 封面
-            // 放大 viewer (单拍手势置的同一 model 旗, 全屏黑底 artwork);
-            // done.txt 单点终局承接。
-            print("HARNESS settingsZoomProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSettingsZoomProbe() }
+        }, settingsProbe: {
+            print("HARNESS settingsProbe fired"); fflush(stdout)
+            Task<Void, Never> { await self.runSettingsProbe() }
         }, statsProbe: {
             // 164-library-stats (feat 164) 尾窗: 163 移交链尾后走双拍——
             // 统计页 hero 三卡 + 艺人榜 + 四行异 bvid 榜; 种子走
@@ -4958,47 +4954,22 @@ extension MusicHomeView {
         // 已从 161 逐窗移交至 167 链尾 (fa90ceb 契约)——此处只落 marker。
         TestHarness.writeMarker(mode: "smoke", name: "161-polish-repeat-restored")
     }
-    // 163-settings-zoom: 片5 尾窗——关于 sheet 面 + 封面放大 viewer 双拍。
-    // 链门=161 的 restored marker (双门分离契约)。两拍零网络: 关于页是
-    // 静态 Form, 放大 viewer 与舞台同一 CachedArtwork 载荷 (挂载失败也是
-    // 同面: black+note 占位)。旗驱呈现与 112-account 同族 (probe 走
-    // harness 侧同一呈现路径, 不模拟手势)。还原=两旗回填净零。
-    // finishSmoke 单点终局从 161 移交到此再移交 164 (fa90ceb 契约)。
-    func runSettingsZoomProbe() async {
-        print("HARNESS settingsZoomProbe: waiting for 161 restored marker"); fflush(stdout)
+    func runSettingsProbe() async {
+        print("HARNESS settingsProbe: waiting for 161 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("161-polish-repeat-restored", retries: 7200) { cont.resume() }
         }
-        // 残留防御: 左残 sheet/放大面先清 (跨 launch 残留铁律)。
-        player.presentedSheet = nil
-        playerCover = nil
-
-        // 拍1 检查精简后的播放设置。
         player.presentedSheet = .preferences
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         precondition(player.presentedSheet?.id == PlayerSheet.preferences.id)
-        TestHarness.writeMarker(mode: "smoke", name: "163-settings-zoom")
+        TestHarness.writeMarker(mode: "smoke", name: "163-settings")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("163-settings-zoom") { cont.resume() }
+            TestHarness.waitForAck("163-settings") { cont.resume() }
         }
 
         player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        playerCover = .artwork
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        player.note("cover zoom presented zoom=\(playerCover == .artwork)")
-        TestHarness.writeMarker(mode: "smoke", name: "163-settings-zoom-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("163-settings-zoom-2") { cont.resume() }
-        }
-
-        // 还原: 关放大面净零。
-        playerCover = nil
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("about zoom probe restored")
-        // 双门分离: restore 末尾写 -restored marker (族规=首拍名)。
-        // done.txt 终局移交 164: finishSmoke 摘调用随链尾生长迁移。
-        TestHarness.writeMarker(mode: "smoke", name: "163-settings-zoom-restored")
+        TestHarness.writeMarker(mode: "smoke", name: "163-settings-restored")
     }
     // 164-library-stats: 片6 尾窗——曲库统计页单面双判据。链门=163 的
     // restored marker (双门分离契约)。种子走 harnessSeedStatsQueue (四行
@@ -5009,7 +4980,7 @@ extension MusicHomeView {
     func runStatsProbe() async {
         print("HARNESS statsProbe: waiting for 163 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("163-settings-zoom-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("163-settings-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 左残 sheet 先清 (跨 launch 残留铁律)。
         player.presentedSheet = nil

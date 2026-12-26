@@ -3,11 +3,6 @@ import UIKit
 import AVKit
 
 struct MusicHomeView: View {
-    enum PlayerCover: Identifiable {
-        case video, artwork
-        var id: Self { self }
-    }
-
     @Environment(MusicPlayerModel.self) var player
     #if DEBUG
     @Environment(SearchHistory.self) var searchHistory
@@ -18,7 +13,7 @@ struct MusicHomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State var playerCover: PlayerCover?
+    @State private var presentsFullscreenVideo = false
     struct FavoriteTarget: Identifiable {
         let id: String
     }
@@ -173,15 +168,10 @@ struct MusicHomeView: View {
                 #endif
             }
         }
-        .fullScreenCover(item: $playerCover, onDismiss: { isInlineVideoDetached = false }) { cover in
-            switch cover {
-            case .video:
-                VideoFullscreenView(model: player)
-            case .artwork:
-                CoverZoomViewer()
-            }
+        .fullScreenCover(isPresented: $presentsFullscreenVideo, onDismiss: { isInlineVideoDetached = false }) {
+            VideoFullscreenView(model: player)
         }
-        .onChange(of: player.mode) { _, _ in playerCover = nil }
+        .onChange(of: player.mode) { _, _ in presentsFullscreenVideo = false }
         .task(id: scenePhase == .active ? player.videoPreloadID : nil) {
             await player.updateVideoPreload(scenePhase == .active ? player.videoPreloadID : nil)
         }
@@ -439,7 +429,7 @@ struct MusicHomeView: View {
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: player.mode == .video ? 4 : 10, style: .continuous))
         .overlay {
-            ArtworkGestures(size: size, mode: player.mode) { playerCover = .artwork }
+            ArtworkGestures(size: size, mode: player.mode)
                 .id(player.trackSelection)
                 .id(player.mode)
         }
@@ -544,7 +534,7 @@ struct MusicHomeView: View {
 
     private func openFullscreenVideo() {
         isInlineVideoDetached = true
-        playerCover = .video
+        presentsFullscreenVideo = true
     }
 
     private func titleBlock(compact: Bool) -> some View {
@@ -997,10 +987,10 @@ struct MusicHomeView: View {
 
     #if DEBUG
     var isVideoFullscreen: Bool {
-        get { playerCover == .video }
+        get { presentsFullscreenVideo }
         nonmutating set {
             if newValue { openFullscreenVideo() }
-            else if playerCover == .video { playerCover = nil }
+            else { presentsFullscreenVideo = false }
         }
     }
 

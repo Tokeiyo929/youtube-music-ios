@@ -751,31 +751,6 @@ struct BiliQRLoginView: View {
     }
 }
 
-struct CoverZoomViewer: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            CachedArtwork(url: player.track.artworkURL) { image in
-                image.resizable().scaledToFit()
-            } placeholder: {
-                Image(systemName: "music.note")
-                    .font(.system(size: 44).weight(.light))
-                    .foregroundStyle(PlayerStyle.muted)
-            }
-            .padding(16)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { dismiss() }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("关闭放大封面")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { dismiss() }
-    }
-}
-
 struct TrackMenuActions: View {
     enum Context { case standard, queue, cache, collection }
 

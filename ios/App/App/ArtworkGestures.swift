@@ -5,7 +5,6 @@ struct ArtworkGestures: View {
     @Environment(MusicPlayerModel.self) private var player
     let size: CGSize
     let mode: MusicPlayerModel.PlaybackMode
-    let openArtwork: () -> Void
 
     @GestureState private var dragging = false
     @GestureState private var pinching = false
@@ -14,7 +13,7 @@ struct ArtworkGestures: View {
     var body: some View {
         Color.clear
             .contentShape(RoundedRectangle(cornerRadius: 14))
-            .gesture(taps, including: mode == .audio ? .all : .subviews)
+            .gesture(doubleTapLike, including: mode == .audio ? .all : .subviews)
             .simultaneousGesture(drag)
             .highPriorityGesture(pinch, including: mode == .video ? .all : .subviews)
             .onChange(of: dragging) { _, active in
@@ -33,19 +32,12 @@ struct ArtworkGestures: View {
             }
     }
 
-    private var taps: some Gesture {
-        TapGesture(count: 2)
-            .exclusively(before: TapGesture())
-            .onEnded { gesture in
-                switch gesture {
-                case .first:
-                    let wasLiked = player.isLiked
-                    player.doubleTapLike()
-                    if wasLiked { Haptics.tap() } else { Haptics.success() }
-                case .second:
-                    openArtwork()
-                }
-            }
+    private var doubleTapLike: some Gesture {
+        TapGesture(count: 2).onEnded {
+            let wasLiked = player.isLiked
+            player.doubleTapLike()
+            if wasLiked { Haptics.tap() } else { Haptics.success() }
+        }
     }
 
     private var pinch: some Gesture {
