@@ -176,6 +176,7 @@ struct CorePlaybackTests {
         versionFilterChecks()
         queueStoreChecks()
         dailyMixChecks()
+        homeMixChecks()
         supermixChecks()
         m3uChecks()
         m3uImportChecks()
@@ -6311,6 +6312,26 @@ struct CorePlaybackTests {
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: catalog, daySeed: 1, limit: 2) == ["B", "A"], "the cap trims the tail before rotation")
         precondition(PlaybackState.dailyMix(counts: [:], liked: [], recent: [], catalogBvids: catalog, daySeed: 5, limit: 25) == [], "no signals, no mix")
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
+    }
+
+    static func homeMixChecks() {
+        func song(_ id: String, _ cid: UInt64 = 1) -> DemoTrack {
+            let sample = DemoTrack.bilibiliSample
+            return DemoTrack(title: id, artist: "", artworkURL: sample.artworkURL, lyrics: [],
+                             bilibiliURL: sample.bilibiliURL, bvid: id, cid: cid, duration: 60,
+                             version: "", lyricsTranslation: [])
+        }
+        let mix = HomeMix.tracks(personal: [song("a"), song("b"), song("c")],
+                                 discoveries: [song("d"), song("b", 2), song("e")],
+                                 fallback: [song("f")], limit: 5)
+        precondition(mix.map(\.bvid) == ["a", "b", "d", "c", "e"])
+        precondition(mix.allSatisfy { $0.continuesVideo == true })
+        let offline = HomeMix.tracks(personal: [], discoveries: [],
+                                     fallback: [song("x", 0), song("y"), song("y", 2)], limit: 12)
+        precondition(offline.map(\.bvid) == ["y"])
+        let fresh = HomeMix.tracks(personal: [], discoveries: [song("z")], fallback: [], limit: 3)
+        precondition(fresh.map(\.bvid) == ["z"])
+        precondition(HomeMix.tracks(personal: mix, discoveries: [], fallback: [], limit: 0).isEmpty)
     }
 
     /// Supermix (PlaybackState.supermix): the pool is liked ∪ counted ∪

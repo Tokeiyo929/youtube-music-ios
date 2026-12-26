@@ -4006,30 +4006,13 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "98-dedup-restored")
     }
 
-    /// 99-homefeed (feat 99 首页真 feed): the YTM feed surface as a
-    /// net-zero probe. Waits for 98's restored marker (two-gate
-    /// contract), then flips isPlayerPresented down to freeze the feed
-    /// (快乐开始 tiles + shelves + mini bar over the home tab — the feed
-    /// capture's pixels are the surface evidence; the diagnostics bar
-    /// only renders in the player column, so this leg's note lands on
-    /// leg B), hops to the search tab and drives the mini-bar round trip
-    /// back to the player column (bare assignments like every probe:
-    /// deterministic pixels, no transition race to guess), records both
-    /// legs in one note line over the restored player, then returns the
-    /// presented player over the home tab — exactly the steady state the
-    /// chain's earlier windows left, so nothing to restore (free-streaming
-    /// contract). Presentation-only: no queue or playback state (82
-    /// rename precedent). The single finalizer moved on to 100's probe
-    /// (dfef762): this window stops at its restored marker.
+    /// 截图验证首页混合列表，再从搜索页通过迷你播放器返回播放页。
     func runHomeFeedProbe() async {
         print("HARNESS homeFeedProbe: waiting for 98 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("98-dedup-restored", retries: 7200) { cont.resume() }
         }
-        let preRecent = player.recentBvids.filter { bvid in
-            player.queue.contains(where: { $0.bvid == bvid })
-        }.count
-        player.note("homefeed probe recent=\(preRecent) playlists=\(player.playlists.count), presenting feed")
+        player.selectedTab = .home
         player.isPlayerPresented = false
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         print("HARNESS homeFeedProbe: feed up tab=\(player.selectedTab), writing marker"); fflush(stdout)

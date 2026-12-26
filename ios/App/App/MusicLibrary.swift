@@ -77,3 +77,31 @@ extension DemoTrack {
         return row
     }
 }
+
+/// Keep a displayed mix intact until the user refreshes it. A video may
+/// arrive from several sources or parts, but gets one position per mix.
+enum HomeMix {
+    static func tracks(personal: [DemoTrack], discoveries: [DemoTrack],
+                       fallback: [DemoTrack], limit: Int) -> [DemoTrack] {
+        guard limit > 0 else { return [] }
+        var seen = Set<String>()
+        var result: [DemoTrack] = []
+        func add(_ track: DemoTrack) {
+            guard track.hasPlaybackSource, !track.bvid.isEmpty,
+                  seen.insert(track.bvid).inserted else { return }
+            result.append(track.asVideo)
+        }
+        var fresh = discoveries.makeIterator()
+        for (i, track) in personal.enumerated() {
+            add(track)
+            if i % 2 == 1, let song = fresh.next() { add(song) }
+            if result.count >= limit { break }
+        }
+        while result.count < limit, let song = fresh.next() { add(song) }
+        for track in fallback {
+            if result.count >= limit { break }
+            add(track)
+        }
+        return Array(result.prefix(limit))
+    }
+}

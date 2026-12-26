@@ -2409,10 +2409,33 @@ final class MusicPlayerModel {
     var harnessQueueSearchHits: [BiliSearchItem]?
     #endif
 
-    /// 每日混合's candidates: the pure mix over this queue from local
-    /// signals, seeded by the calendar day so the order shifts daily.
-    /// 换一批 (YTM's Daily Mix refresh): each tap advances the seed the mix
-    /// rotates by, so the same scored candidates come back in a fresh order.
+    /// 只取推荐元数据。点播放前不改曲库和当前队列。
+    func homeRecommendations(seed: String) async -> [DemoTrack] {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-autoSmoke") {
+            let titles = ["沿海公路", "晚风电台", "落日以前", "轻雨", "夏末来信", "山间漫步", "蓝色清晨", "城市夜航"]
+            return titles.enumerated().map { index, title in
+                let item = BiliSearchItem(bvid: "BVhome\(index)", title: title,
+                                          author: "测试歌手 \(index + 1)", durationSeconds: 210,
+                                          pic: URL(fileURLWithPath: "/fixture/home-\(index)"), play: 0)
+                return Self.searchTrack(item, cid: UInt64(index + 1))
+            }
+        }
+        if ProcessInfo.processInfo.arguments.contains("-autoTest") { return [] }
+        #endif
+        let rows: [BiliRelatedRow]
+        if let cached = relatedResult, cached.bvid == seed, !cached.rows.isEmpty {
+            rows = cached.rows
+        } else {
+            rows = (try? await BiliDirectClient.shared.relatedVideos(bvid: seed)) ?? []
+        }
+        guard profileActive, !Task.isCancelled else { return [] }
+        return rows.compactMap { row in
+            guard row.item.bvid != seed, !row.item.title.isEmpty, row.cid > 0 else { return nil }
+            return libraryTrack(bvid: row.item.bvid) ?? Self.searchTrack(row.item, cid: row.cid)
+        }
+    }
+
     var mixReshuffles = 0
 
     var dailyMixBvids: [String] {
@@ -2430,31 +2453,12 @@ final class MusicPlayerModel {
         note("mix reshuffle \(mixReshuffles)")
     }
 
-    /// feat 274 pull-to-refresh (YTM's home feed refresh): one gesture
-    /// reseeds both mix surfaces (daily mix + supermix). 253's per-tile
-    /// reroll stays as the targeted refresh; this is the whole-page one.
-    /// In-memory counters only — history/playlist shelves derive from
-    /// state that has nothing to reload, so there is no fetch leg.
     func refreshHomeFeed() {
         mixReshuffles += 1
         supermixRolls += 1
         note("home feed refreshed")
     }
 
-    /// 每日混合's play action: the same queue takeover as a playlist — the
-    /// mix becomes Up Next in its scored order.
-    func playDailyMix() async {
-        let indices = libraryIndices(for: dailyMixBvids)
-        guard !indices.isEmpty else {
-            note("no mix yet — play or like something first")
-            return
-        }
-        await playLibrary(indices: indices)
-    }
-
-    /// 超级混音's roll counter: every tap advances the seed, so the next
-    /// observation is a fresh order — YTM's Supermix re-rolls per start,
-    /// unlike the daily mix's once-per-day rotation.
     var supermixRolls = 0
 
     /// 超级混音's pool: the dice roll over liked + counted + recent + the
@@ -2498,17 +2502,6 @@ final class MusicPlayerModel {
     /// 热门 50's rows: the pure chart over this queue's play counts.
     var hotChartBvids: [String] {
         PlaybackState.hotChart(counts: playCounts, catalogBvids: libraryTracks.map(\.bvid), limit: 50)
-    }
-
-    /// 热门 50's play action: the same queue takeover as the daily mix —
-    /// the chart becomes Up Next in ranked order.
-    func playHotChart() async {
-        let indices = libraryIndices(for: hotChartBvids)
-        guard !indices.isEmpty else {
-            note("chart is empty — play something first")
-            return
-        }
-        await playLibrary(indices: indices)
     }
 
     /// Mirrors LocalPlayHistory so the queue sheet observes changes; the
