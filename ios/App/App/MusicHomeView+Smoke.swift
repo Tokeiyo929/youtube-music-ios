@@ -252,35 +252,8 @@ extension MusicHomeView {
             // 路径（dfef762）。
             print("HARNESS subtitleProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSubtitleProbe() }
-        }, librarySelectProbe: {
-            // 60-library-multiselect: 曲库多选的净零探测——先等 57 的
-            // ack 串行化, 快照队列预态后种 5 行免挂流队列 (playing=2),
-            // 拉起曲库 sheet, drill 旗让 onAppear 直接进多选并勾前两行
-            // （截图冻结勾圈+批量 pills, 无网络腿）, ack 后
-            // removeQueueIndices 移出 {0,1} 并还原预态（本体在
-            // runLibrarySelectProbe(), 同悬崖契约）; finishSmoke 单点
-            // 兜底从 57 移交到本 probe 的自身完成路径（dfef762）。
-            print("HARNESS librarySelectProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLibrarySelectProbe() }
-        }, multiselectDownloadProbe: {
-            // 61-multiselect-download: 批量下载的净零探测——先等 60 的
-            // ack 串行化, 复用 60 的 drill 种子 (5 行免挂流队列 playing=2,
-            // 曲库 sheet 直入多选勾前两行), marker 冻结三 pills 后
-            // downloadSelected 走漏斗: cid=0 行在 pending 表之前短路,
-            // 断言 pendingDownloadCount 0->0 (零网络腿) + toast 入 note
-            // 链; finishSmoke 单点兜底从 60 移交到本 probe 的自身完成
-            // 路径（dfef762 契约）。本体在 runMultiselectDownloadProbe()。
-            print("HARNESS multiselectDownloadProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runMultiselectDownloadProbe() }
         }, shuffleAllProbe: {
-            // 62-shuffle-all: 曲库全部随机播放的净零...真流探测——先等
-            // 61 的 restored marker 串行化 (双门契约), 种 6 行真实 cid
-            // 队列, 曲库 sheet 冻结「随机播放全部」按钮, ack 后
-            // playLibraryShuffled 走真挂载 (真实 cid = 03-lyrics 同一
-            // 挂载路由, 失败连跳不复现), 断言 queueIndex 0 + 行集合守恒
-            // + roll 推进落 note 链; finishSmoke 单点兜底从 61 移交
-            // 到本 probe 的自身完成路径（dfef762 契约）。本体在
-            // runShuffleAllProbe()。
+            // 62-shuffle-all 验证首页的随机播放功能。
             print("HARNESS shuffleAllProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runShuffleAllProbe() }
         }, dedupeProbe: {
@@ -293,9 +266,6 @@ extension MusicHomeView {
             // 路径（dfef762 契约）。本体在 runDedupeProbe()。
             print("HARNESS dedupeProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runDedupeProbe() }
-        }, favImportProbe: {
-            print("HARNESS favImportProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runFavImportProbe() }
         }, likedProbe: {
             // 66-liked-page: 喜欢的歌曲集合页的净零探测——等 65 的 restored
             // marker 串行化 (双门契约), harnessClearLikes 清跨 launch 残留
@@ -388,9 +358,6 @@ extension MusicHomeView {
             // (dfef762 契约)。本体在 runM3UImportProbe()。
             print("HARNESS m3uImportProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runM3UImportProbe() }
-        }, favSyncProbe: {
-            print("HARNESS favSyncProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runFavSyncProbe() }
         }, multiSaveProbe: {
             // 79-multi-save: the multiselect 加入歌单 window - waits for
             // 78's restored marker (two-gate contract), seeds the 3-row
@@ -677,9 +644,7 @@ extension MusicHomeView {
             print("HARNESS historyBucketProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryBucketProbe() }
         }, favFolderPickerProbe: {
-            // 111-fav-folder-picker (feat 111 账号收藏夹 picker) 尾窗:
-            // 曲库 sheet → 绑定收藏夹 → picker sheet 的三层呈现双拍,
-            // CI 无 SESSDATA 走 needLogin 提示面 (零网络腿), 净零还原。
+            // 曲库五个入口及收藏页未登录状态。
             print("HARNESS favFolderPickerProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runFavFolderPickerProbe() }
         }, accountProbe: {
@@ -947,15 +912,6 @@ extension MusicHomeView {
             // 分离铁律, 不吃 205 的 ack)。
             print("HARNESS queuePlayNextProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueuePlayNextProbe() }
-        }, libraryPlayNextProbe: {
-            // 207-library-play-next (feat 207) 尾窗: 206 移交链尾后曲库
-            // 多选的批量下一首——61 multiselectDownloadProbe 同构:
-            // harnessSeedQueue 种 5 行免挂流队列 + drill 侧门直入多选勾
-            // 前两行 (title 序), appendToQueue(next: true) 落到 playing
-            // 行之后 (count 5→7); 门走 206 restored marker (双门分离
-            // 铁律, 不吃 206 的 ack)。
-            print("HARNESS libraryPlayNextProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLibraryPlayNextProbe() }
         }, staffCreditsProbe: {
             // 208-staff-credits (feat 208) 尾窗: 207 移交链尾后 200 同构的
             // 净零双拍——直注 staff-bearing view 详情 (行2 mid 字符串+无
@@ -978,15 +934,8 @@ extension MusicHomeView {
             // restored marker (双门分离铁律, 不吃 209 的 ack)。
             print("HARNESS subtitleDualProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSubtitleDualProbe() }
-        }, libraryIndexProbe: {
-            // 211-library-index (feat 211 曲库字母索引条) 尾窗: 210 移交
-            // 链尾后 78 同构的曲库导航窗——索引条 tap 走 UI 侧真按钮路径
-            // 触发 scrollTo 直达; 种子走 harness 名册行 (免挂流), 门走
-            // 210 restored marker (双门分离铁律, 不吃 210 的 ack)。
-            print("HARNESS libraryIndexProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLibraryIndexProbe() }
         }, favTargetProbe: {
-            // 212-fav-target rides 211's restored marker; probe seeds
+            // 212-fav-target rides 210's restored marker; probe seeds
             // two loaded folders + pins pending bvid, double-shot Out
             // echo + fire real-callback path, restore to zero.
             print("HARNESS favTargetProbe fired"); fflush(stdout)
@@ -999,14 +948,6 @@ extension MusicHomeView {
             // (双门分离铁律, 不吃 216 的 ack)。
             print("HARNESS reorderProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runReorderProbe() }
-        }, favSyncsProbe: {
-            // 218-favsyncs (feat 218 收藏夹订阅同步管理页) 尾窗: 217 移交链尾
-            // 后的免挂流列表窗——fire 消费走 removeFavSubscription 真路径
-            // (歌单菜单取消订阅同门); 拍1 种两绑定证 Out 行面, 拍2 fire 解绑
-            // 证收缩。门走 217 restored marker (双门分离铁律, 不吃 217 的
-            // ack)。
-            print("HARNESS favSyncsProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runFavSyncsProbe() }
         }, gridProbe: {
             // 219-grid (feat 219 歌单页网格视图切换) 尾窗: 218 移交链尾后的
             // 免挂流呈现态窗——fire 消费走 togglePlaylistViewMode 真路径
@@ -1033,17 +974,6 @@ extension MusicHomeView {
             // 221 的 ack)。
             print("HARNESS notifyProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runNotifyDownloadProbe() }
-        }, libDlProbe: {
-            // 223-libdl (feat 223 曲库已下载筛选) 尾窗: 222 移交链尾后的
-            // 免挂流种子窗——fire 消费门挂 LibraryView (211 同门: 探针
-            // 必须先 isLibraryPresented 才有 onChange), Out=
-            // visibleLibraryIndices 计数。种子 libdl0(带 1 字节缓存文件,
-            // directoryEntries 滤 0 字节)+libdl1(裸行): 拍1 fire「off」
-            // 证基线全量 T, 拍2 fire「on」证 Out=T-1——恰 libdl1 被筛出
-            // 等价于 libdl0 命中缓存。门走 222 restored marker (双门分离
-            // 铁律, 不吃 222 的 ack)。
-            print("HARNESS libDlProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLibDlProbe() }
         }, orphanProbe: {
             // 224-orphan (feat 224 缓存孤儿清理) 尾窗: 223 移交链尾后的
             // 免挂流种子窗——种子一枚孤儿缓存文件 BV1FT30Orph0-0.audio
@@ -1241,35 +1171,6 @@ extension MusicHomeView {
             // marker, finishSmoke 单点兜底随本 probe 完成路径。
             print("HARNESS mixRefreshProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runMixRefreshProbe() }
-        }, playSelectedProbe: {
-            // 254-play-selected (feat 254 多选播放选中) 尾窗: 253 移交链尾后
-            // 的双面窗——62 真挂载种子法 (6 行共享 bilibiliSample 真 cid,
-            // mount 必成走 03-lyrics 已证路由), 拍1 曲库 drill 进多选冻结
-            // 勾圈+批量 pills (播放选中住菜单首位); ack 后按 61 同源契约
-            // 重算前两行 playTracks 接管队列判 count=2/index=0 (真挂载),
-            // 关曲库再走 31 歌单 drill 拍歌单面 (拍2); 还原净零 (歌单删、
-            // 双 drill 归 false、tab/队列回 253 快照)。门走 253 restored
-            // marker, finishSmoke 单点兜底随本 probe 完成路径。
-            print("HARNESS playSelectedProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runPlaySelectedProbe() }
-        }, libraryLikeProbe: {
-            // 255-library-like (feat 255 曲库多选批量点赞) 尾窗: 254 移交
-            // 链尾。拍面走 60 drill 冻结曲库多选面 (点赞住菜单), fire 门经
-            // LibraryView 消费侧走 likeTrackRows 只加管道 (Menu 无法被 probe
-            // 强开, 205/245 同门); 断据走 72 同构 (liked 恰 = oldLiked ∪
-            // 目标 bvids); 还原 unlike+drill 归 false, 零队列腿。门走 254
-            // restored marker, finishSmoke 单点兜底随本窗完成路径。
-            print("HARNESS libraryLikeProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLibraryLikeProbe() }
-        }, selectionBarProbe: {
-            // 256-selection-bar (feat 256 多选底栏统一) 尾窗: 255 移交链尾。
-            // 三面同构 (曲库/歌单/队列) 已搬 .safeAreaInset 底栏, 拍面走 60
-            // drill 冻结曲库多选面拍底栏 (已选计数+全选+批量操作 Menu),
-            // 关曲库重开拍普通面 (songControls 回节头、底栏净零); 还原
-            // drill 归 false+tab 回快照, 零数据腿 (纯呈现改动)。门走 255
-            // restored marker; 链尾 finishSmoke 移交 257-playlist-sort。
-            print("HARNESS selectionBarProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runSelectionBarProbe() }
         }, playlistSortProbe: {
             // 257-playlist-sort (feat 257 歌单排序持久化) 尾窗: 256 移交链尾。
             // 净零双拍——合成歌单 probeSortSet (三行标题插入序 zebra/mango/
@@ -1490,11 +1391,6 @@ extension MusicHomeView {
             // 链尾, finishSmoke 单点兜底移交 301 (纯 model 域闸门双拍窗)。
             print("HARNESS historyDeleteGateProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runHistoryDeleteGateProbe() }
-        }, favUnsubGateProbe: {
-            // 301-favunsub (feat 301 收藏夹退订二次确认) 尾窗: 300 承接
-            // 链尾, finishSmoke 单点兜底移交 302 (286 闸门家族同构)。
-            print("HARNESS favUnsubGateProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runFavUnsubGateProbe() }
         }, shazamClearGateProbe: {
             // 302-shazam-clear (feat 302 识曲历史清空二次确认) 尾窗:
             // 301 承接链尾, finishSmoke 单点兜底移交 303 (286 家族)。
@@ -1551,11 +1447,6 @@ extension MusicHomeView {
             // finishSmoke 单点兜底移交 339 (156/337 混合样板镜像窗)。
             print("HARNESS searchRowMenuProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runSearchRowMenuProbe() }
-        }, libraryRowMenuProbe: {
-            // 339-library-row-menu (feat 339 曲库行菜单) 尾窗: 338 过继链尾,
-            // finishSmoke 单点兜底移交 340 (337/338 混合样板镜像窗)。
-            print("HARNESS libraryRowMenuProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runLibraryRowMenuProbe() }
         }, playlistRowMenuProbe: {
             // 340-playlist-row-menu (feat 340 歌单详情行菜单) 尾窗: 339 过继
             // 链尾, finishSmoke 单点兜底移交 341 (338/339 混合样板镜像窗)。
@@ -1939,149 +1830,11 @@ extension MusicHomeView {
         player.note("select probe restored")
     }
 
-    // 60-library-multiselect: 曲库多选的净零探测——快照预态后 harnessSeedQueue
-    // 种 5 行免挂流队列 (playing=2), 开曲库 sheet, drill 键让 LibraryView 的
-    // onAppear 直接进入多选并勾前两行 (60 截图冻结 勾圈+批量 pills), ack 后
-    // removeQueueIndices 移出 {0,1} (playing=2 剔除保护, count 5→3, 游标
-    // 2→0), harnessRestoreQueue 还原预态, finishSmoke 随单点兜底铁律移到本
-    // probe 的自身完成路径 (dfef762, 57 的终写移交); 本体无网络腿。
-    func runLibrarySelectProbe() async {
-        // Same serialization contract as 61/49: the +3s dispatch fires while
-        // 57 still runs, so the probe gates on 57 before touching the
-        // queue. 47928957776 proved the wait is load-bearing: without it
-        // 60+61 raced ahead of the 49-57 chain, done.txt landed early and
-        // exit(0) killed the eight in-flight tail windows (41/49
-        // screenshots, missing 49-video-gravity .. 57-captions).
-        // Two-gate handoff (CI 47941000118): the capture ack
-        // ack-57-captions is the same file 57's own waitForAck polls, so
-        // gating on it resumed 60 at the same instant 57's restore leg
-        // started — 60's seed raced 57's restore across await points. 57
-        // writes the 57-captions-restored marker after its restore, and
-        // this probe gates on that instead.
-        print("HARNESS librarySelectProbe probe: waiting for 57 restored"); fflush(stdout)
-        // Budget: all three tail windows anchor at 56's +3 dispatch, so this
-        // wait starts while the whole 37→56 middle chain (~60s and growing
-        // with chain length) is still draining — the default 240-retry (60s)
-        // budget expired marginally in CI 47933830335 and 60/61 degraded
-        // into parallel queue mutation at the same instant (Index out of
-        // range, done.txt never landed). 960s (3840×0.25s) outruns the
-        // runner's 900s loop, so degradation is unreachable within a run; a
-        // true stall fails cleanly via done.txt-never-appeared forensics.
+    // 首页仍可随机播放曲库，验证队列内容和随机播放顺序。
+    func runShuffleAllProbe() async {
+        print("HARNESS shuffleAllProbe probe: waiting for 57 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("57-captions-restored", retries: 7200) { cont.resume() }
-        }
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        print("HARNESS librarySelectProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
-        player.harnessLibrarySelectDrill = true
-        player.harnessSeedQueue()
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        print("HARNESS librarySelectProbe probe: queue seeded count=\(player.queue.count) playing=\(player.queueIndex), presenting library"); fflush(stdout)
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        print("HARNESS librarySelectProbe probe: library presented drill=\(player.harnessLibrarySelectDrill), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "60-library-multiselect")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("60-library-multiselect") { cont.resume() }
-        }
-        player.removeQueueIndices(indices: [0, 1])
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessLibrarySelectDrill = false
-        let finalCount = player.queue.count
-        print("HARNESS librarySelectProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
-        player.note("library select probe restored")
-        // Gate 1 of the two-gate handoff (see runSubtitleProbe): 61 gates on
-        // this restored marker, not on ack-60-library-multiselect, which
-        // would resume both windows at once (61's gate vs this restore leg).
-        TestHarness.writeMarker(mode: "smoke", name: "60-library-multiselect-restored")
-        // 61's tail window owns done.txt now (smoke-tail-window rule:
-        // single-point finalizer) — this probe just reports its restore.
-    }
-
-    // 61-multiselect-download: 批量下载 pill 的净零探测——复用 60 的 drill
-    // 种子 (harnessSeedQueue 种 5 行免挂流队列 playing=2 → 曲库 sheet 直入
-    // 多选勾前两行), marker 冻结三 pills 后 probe 调 player.downloadSelected
-    // ([0,1]):下载漏斗 downloadAudio 对 cid=0 行 has=false→惰性 false, 在
-    // pendingAudioDownloads 之前短路, 断言 pendingDownloadCount 全程 0
-    // (net-zero 网络证据) + toast 计尝试数入 note 链; 还原预态后 finishSmoke
-    // 从 60 移交 (TestHarness 三签名契约, 单点兜底)。
-    func runMultiselectDownloadProbe() async {
-        // Serializes with 60's probe: both tail windows fight over the
-        // same drill sheet, and rewriting the queue under 60's live drill
-        // left the earlier probe's restore leg fighting a shifted queue
-        // (CI 47671551568's cross-probe race). Waiting for 60's restored
-        // marker makes the tail probes strictly sequential.
-        print("HARNESS multiselectDownloadProbe probe: waiting for 60 restored"); fflush(stdout)
-        // Same deep-drain budget as 60 (see runLibrarySelectProbe): this
-        // wait also anchors at 56's block, and both tail waits expiring
-        // together is what ran the two probes in parallel in
-        // CI 47933830335 (Index out of range crash). Two-gate handoff
-        // (CI 47941000118): the capture ack would resume 61 at the same
-        // instant 60's restore leg starts — gate on 60's restored marker
-        // instead so the seed below never races it.
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("60-library-multiselect-restored", retries: 7200) { cont.resume() }
-        }
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        print("HARNESS multiselectDownloadProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
-        player.harnessLibrarySelectDrill = true
-        player.harnessSeedQueue()
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        let pendingBefore = player.pendingDownloadCount
-        print("HARNESS multiselectDownloadProbe probe: library presented drill=\(player.harnessLibrarySelectDrill), pending=\(pendingBefore), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "61-multiselect-download")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("61-multiselect-download") { cont.resume() }
-        }
-        // The funnel over the drill's checked rows: both are cid=0 seeded
-        // rows, so each downloadAudio call returns false lazily before the
-        // pending table — the batch must not grow it (zero network legs).
-        player.downloadTracks(player.selectedQueueTracks(Set(player.queueRowIDs.prefix(2))))
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        let pendingAfter = player.pendingDownloadCount
-        print("HARNESS multiselectDownloadProbe probe: downloaded 2, pending \(pendingBefore)->\(pendingAfter) expected 0->0, toast=已加入 2 首下载"); fflush(stdout)
-        player.note("download probe pending \(pendingBefore)->\(pendingAfter)")
-        player.removeQueueIndices(indices: [0, 1])
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessLibrarySelectDrill = false
-        let finalCount = player.queue.count
-        print("HARNESS multiselectDownloadProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
-        player.note("download probe restored")
-        // Gate 1 of the two-gate handoff (see runLibrarySelectProbe): 62
-        // gates on this restored marker, not on ack-61-multiselect-download,
-        // which would resume both windows at once (61's gate vs this restore
-        // leg).
-        TestHarness.writeMarker(mode: "smoke", name: "61-multiselect-download-restored")
-        // 62's tail window owns done.txt now (smoke-tail-window rule:
-        // single-point finalizer) — this probe just reports its restore.
-    }
-
-    // 62-shuffle-all: 曲库「随机播放全部」按钮的真流探测——种 6 行同真实
-    // cid 的种子队列 (同 03-lyrics 的挂载路由, 首行挂载必成, 无曲终无失败
-    // 连跳), 曲库 sheet 冻结按钮 marker 后 ack, probe 走真路径
-    // 随机播放保留原列表，当前曲应是播放顺序中的第一行。
-    // 还原预态 (track 快照回挂) 后 finishSmoke 从 61 移交 (TestHarness 签名
-    // 契约, 单点兜底)。
-    func runShuffleAllProbe() async {
-        // Serializes with 61's probe (two-gate handoff, CI 47941000118):
-        // the +3s dispatch fires while 61 still runs, so gate on 61's
-        // restored marker — the capture ack would resume this window at the
-        // same instant 61's restore leg started. Deep-drain budget 960s
-        // (see runLibrarySelectProbe).
-        print("HARNESS shuffleAllProbe probe: waiting for 61 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("61-multiselect-download-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2089,10 +1842,10 @@ extension MusicHomeView {
         player.harnessSeedShuffleQueue()
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         let seededTitles = Set(player.queue.map(\.title))
-        player.isLibraryPresented = true
+        player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         let seededCount = player.queue.count
-        print("HARNESS shuffleAllProbe probe: library presented queue=\(seededCount), writing marker"); fflush(stdout)
+        print("HARNESS shuffleAllProbe probe: home presented queue=\(seededCount), writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "62-shuffle-all")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("62-shuffle-all") { cont.resume() }
@@ -2112,7 +1865,6 @@ extension MusicHomeView {
         let shuffled = player.isShuffle && order.first == idx && order.sorted() == Array(player.queue.indices)
         print("HARNESS shuffleAllProbe probe: index=\(idx) rows \(beforeCount)->\(afterCount), sameSet=\(sameSet) shuffled=\(shuffled), track=\(player.track.title)"); fflush(stdout)
         player.note("shuffle all probe idx=\(idx) rows=\(afterCount) sameSet=\(sameSet) shuffled=\(shuffled)")
-        player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -2140,7 +1892,7 @@ extension MusicHomeView {
         // the +3s dispatch fires while 62 still runs, so gate on 62's
         // restored marker — the capture ack would resume this window at
         // the same instant 62's restore leg started. Deep-drain budget
-        // 960s (see runLibrarySelectProbe).
+        // 960s.
         print("HARNESS dedupeProbe probe: waiting for 62 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("62-shuffle-all-restored", retries: 7200) { cont.resume() }
@@ -2174,77 +1926,10 @@ extension MusicHomeView {
         let finalCount = player.queue.count
         print("HARNESS dedupeProbe probe: restored rows=\(finalCount) expected=\(preRows.count)"); fflush(stdout)
         player.note("dedupe probe restored")
-        // Two-gate handoff: 65's probe gates on this marker instead of
-        // the capture ack, so its seed can't race this restore leg (CI
-        // 47941000118). The single finalizer moved to runFavImportProbe
-        // (dfef762 contract) — done.txt only after the last window's own
-        // teardown, never from a concurrent timer (47722516304).
         TestHarness.writeMarker(mode: "smoke", name: "63-dedupe-restored")
     }
 
-    func runFavImportProbe() async {
-        print("HARNESS favImportProbe probe: waiting for 63 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("63-dedupe-restored", retries: 7200) { cont.resume() }
-        }
-        // Same stale-state defense as the queue seeds: a previous run's
-        // probe playlist would break the exact-order assertion, and
-        // UserDefaults outlives the app process.
-        let folder = "收藏夹 favprobe"
-        LocalPlaylistStore.delete(folder)
-        player.harnessRefreshPlaylists()
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        let items = player.harnessSeedFavImportQueue()
-        defer { TestHarness.harnessOffsitePageList = nil }
-        let expected = ["BVfav0", "BVfav1", "BVfav2"]
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.isFavImportPresented = true
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        let seeded = player.queue.map(\.bvid)
-        let seededOK = seeded == ["BVfav0", "BVfav1", "BVfav2"]
-        player.note("fav import probe seeded=\(seededOK) queue=\(player.queue.count)")
-        print("HARNESS favImportProbe probe: seeded=\(seededOK) queue=\(player.queue.count), sheets up, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "65-fav-import")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("65-fav-import") { cont.resume() }
-        }
-        let added = await player.applyFavImport(items: items, folderTitle: folder)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let stored = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
-        let orderOK = added == 3 && stored == expected && player.libraryTrack(bvid: "BVfav1", cid: 4) != nil
-        let queueUntouched = player.queue.map(\.bvid) == ["BVfav0", "BVfav1", "BVfav2"]
-        let fakeQueued = player.queue.contains(where: { $0.bvid == "BVfavfake" })
-        let readded = await player.applyFavImport(items: items, folderTitle: folder)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let afterMerge = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
-        let mergeOK = readded == 0 && afterMerge == expected
-        print("HARNESS favImportProbe probe: added=\(added) order=\(orderOK) queueOk=\(queueUntouched) fakeQueued=\(fakeQueued) readded=\(readded) merge=\(mergeOK) fakeStored=\(afterMerge.contains("BVfavfake"))"); fflush(stdout)
-        player.note("fav import probe added=\(added) order=\(orderOK) queueOk=\(queueUntouched) merge=\(mergeOK)")
-        player.isFavImportPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        // Teardown: drop the probe playlist, then hand the queue back to
-        // exactly what 64's window left behind (same restore contract as
-        // the dedupe probe).
-        LocalPlaylistStore.delete(folder)
-        player.harnessRefreshPlaylists()
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS favImportProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count)"); fflush(stdout)
-        player.note("fav import probe restored")
-        // 66's tail window gates on this restored marker (two-gate
-        // contract): the ack file released this probe's restore above, and
-        // this marker releases 66's seed — same handoff split as 64→65.
-        // done.txt moves with the finalizer: 66's probe writes it on its
-        // own teardown path (dfef762), so this probe ends at the marker.
-        TestHarness.writeMarker(mode: "smoke", name: "65-fav-import-restored")
-    }
-
-    // 66-liked-page: 喜欢的歌曲集合页的净零探测——等 65 的 restored marker
+    // 66-liked-page: 喜欢的歌曲集合页的净零探测——等 63 的 restored marker
     // 串行化 (双门契约), harnessClearLikes 清跨 launch 残留 (UserDefaults
     // 活过 app 进程, 64 同款防御) 后快照队列预态, harnessSeedLikedQueue 种
     // 3 行真 cid 免挂流队列 (bvid BVlike0/1/2, 真挂载走 03-lyrics 路由),
@@ -2257,9 +1942,9 @@ extension MusicHomeView {
     // finishSmoke 单点兜底从 65 移交到本 probe 的自身完成路径 (dfef762
     // 契约)。
     func runLikedProbe() async {
-        print("HARNESS likedProbe probe: waiting for 65 restored"); fflush(stdout)
+        print("HARNESS likedProbe probe: waiting for 63 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("65-fav-import-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("63-dedupe-restored", retries: 7200) { cont.resume() }
         }
         // Same stale-state defense as the queue seeds: a previous run's
         // liked rows would break the newest-first assertion, and
@@ -2314,9 +1999,6 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 600_000_000)
-        // Teardown: clear the likes, then hand the queue back to exactly
-        // what 65's window left behind (same restore contract as the
-        // fav-import probe).
         player.harnessClearLikes()
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -2939,7 +2621,7 @@ extension MusicHomeView {
     /// 行 + 导出行带着新歌单文件) 冻 75-m3u-import; ack 后再导出文本经
     /// 纯函数 m3uTrackKeys 回扫得同序 bvid (导入→导出→再扫 E2E 往返)。
     /// teardown 删导入歌单 + 队列还原 + playlistClean 断言, finishSmoke
-    /// 单点兜底移交 76-fav-sync (dfef762), 本体止步冻 75-m3u-import-restored。
+    /// 单点兜底移交 79-multi-save (dfef762), 本体止步冻 75-m3u-import-restored。
     /// 本体无网络腿。
     private func runM3UImportProbe() async {
         print("HARNESS m3uImportProbe probe: waiting for 74 restored"); fflush(stdout)
@@ -3023,83 +2705,13 @@ extension MusicHomeView {
         let playlistClean = !LocalPlaylistStore.playlists().contains { $0.name == "probe 75 m3u" }
         print("HARNESS m3uImportProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) files=\(player.playlistM3UFiles().count)"); fflush(stdout)
         player.note("m3u import probe restored playlistClean=\(playlistClean)")
-        // done.txt 随 finalizer 走: 单点兜底已移交 76-fav-sync (dfef762),
+        // done.txt 随 finalizer 走: 单点兜底已移交 79-multi-save (dfef762),
         // 本 probe 止步于它的 marker。
         TestHarness.writeMarker(mode: "smoke", name: "75-m3u-import-restored")
     }
 
-    private func runFavSyncProbe() async {
-        print("HARNESS favSyncProbe probe: waiting for 75 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("75-m3u-import-restored", retries: 7200) { cont.resume() }
-        }
-        // Residue defense (跨 launch 残留铁律): both the playlist and the
-        // binding persist across launches, so a prior run's leftovers
-        // would flip created into appended and sink the first pass's
-        // addition count. Clear both first; teardown clears them again,
-        // so a healthy chain is a no-op loop either way.
-        let folder = "probe 76 fav"
-        let probeFid = "76favsub"
-        LocalPlaylistStore.delete(folder)
-        player.harnessRefreshPlaylists()
-        player.removeFavSubscription(fid: probeFid)
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        let items = player.harnessSeedFavImportQueue()
-        defer { TestHarness.harnessOffsitePageList = nil }
-        let expected = ["BVfav0", "BVfav1", "BVfav2"]
-        LocalPlaylistStore.create(folder)
-        player.harnessRefreshPlaylists()
-        player.recordFavSubscription(fid: probeFid, title: folder)
-        let added1 = await player.applyFavImport(items: items, folderTitle: folder, subscription: probeFid)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let stored1 = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
-        let queueBvids = player.queue.map(\.bvid)
-        let firstOK = added1 == 3 && stored1 == expected
-            && queueBvids == ["BVfav0", "BVfav1", "BVfav2"]
-            && !stored1.contains("BVfavfake")
-        // Second pass: every fetched row folds out — the duplicate folds
-        // at the scan like the m3u scan, the rest are listed — so the
-        // sync is a zero-addition pass that only re-stamps the binding.
-        let added2 = await player.applyFavImport(items: items, folderTitle: folder, subscription: probeFid)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let stored2 = LocalPlaylistStore.playlists().first { $0.name == folder }?.bvids ?? []
-        let secondOK = added2 == 0 && stored2 == expected
-        let bound = player.favSubscription(for: folder)?.fid == probeFid
-        player.note("fav sync probe first=\(firstOK) added=\(added1) second=\(secondOK) bound=\(bound)")
-        print("HARNESS favSyncProbe probe: first=\(firstOK) added1=\(added1) second=\(secondOK) bound=\(bound), sheets up, writing marker"); fflush(stdout)
-        // The evidence leg: the library sheet whose playlist rows now
-        // hold the synced list. Its onAppear silent sync rides CI's
-        // empty pull legs (a failed pull fetches nothing and folds out
-        // before any write), so the surface stays stable there.
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        TestHarness.writeMarker(mode: "smoke", name: "76-fav-sync")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("76-fav-sync") { cont.resume() }
-        }
-        // Teardown: drop the sheet, the probe playlist and the binding,
-        // then hand the queue back to what 75's window left.
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        LocalPlaylistStore.delete(folder)
-        player.harnessRefreshPlaylists()
-        player.removeFavSubscription(fid: probeFid)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let playlistClean = !LocalPlaylistStore.playlists().contains { $0.name == folder }
-        let bindingClean = player.favSubscription(for: folder) == nil
-            && !LocalFavSubStore.isSubscribed(probeFid)
-        print("HARNESS favSyncProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) playlistClean=\(playlistClean) bindingClean=\(bindingClean)"); fflush(stdout)
-        player.note("fav sync probe restored playlistClean=\(playlistClean) bindingClean=\(bindingClean)")
-        // done.txt 随 finalizer 走: finishSmoke 已移交 79 (dfef762, 原 78 已
-        // 随艺人功能整体砍除), 本 probe 止步写 restored marker。
-        TestHarness.writeMarker(mode: "smoke", name: "76-fav-sync-restored")
-    }
 
-
-    /// 79-multi-save 的 probe 本体：多选加入歌单的净零探测——等 76 的
+    /// 79-multi-save 的 probe 本体：多选加入歌单的净零探测——等 75 的
     /// restored marker 串行化 (双门契约, 原 78 已随艺人功能整体砍除),
     /// harnessSeedLikedQueue 种 3 行
     /// 免挂流队列 (BVlike0-2, 无 play 零挂载腿), 残留防御先删 probe 歌单
@@ -3110,9 +2722,9 @@ extension MusicHomeView {
     /// 删 probe 歌单+队列还原; finishSmoke 单点兜底从 76 移交到本 probe
     /// 的自身完成路径 (dfef762 契约)。
     private func runMultiSaveProbe() async {
-        print("HARNESS multiSaveProbe: waiting for 76 restored"); fflush(stdout)
+        print("HARNESS multiSaveProbe: waiting for 75 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("76-fav-sync-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("75-m3u-import-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -4088,7 +3700,7 @@ extension MusicHomeView {
         // Serializes with 91's probe (two-gate handoff): the +3s dispatch
         // fires while 91 still runs, so gate on 91's restored marker — the
         // capture ack would resume this window at the same instant 88's
-        // teardown started. Deep-drain budget 960s (see runLibrarySelectProbe).
+        // teardown started. Deep-drain budget 960s.
         print("HARNESS scrubProbe: waiting for 88 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("88-zoom-restored", retries: 7200) { cont.resume() }
@@ -4146,7 +3758,7 @@ extension MusicHomeView {
         // Serializes with 92's probe (two-gate handoff): the +3s dispatch
         // fires while 92 still runs, so gate on 92's restored marker.
         // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
-        // of this window, see runLibrarySelectProbe for the 960s note).
+        // of this window).
         print("HARNESS widgetProbe: waiting for 92 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("92-scrub-restored", retries: 7200) { cont.resume() }
@@ -4200,7 +3812,7 @@ extension MusicHomeView {
         // Serializes with 93's probe (two-gate handoff): the +3s dispatch
         // fires while 93 still runs, so gate on 93's restored marker.
         // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
-        // of this window, see runLibrarySelectProbe for the 960s note).
+        // of this window).
         print("HARNESS linkProbe: waiting for 93 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("93-widget-restored", retries: 7200) { cont.resume() }
@@ -4261,7 +3873,7 @@ extension MusicHomeView {
         // Serializes with 95's probe (two-gate handoff): the +3s dispatch
         // fires while 95 still runs, so gate on 95's restored marker.
         // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
-        // of this window, see runLibrarySelectProbe for the 960s note).
+        // of this window).
         print("HARNESS remainProbe: waiting for 94 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("94-link-restored", retries: 7200) { cont.resume() }
@@ -4325,7 +3937,7 @@ extension MusicHomeView {
         // Serializes with 96's probe (two-gate handoff): the +3s dispatch
         // fires while 96 still runs, so gate on 96's restored marker.
         // Deep-drain budget 3840 (shallow anchor — no stream mount ahead
-        // of this window, see runLibrarySelectProbe for the 960s note).
+        // of this window).
         print("HARNESS tsProbe: waiting for 96 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("96-remain-restored", retries: 7200) { cont.resume() }
@@ -4781,39 +4393,25 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "110-history-bucket-restored")
     }
 
-    // 111-fav-folder-picker (feat 111 账号收藏夹 picker): 三层呈现双拍
-    // 尾窗——曲库 sheet → 绑定收藏夹 → picker sheet。第一拍冻结绑定面
-    // (输入框 + 「从账号收藏夹选择」入口行, 65-fav-import 的输入面契约——绑定改版后输入框+入口行原样);
-    // 第二拍置 harnessFavPickerPresented 叠 picker sheet, CI 无 SESSDATA,
-    // fetchFavFolders 走 needLogin 短路 (零网络腿), picker 冻结
-    // 「未登录 B 站」提示面。无种子无持久态改动, 还原纯关三层净零。
     private func runFavFolderPickerProbe() async {
         // 链门: 110 的 restored marker (双门分离契约)。
         print("HARNESS favFolderPickerProbe: waiting for 110 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("110-history-bucket-restored", retries: 7200) { cont.resume() }
         }
-        // 第一拍: 曲库 → 绑定收藏夹 sheet, 冻结输入面 + 入口行。
         player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.isFavImportPresented = true
         try? await Task.sleep(nanoseconds: 2_000_000_000)
         TestHarness.writeMarker(mode: "smoke", name: "111-fav-folder-picker")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("111-fav-folder-picker") { cont.resume() }
         }
-        // 第二拍: 叠 picker sheet。CI 无 SESSDATA → needLogin 提示面
-        // (零网络腿), note 报 picker 状态机落位做执行判据。
-        player.harnessFavPickerPresented = true
+        player.presentedSheet = .favorites
         try? await Task.sleep(nanoseconds: 2_500_000_000)
         TestHarness.writeMarker(mode: "smoke", name: "111-fav-folder-picker-login")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("111-fav-folder-picker-login") { cont.resume() }
         }
-        // 还原: 关 picker → 关绑定 → 关曲库, 净零 (无种子无存储改动)。
-        player.harnessFavPickerPresented = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.isFavImportPresented = false
+        player.presentedSheet = nil
         try? await Task.sleep(nanoseconds: 500_000_000)
         player.isLibraryPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
@@ -6829,64 +6427,6 @@ extension MusicHomeView {
         // 注释, fa90ceb 教训)。
     }
 
-    /// 207-library-play-next (feat 207) 尾窗: 206 承接链尾。曲库多选批量
-    /// 下一首净零双拍——61 multiselectDownloadProbe 同构: harnessSeedQueue
-    /// 种 5 行免挂流队列 (playing=2), harnessLibrarySelectDrill 侧门让曲库
-    /// sheet 直入多选并勾前两行 (title 序), probe 按视图同源投影重算批量
-    /// (visibleLibraryIndices 默认 query/过滤/.title), appendToQueue(_,
-    /// next: true) 落到 playing 行之后 (count 5→7, playing 游标不动),
-    /// 拍1 冻结勾选面; ack 后按 204 契约 removeQueueIndices{3,4} 摘掉
-    /// 刚 append 的两行 (append 无撤销 pill, 批量移出纯函数同一域), 还原
-    /// 走 harnessRestoreQueue 净零。本体无网络腿 (31/32 免挂流契约)。
-    func runLibraryPlayNextProbe() async {
-        // Serializes with 206's probe (two-gate handoff): the +3s dispatch
-        // fires while 206 still holds its ack, so this probe gates on 206's
-        // restored marker — ack would resume both windows at the same
-        // instant (57→60's cross-probe race, CI 47941000118).
-        print("HARNESS libraryPlayNextProbe probe: waiting for 206 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("206-queue-play-next-restored", retries: 7200) { cont.resume() }
-        }
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        print("HARNESS libraryPlayNextProbe probe: snapshot rows=\(preRows.count) index=\(preIndex), arming drill"); fflush(stdout)
-        player.harnessLibrarySelectDrill = true
-        player.harnessSeedQueue()
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        // The drill checks the view's own projection prefix(2); recompute
-        // the same batch from the model side so the probe's append matches
-        // what the menu button would send (61 同源重算契约).
-        let visible = player.visibleLibraryIndices(query: "", likedOnly: false,
-                                                   sort: .title)
-        let batch = visible.prefix(2).map { player.libraryTracks[$0] }
-        print("HARNESS libraryPlayNextProbe probe: library presented drill=\(player.harnessLibrarySelectDrill), batch=\(batch.count), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "207-library-play-next")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("207-library-play-next") { cont.resume() }
-        }
-        // 批量下一首: playing=2 之后整段插入, 行数 5→7, 游标不动。
-        player.appendToQueue(batch, next: true)
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS libraryPlayNextProbe probe: appended count=\(player.queue.count) expected=7 index=\(player.queueIndex) expected=2, writing note"); fflush(stdout)
-        player.note("library play next probe appended count \(player.queue.count)")
-        // 还原净零: 摘掉刚 append 的两行 (playing=2 之后即 3,4), 关 sheet,
-        // 写回预态, 旗归零。
-        player.removeQueueIndices(indices: [3, 4])
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: nil)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessLibrarySelectDrill = false
-        let finalCount = player.queue.count
-        print("HARNESS libraryPlayNextProbe probe: removed=2 expected=2, restored rows=\(finalCount) expected=\(preRows.count), drill=\(player.harnessLibrarySelectDrill)"); fflush(stdout)
-        player.note("library play next probe restored")
-        TestHarness.writeMarker(mode: "smoke", name: "207-library-play-next-restored")
-        // 链尾 finishSmoke 已移交 208-staff-credits (摘调用不是写注释)。
-    }
-
     // 208-staff-credits (feat 208 联合投稿贡献者): 207 移交链尾后的双拍
     // 净零探测——200-detail-owner-link 同构。等 207 restored marker (双门
     // 契约, 208 是新链尾), 直注 staff-bearing view 详情 (行1 credits
@@ -6898,9 +6438,9 @@ extension MusicHomeView {
     // 还原=收 sheet+触发器出站同口清零+重注 200 的 145 族 bare 详情。
     // 无网络腿。
     func runStaffCreditsProbe() async {
-        print("HARNESS staffCreditsProbe: waiting for 207 restored marker"); fflush(stdout)
+        print("HARNESS staffCreditsProbe: waiting for 206 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("207-library-play-next-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("206-queue-play-next-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7128,59 +6668,6 @@ extension MusicHomeView {
         // 链尾 finishSmoke 移交 211 (单点兜底铁律: 只留链尾一处)。
     }
 
-    // 211-library-index: 曲库字母索引条的净零探测——harnessSeedLibraryLetters
-    // 种 A…H 八桶各四行的 ASCII 曲库 (fixture 快照护栏, 队列不动), 曲库
-    // sheet 呈现后索引条渲染 A–H (首现序=字母序), 探针不能摸到 rail 本
-    // 体, 跳转走 harnessLibraryIndexFire 同门 (201 move-fire 同构): 视图
-    // onChange 消费火种走真跳转路径并回报落地行标题 (字母锚=首行语义)。
-    // 本体无网络腿 (cid 0 免挂流), 队列零触碰, 还原走 fixture 快照回写。
-    func runLibraryIndexProbe() async {
-        print("HARNESS libraryIndexProbe: waiting for 210 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("210-subtitle-dual-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        player.harnessSeedLibraryLetters()
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        // 拍1: 索引条渲染 A–H + 火种跳 D 落地首行 d0 (火种被视图消费归零)。
-        let lettersOut = player.harnessLibraryIndexLettersOut
-        player.harnessLibraryIndexFire = "D"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let jumpedD = player.harnessLibraryIndexJumpedTo
-        let fireCleared = player.harnessLibraryIndexFire.isEmpty
-        player.note("library index letters=" + lettersOut + " jump D landed=" + jumpedD + " fireCleared=" + String(fireCleared) + " expected letters=ABCDEFGH landed=d0 fireCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "211-library-index")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("211-library-index") { cont.resume() }
-        }
-        // 拍2: 尾桶 H 同门跳转 (锚=末桶首行 h0, 证明映射两端都活)。
-        player.harnessLibraryIndexFire = "H"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let jumpedH = player.harnessLibraryIndexJumpedTo
-        player.note("library index jump H landed=" + jumpedH + " expected landed=h0")
-        TestHarness.writeMarker(mode: "smoke", name: "211-library-index-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("211-library-index-2") { cont.resume() }
-        }
-        // 还原净零: 收 sheet → fixture 快照回写曲库 + 三字段清空 (火种
-        // 消费门在 sheet 开着时已走, 收起后视图不再回写)。队列零触碰。
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.harnessRestoreLibraryLetters()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let trioCleared = player.harnessLibraryIndexLettersOut.isEmpty
-            && player.harnessLibraryIndexFire.isEmpty
-            && player.harnessLibraryIndexJumpedTo.isEmpty
-        player.note("library index probe done restored trioCleared=" + String(trioCleared) + " expected trioCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "211-library-index-restored")
-    }
-
     // 212-fav-target: fav-target picker probe on a zero-network lane.
     // harnessSeedFavTargetFolders sets two loaded folders (ASCII names)
     // and pins pending bvid; presentation echoes the row list via Out
@@ -7189,9 +6676,9 @@ extension MusicHomeView {
     // "fid|title|bvid" plus fire/pending double-clear. Restore via
     // harnessClearFavTarget. Tail handoff from 211 (single finisher).
     func runFavTargetProbe() async {
-        print("HARNESS favTargetProbe: waiting for 211 restored marker"); fflush(stdout)
+        print("HARNESS favTargetProbe: waiting for 210 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("211-library-index-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("210-subtitle-dual-restored", retries: 7200) { cont.resume() }
         }
         // Residue defense: drop any leftover presentation before seeding.
         if player.presentedSheet != nil {
@@ -7304,72 +6791,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "217-reorder-restored")
     }
 
-    // 218-favsyncs: 收藏夹订阅同步管理页的净零尾窗——呈现态先归零 +
-    // 订阅 store 落盘先 clear 再种 (跨 launch 残留教训), 拍1 种两绑定
-    // (fidA=RzAlpha/fidB=RzBravo) 开页面证 Out 行面 name:synced:exists
-    // 三元组全 :1, 拍2 fire fidA 证真路径解绑 (removeFavSubscription 与
-    // 歌单菜单取消订阅同门) Fired 回显 + Out 收缩为 RzBravo 行 +
-    // fireCleared; 还原关 sheet + store 清空 + 删探针歌单 + 三键清零
-    // allCleared。门走 217 restored marker (双门分离铁律, 不吃 217 的
-    // ack)。免挂流列表窗。
-    func runFavSyncsProbe() async {
-        print("HARNESS favSyncsProbe: waiting for 217 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("217-reorder-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        // 跨 launch 残留防御: 订阅 store 与三键先归零再开拍 (持久态种子
-        // 教训); 探针歌单防重名残留。
-        player.harnessClearFavSyncs()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // 拍1: 种两绑定 + 两探针歌单后开页面, onAppear 写 Out。record()
-        // 打 now 戳 → 行面 synced 段是「刚刚」; 歌单同名存在 → 存在段 1。
-        player.harnessSeedFavSyncs("fidA=RzAlpha,fidB=RzBravo")
-        LocalPlaylistStore.create("RzAlpha")
-        LocalPlaylistStore.create("RzBravo")
-        player.harnessRefreshPlaylists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.presentedSheet = .favSyncs
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        let outA = player.harnessFavSyncOut
-        let baseOK = outA.contains("RzAlpha:刚刚:1") && outA.contains("RzBravo:刚刚:1") && !outA.contains("从未同步")
-        player.note("favsyncs page out=" + outA + " baseOK=" + String(baseOK) + " expected two rows name:刚刚:1")
-        TestHarness.writeMarker(mode: "smoke", name: "218-favsyncs")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("218-favsyncs") { cont.resume() }
-        }
-        // 拍2: fire fidA 解绑 RzAlpha——消费走 removeFavSubscription 真路径,
-        // Fired 回显后 Out 重写只剩 RzBravo 行 (解绑当面收缩)。
-        player.harnessFavSyncFire = "fidA"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let outB = player.harnessFavSyncOut
-        let firedB = player.harnessFavSyncFired
-        let fireClearedB = player.harnessFavSyncFire.isEmpty
-        let shrinkOK = outB.contains("RzBravo:刚刚:1") && !outB.contains("RzAlpha")
-        player.note("favsyncs unbound out=" + outB + " fired=" + firedB + " fireCleared=" + String(fireClearedB) + " shrinkOK=" + String(shrinkOK) + " expected RzBravo only")
-        TestHarness.writeMarker(mode: "smoke", name: "218-favsyncs-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("218-favsyncs-2") { cont.resume() }
-        }
-        // 还原: 关 sheet + 订阅 store 清空 + 删两探针歌单 + 三键清零 (链尾
-        // contract: 收笔时呈现栈排空)。
-        player.presentedSheet = nil
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessClearFavSyncs()
-        LocalPlaylistStore.delete("RzAlpha")
-        LocalPlaylistStore.delete("RzBravo")
-        player.harnessRefreshPlaylists()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let allCleared = player.harnessFavSyncOut.isEmpty && player.harnessFavSyncFired.isEmpty && player.harnessFavSyncFire.isEmpty && LocalFavSubStore.all().isEmpty && !player.playlists.contains { $0.name == "RzAlpha" || $0.name == "RzBravo" }
-        player.note("favsyncs probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "218-favsyncs-restored")
-        // Single finisher rule: chain tail moved to 219 (gridProbe).
-    }
-
     // 219-grid: 歌单页网格视图切换的净零尾窗——呈现态先归零 + 显示模式
     // 落盘先归列表 (harnessClearGrid 跨 launch 残留教训), 拍1 开页面证
     // 列表态 Out=list (onAppear 首写), 拍2 fire「toggle」证真路径切网格
@@ -7378,9 +6799,9 @@ extension MusicHomeView {
     // 清零 allCleared。门走 218 restored marker (双门分离铁律, 不吃 218
     // 的 ack)。免挂流呈现态窗。
     func runGridProbe() async {
-        print("HARNESS gridProbe: waiting for 218 restored marker"); fflush(stdout)
+        print("HARNESS gridProbe: waiting for 217 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("218-favsyncs-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("217-reorder-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -7549,73 +6970,6 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "222-notify-restored")
     }
 
-    /// 223-libdl 的 probe 本体 (feat 223 曲库「已下载」筛选): 222 移交
-    /// 链尾后的免挂流种子窗——种子 libdl0/libdl1 两行 (libdl0 带 1 字节
-    /// 缓存文件入 audioCids, libdl1 裸行), fire 消费走 LibraryView
-    /// Toggle 真路径 (211 同门: 先 isLibraryPresented 再 fire), Out=
-    /// visibleLibraryIndices 计数。拍1 fire「off」证基线全量 T, 拍2
-    /// fire「on」证 Out=T-1——恰 libdl1 被筛出等价于 libdl0 命中缓存
-    /// (D1 无缓存文件不可能命中; 恰一行出列排除双留/双出/反向三态,
-    /// 差分对前面网络窗留下的缓存污染行免疫)。门走 222 restored
-    /// marker (双门分离铁律, 不吃 222 的 ack)。还原: 收曲库页+快照
-    /// 回写+摘缓存文件+refresh+三键清零 allCleared。链尾 finishSmoke
-    /// 由 222 移交至此 (单点铁律)。
-    func runLibDlProbe() async {
-        print("HARNESS libDlProbe: waiting for 222 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("222-notify-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
-        if player.presentedSheet != nil {
-            player.presentedSheet = nil
-            try? await Task.sleep(nanoseconds: 800_000_000)
-        }
-        // 跨 launch 残留防御: 三键清零。
-        player.harnessLibDlFire = ""
-        player.harnessLibDlOut = ""
-        player.harnessLibDlFired = ""
-        // 种子: 两探针行 + libdl0 的 1 字节缓存文件 (0 字节过不了
-        // directoryEntries 的 size 门, 空文件永远进不了 audioCids)。
-        player.harnessSeedLibDl()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        // fire 消费门挂 LibraryView: 先开曲库页再 fire (211 同门)。
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        // 拍1: fire「off」——基线全量 T (旗关闭=无第二道门, 纯计数面)。
-        player.harnessLibDlFire = "off"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let outOff = player.harnessLibDlOut
-        let firedOff = player.harnessLibDlFired
-        let fireClearedOff = player.harnessLibDlFire.isEmpty
-        let offOK = (Int(outOff) ?? 0) > 0
-        player.note("libdl off out=" + outOff + " fired=" + firedOff + " fireCleared=" + String(fireClearedOff) + " offOK=" + String(offOK) + " expected out>0")
-        TestHarness.writeMarker(mode: "smoke", name: "223-libdl")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("223-libdl") { cont.resume() }
-        }
-        // 拍2: fire「on」——T-1 面: 恰 libdl1 被筛出 (libdl0 命中缓存)。
-        player.harnessLibDlFire = "on"
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let outOn = player.harnessLibDlOut
-        let firedOn = player.harnessLibDlFired
-        let fireClearedOn = player.harnessLibDlFire.isEmpty
-        let diffOK = (Int(outOn) ?? -1) + 1 == (Int(outOff) ?? -2)
-        player.note("libdl on out=" + outOn + " fired=" + firedOn + " fireCleared=" + String(fireClearedOn) + " diffOK=" + String(diffOK) + " expected out=" + String((Int(outOff) ?? 0) - 1))
-        TestHarness.writeMarker(mode: "smoke", name: "223-libdl-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("223-libdl-2") { cont.resume() }
-        }
-        // 还原净零: 收曲库页 + 快照回写曲库 + 摘两枚缓存文件 + refresh
-        // + 三键清零 (收笔时呈现栈排空, 队列零触碰)。
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.harnessRestoreLibDl()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let allCleared = player.harnessLibDlOut.isEmpty && player.harnessLibDlFired.isEmpty && player.harnessLibDlFire.isEmpty
-        player.note("libdl probe restored allCleared=" + String(allCleared) + " expected allCleared=true")
-        TestHarness.writeMarker(mode: "smoke", name: "223-libdl-restored")
-    }
-
     /// 224-orphan 的 probe 本体 (feat 224 缓存孤儿清理): 223 移交链尾后
     /// 的免挂流种子窗。种子一枚孤儿缓存文件 BV1FT30Orph0-0.audio——合
     /// 成 BV 不在任何播放面 (曲库/歌单/点赞/队列/历史), keep 集必不含;
@@ -7627,9 +6981,9 @@ extension MusicHomeView {
     /// 不吃 223 的 ack)。还原: 摘种子文件+refresh+三键清零 allCleared。
     /// 链尾 finishSmoke 由 223 移交至此 (单点铁律)。
     func runOrphanProbe() async {
-        print("HARNESS orphanProbe: waiting for 223 restored marker"); fflush(stdout)
+        print("HARNESS orphanProbe: waiting for 222 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("223-libdl-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("222-notify-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御: 呈现态先归零再开拍 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -8993,220 +8347,6 @@ extension MusicHomeView {
         // 链尾 finishSmoke 移交 254 (单点兜底铁律: 全链只留链尾一处)。
     }
 
-    // 254-play-selected: 多选播放选中的净零探测——253 移交链尾后的双面窗,
-    // 种子走 62 真挂载法 (harnessSeedShuffleQueue 种 6 行共享
-    // bilibiliSample 真 cid, mount 必成, 走 03-lyrics 已证 resolve 路由):
-    // 拍1 曲库 harnessLibrarySelectDrill 进多选, isLibraryPresented 切
-    // library tab 冻结勾圈+批量 pills (播放选中住菜单首位); ack 后按 61
-    // 同源契约重算前两行 (visibleLibraryIndices 投影 → libraryTracks),
-    // playTracks 接管队列判 count=2/index=0/track=首行 (真挂载); 关曲库;
-    // 拍2 31 歌单 drill (saveQueueAsPlaylist 收当前 2 行队列) 冻结歌单
-    // 多选面同款菜单; 还原净零 (歌单删、双 drill 归 false、tab 回快照、
-    // 队列走 harnessRestoreQueue 回 253 形状)。门走 253 restored marker,
-    // finishSmoke 单点兜底随本 probe 自身完成路径。本体一次真挂载腿。
-    func runPlaySelectedProbe() async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("253-mixrefresh-restored", retries: 7200) { cont.resume() }
-        }
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        let preTab = player.selectedTab
-        player.harnessSeedShuffleQueue()
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.harnessLibrarySelectDrill = true
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.note("play selected probe library drill queue=\(player.queue.count) tab=library")
-        print("HARNESS playSelectedProbe: library multiselect up, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "254-play-selected")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("254-play-selected") { cont.resume() }
-        }
-        // 功能腿: 61 同源重算契约——与曲库菜单动作同一投影
-        // (visibleLibraryIndices 默认序), 前两行经 playTracks 接管队列
-        // (真 cid 挂载), 播放选中即接管非分叉。
-        let visible = player.visibleLibraryIndices()
-        let batch = visible.prefix(2).map { player.libraryTracks[$0] }
-        await player.playTracks(batch)
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        player.note("play selected probe batch=\(batch.count) queue=\(player.queue.count)/\(player.queueIndex) track=\(player.track.title) expected=2/2/0/row0")
-        print("HARNESS playSelectedProbe: batch=\(batch.count) queue=\(player.queue.count) index=\(player.queueIndex) title=\(player.track.title)"); fflush(stdout)
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        // 拍2: 歌单面——当前队列 (2 行) 存为演练歌单, 31 drill 进歌单
-        // 多选, 冻结勾圈+批量 pills (播放选中同位住菜单首位)。
-        let seedName = "播放选中演练"
-        player.harnessPlaylistSelectDrill = true
-        player.harnessPlaylistDetailName = seedName
-        player.saveQueueAsPlaylist(named: seedName)
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.isPlaylistDetailHarnessPresented = true
-        try? await Task.sleep(nanoseconds: 1_200_000_000)
-        player.note("play selected probe playlist rows=\(player.playlistTracks(name: seedName).count) expected=2")
-        print("HARNESS playSelectedProbe: playlist multiselect rows=\(player.playlistTracks(name: seedName).count), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "254-play-selected-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("254-play-selected-2") { cont.resume() }
-        }
-        // 还原净零: 歌单删 (31 同构), 双 drill 归 false, tab 回 253 快照,
-        // 队列走 harnessRestoreQueue——播放态随之回免挂流形状。
-        player.isPlaylistDetailHarnessPresented = false
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        player.deletePlaylist(seedName)
-        player.harnessPlaylistSelectDrill = false
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessLibrarySelectDrill = false
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        player.isLibraryPresented = preTab == .library
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS playSelectedProbe: restored queue=\(player.queue.count) index=\(player.queueIndex) tab=\(player.selectedTab)"); fflush(stdout)
-        player.note("play selected probe restored")
-        TestHarness.writeMarker(mode: "smoke", name: "254-play-selected-restored")
-        // finishSmoke 移交 255-library-like (链尾单点铁律)。
-    }
-
-    // 255-library-like: 曲库多选批量点赞的净零探测——254 移交链尾后的单面
-    // 窗, 门走 254-play-selected-restored 双门深锚 (retries 7200)。拍面走
-    // 60 drill 同源 (harnessLibrarySelectDrill 预选前两行 + isLibraryPresented
-    // 冻结多选面, 点赞住菜单), 断据走 72 同构 only-add 契约: 残留防御先剥
-    // 目标行旧赞 → oldLiked 快照 → fire 门 (Menu 无法被 probe 强开, 205/245
-    // 同门) 经 LibraryView 消费侧走 likeTrackRows 只加管道 → liked 集合恰 =
-    // oldLiked ∪ 目标 bvids; 还原 unlike 新增行+drill 归 false+tab 回快照。
-    // 本窗零队列腿 (点赞只写 LocalLikeStore), 队列保持 254 还原后的 253
-    // 形状。finishSmoke 单点兜底随本 probe 完成路径。
-    func runLibraryLikeProbe() async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("254-play-selected-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御 (火种跨窗): 链上任何前窗都可能留过 true。
-        player.harnessLibraryLikeFire = false
-        let preTab = player.selectedTab
-        // 61 同源投影: 与曲库 drill 预选的同一 visibleLibraryIndices 默认序。
-        let targets = player.visibleLibraryIndices().prefix(2).map { player.libraryTracks[$0] }
-        let targetBvids = targets.map(\.bvid)
-        guard targetBvids.count == 2, Set(targetBvids).count == 2 else {
-            // Parking contract (72 同构): a degenerate catalog still owes
-            // the base marker first — the runner screenshots smoke/
-            // 255-library-like.png off its ack, and the final audit fails
-            // on a never-taken png (run 50365351988: restored-only parking
-            // left the base name blocked until done.txt broke the loop) —
-            // then the restored marker, and, as chain tail, the finalizer.
-            player.harnessLibrarySelectDrill = false
-            player.isLibraryPresented = preTab == .library
-            player.note("library like probe targets short=\(targetBvids.count)")
-            print("HARNESS libraryLikeProbe: targets short=\(targetBvids.count), parking chain"); fflush(stdout)
-            TestHarness.writeMarker(mode: "smoke", name: "255-library-like")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("255-library-like") { cont.resume() }
-            }
-            TestHarness.writeMarker(mode: "smoke", name: "255-library-like-restored")
-            // 链尾 finishSmoke 已移交 256-selection-bar (parking 仍还 restored
-            // marker, 由后窗补放行)。
-            return
-        }
-        // 残留防御 (点赞 store 跨 launch, 72 同构): 目标行若已带旧赞先剥
-        // 净, 只加断据的方向才确定。剥掉的就是还原态, teardown 不回种。
-        for bvid in targetBvids where LocalLikeStore.isLiked(bvid) {
-            player.toggleLike(bvid: bvid)
-        }
-        let oldLiked = Set(LocalLikeStore.liked())
-        player.harnessLibrarySelectDrill = true
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.note("library like probe drill targets=\(targetBvids.joined(separator: ","))")
-        print("HARNESS libraryLikeProbe: multiselect up, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "255-library-like")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("255-library-like") { cont.resume() }
-        }
-        // 功能腿: fire 门经 LibraryView 消费侧走点赞按钮同一 only-add 管道
-        // (likeTrackRows), 恰加两行——liked 集合 = oldLiked ∪ 目标即证明。
-        player.harnessLibraryLikeFire = true
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let addedOnly = Set(LocalLikeStore.liked()) == oldLiked.union(targetBvids)
-            && LocalLikeStore.isLiked(targetBvids[0])
-            && LocalLikeStore.isLiked(targetBvids[1])
-        player.note("library like probe addedOnly=\(addedOnly) count=\(LocalLikeStore.liked().count) old=\(oldLiked.count)")
-        print("HARNESS libraryLikeProbe: addedOnly=\(addedOnly) count=\(LocalLikeStore.liked().count) old=\(oldLiked.count)"); fflush(stdout)
-        // 还原净零: unlike 两目标行 (每个 toggle 都刷新 likedBvids 镜像),
-        // drill 归 false, tab 回快照。队列零腿——保持 254 还原后的形状。
-        player.toggleLike(bvid: targetBvids[0])
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        player.toggleLike(bvid: targetBvids[1])
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        player.harnessLibrarySelectDrill = false
-        player.isLibraryPresented = preTab == .library
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS libraryLikeProbe: restored liked=\(LocalLikeStore.liked().count) old=\(oldLiked.count) tab=\(player.selectedTab)"); fflush(stdout)
-        player.note("library like probe restored")
-        TestHarness.writeMarker(mode: "smoke", name: "255-library-like-restored")
-        // 链尾 finishSmoke: 单点兜底铁律, 255 移交 256-selection-bar。
-    }
-
-    // 256-selection-bar: 多选底栏统一的净零探测——UI 三面 (曲库/歌单/队列)
-    // 的已选操作从节头/长条搬到 .safeAreaInset(edge: .bottom) 底栏 (HistoryPage
-    // 形状: 左已选计数、右全选+批量操作 Menu), 纯呈现改动零数据腿。拍1 走
-    // 60 drill 冻结曲库多选面拍底栏; ack 后关曲库再重开 (drill 已归 false,
-    // onAppear 不再预选 → 普通面: songControls 回节头、底栏净零) 拍普通面
-    // (拍2)。还原 drill 归 false+tab 回快照。门走 255 restored marker,
-    // finishSmoke 单点兜底随本 probe 完成路径。本体抽离 body 同悬崖契约。
-    func runSelectionBarProbe() async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("255-library-like-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御 (drill 跨窗): 链上任何前窗都可能留过 true。
-        player.harnessLibrarySelectDrill = false
-        let preTab = player.selectedTab
-        let targets = player.visibleLibraryIndices().prefix(2).map { player.libraryTracks[$0] }
-        guard targets.count == 2 else {
-            // Parking contract (72 同构): a degenerate catalog still owes
-            // the restored marker. Chain-tail finalizer migrated to
-            // 257-playlist-sort (摘调用非注释, fa90ceb 教训)。
-            player.harnessLibrarySelectDrill = false
-            player.isLibraryPresented = preTab == .library
-            player.note("selection bar probe targets short=\(targets.count)")
-            print("HARNESS selectionBarProbe: targets short=\(targets.count), parking chain"); fflush(stdout)
-            TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("256-selection-bar") { cont.resume() }
-            }
-            TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-restored")
-            return
-        }
-        player.harnessLibrarySelectDrill = true
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.note("selection bar probe multiselect targets=\(targets.map(\.bvid).joined(separator: ","))")
-        print("HARNESS selectionBarProbe: multiselect up, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("256-selection-bar") { cont.resume() }
-        }
-        // 拍2 普通面: 关曲库销 sheet (isSelecting @State 随之重置), 重开时
-        // drill 已归 false, onAppear 不预选 → songControls 回节头、底栏净零。
-        player.isLibraryPresented = false
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        player.harnessLibrarySelectDrill = false
-        player.isLibraryPresented = true
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        player.note("selection bar probe normal face restored, drill=false")
-        print("HARNESS selectionBarProbe: normal face up, writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("256-selection-bar-2") { cont.resume() }
-        }
-        // 还原净零: drill 归 false, tab 回快照。零数据腿——保持 255 还原
-        // 后的形状。
-        player.isLibraryPresented = preTab == .library
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS selectionBarProbe: restored tab=\(player.selectedTab)"); fflush(stdout)
-        player.note("selection bar probe restored")
-        TestHarness.writeMarker(mode: "smoke", name: "256-selection-bar-restored")
-        // 链尾 finishSmoke 单点兜底已移交 257-playlist-sort (摘调用非注释,
-        // fa90ceb 教训; 本 probe 从此是中段链窗)。
-    }
-
     // 257-playlist-sort (feat 257 歌单排序持久化) 尾窗: 256 移交链尾。净零
     // 双拍——合成歌单 probeSortSet (三行标题插入序 zebra/mango/lemon, 标题
     // 序 lemon/mango/zebra 两两不同), 呈现 .playlist sheet 后经
@@ -9217,7 +8357,7 @@ extension MusicHomeView {
     // 同悬崖契约。
     func runPlaylistSortProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("256-selection-bar-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("253-mixrefresh-restored", retries: 7200) { cont.resume() }
         }
         // 残留防御 (sheet 栈跨窗残留教训)。
         if player.presentedSheet != nil {
@@ -12632,67 +11772,13 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "300-hist-del-restored")
     }
 
-    /// 301-favunsub (feat 301 收藏夹退订二次确认) 尾窗: 300 承接链尾。
-    /// 286 家族同构——拍1 begin→cancel 摘闸, 拍2 re-begin→confirm 真退订。
-    /// 判据走 LocalFavSubStore 行数, 零 UI 腿。
-    func runFavUnsubGateProbe() async {
-        print("HARNESS favUnsubGateProbe: waiting for 300 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("300-hist-del-restored", retries: 7200) { cont.resume() }
-        }
-        // 跨 launch 残留净化 (218 同构): 订阅 store 与三 fire 键先归零。
-        player.harnessClearFavSyncs()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        player.harnessSeedFavSyncs("fidR3=UnsubTarget")
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        guard LocalFavSubStore.all().count == 1 else {
-            player.harnessClearFavSyncs()
-            player.note("fav unsub probe seed short rows=\(LocalFavSubStore.all().count)")
-            print("HARNESS favUnsubGateProbe: seed short, parking chain"); fflush(stdout)
-            TestHarness.writeMarker(mode: "smoke", name: "301-favunsub")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("301-favunsub") { cont.resume() }
-            }
-            TestHarness.writeMarker(mode: "smoke", name: "301-favunsub-restored")
-            return
-        }
-        // 拍1: begin 挂闸 → cancel 摘闸, 绑定仍活。
-        player.beginFavUnsubscribe(fid: "fidR3", playlistName: "UnsubTarget")
-        let gateOn = player.pendingFavUnsubscribe?.fid == "fidR3"
-        player.cancelFavUnsubscribe()
-        let gateOff = player.pendingFavUnsubscribe == nil
-        let cancelOK = gateOn && gateOff && LocalFavSubStore.all().count == 1
-        player.note("fav unsub gate on=\(gateOn) off=\(gateOff) rows=\(LocalFavSubStore.all().count) cancelOK=\(cancelOK) expected cancelOK=true")
-        TestHarness.writeMarker(mode: "smoke", name: "301-favunsub")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("301-favunsub") { cont.resume() }
-        }
-        // 拍2: re-begin→confirm 真退订 (removeFavSubscription 消费路径)。
-        player.beginFavUnsubscribe(fid: "fidR3", playlistName: "UnsubTarget")
-        player.confirmFavUnsubscribe()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let confirmOK = player.pendingFavUnsubscribe == nil && LocalFavSubStore.all().isEmpty
-        player.note("fav unsub confirmed rows=\(LocalFavSubStore.all().count) confirmOK=\(confirmOK) expected confirmOK=true")
-        TestHarness.writeMarker(mode: "smoke", name: "301-favunsub-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("301-favunsub-2") { cont.resume() }
-        }
-        // 还原: store 与三键清零。
-        player.harnessClearFavSyncs()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let allCleared = LocalFavSubStore.all().isEmpty
-        player.note("fav unsub probe restored allCleared=\(allCleared) expected allCleared=true")
-        print("HARNESS favUnsubGateProbe: restored cleared=\(allCleared)"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "301-favunsub-restored")
-    }
-
     /// 302-shazam-clear (feat 302 识曲历史清空二次确认) 尾窗: 301 承接链尾。
     /// 286 家族同构——拍1 begin→cancel 摘闸, 拍2 re-begin→confirm 真清空。
     /// 判据走 SongMatchHistoryStore 行数, 零 UI 腿。
     func runShazamClearGateProbe() async {
-        print("HARNESS shazamClearGateProbe: waiting for 301 restored marker"); fflush(stdout)
+        print("HARNESS shazamClearGateProbe: waiting for 300 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("301-favunsub-restored", retries: 7200) { cont.resume() }
+            TestHarness.waitForMarker("300-hist-del-restored", retries: 7200) { cont.resume() }
         }
         let defaults = UserDefaults.standard
         let oldRows = searchHistory.matches
@@ -13475,102 +12561,6 @@ extension MusicHomeView {
     }
 
 
-    /// 339-library-row-menu (feat 339 曲库行菜单) 尾窗: 338 承接链尾,
-    /// finishSmoke 单点兜底移交 340 (337/338 混合样板镜像窗)。双门等 338
-    /// restored marker; 种子走 337/338 同款曲库字母种子锚行 BV1FT30HLetterA0
-    /// (libraryTrack(bvid:cid:) 免网络命中, 点赞镜像/队列/字母快照三还原)。
-    /// 拍1 直呼菜单 label 同款动作证接线形状 (曲目行 contextMenu
-    /// 339 新增面): presentPlaylistPicker (.toggle 同款新挂宿主——337 已挂
-    /// LibraryView 死接线门族第二成员, 本窗复用)、appendToQueue (行菜单
-    /// 「加入队列」同款)、点赞 toggleLike 逐字同款 on/off; Menu 无程序化
-    /// 展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (picker 无+队列快照行
-    /// +1+未点赞); 还原净零 (点赞清+shuffle/origin 复位+队列快照回写+曲库
-    /// 种子还原)。本体无网络腿。
-    private func runLibraryRowMenuProbe() async {
-        print("HARNESS libraryRowMenuProbe: waiting for 338 restored marker"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("338-search-row-menu-restored", retries: 7200) { cont.resume() }
-        }
-        // 残留防御: 搜索 tab 关回 (338 残留) + 四枚种子门清空 (156 契约
-        // 同构) + 点赞镜像清空 (336 契约); isShuffle 持久化档强制回非随机。
-        let preShuffle = player.isShuffle
-        if preShuffle { player.toggleShuffle() }
-        let preOrigin = player.queueOrigin
-        player.isSearchPresented = false
-        player.harnessSearchQuery = nil
-        player.harnessSearchResults = nil
-        player.harnessBestMatchRows = nil
-        player.harnessBestMatchQuery = nil
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let preState = player.harnessSnapshotQueue()
-        let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
-        player.harnessClearLikes()
-        // 曲库种子: 337/338 同款字母种子, 锚行 A0 命中零网络。
-        player.harnessSeedLibraryLetters()
-        guard let anchorTrack = player.libraryTrack(bvid: "BV1FT30HLetterA0", cid: 0) else {
-            player.note("library row menu probe seed short")
-            print("HARNESS libraryRowMenuProbe: seed short, parking chain"); fflush(stdout)
-            TestHarness.writeMarker(mode: "smoke", name: "339-library-row-menu")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("339-library-row-menu") { cont.resume() }
-            }
-            player.harnessClearLikes()
-            player.harnessSeedQueueOrigin(origin: preOrigin)
-            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
-            player.harnessRestoreLibraryLetters()
-            TestHarness.writeMarker(mode: "smoke", name: "339-library-row-menu-restored")
-            return
-        }
-        // 拍1: 菜单 label 同款动作接线面——picker 旗面 (337 宿主同款)、
-        // appendToQueue (「加入队列」逐字同款)、点赞 toggleLike(bvid:item:)
-        // 与菜单逐字同款。曲库行 isCurrent 门挂「下一首播放」不直呼
-        // (快照种子行非播放行, 面上恒不显示)。
-        probePicker.present(.toggle(item: anchorTrack))
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let pickerOK = probePicker.request != nil
-        probePicker.request = nil
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        let pickerResetOK = probePicker.request == nil
-        let queueBeforeAppend = player.queue.count
-        player.appendToQueue([anchorTrack])
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let appendOK = player.queue.count == queueBeforeAppend + 1
-        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
-        let likeOnOK = player.likedBvids.contains("BV1FT30HLetterA0")
-        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
-        let likeOffOK = !player.likedBvids.contains("BV1FT30HLetterA0")
-        let actionsOK = pickerOK && pickerResetOK && appendOK && likeOnOK && likeOffOK
-        player.note("library row menu probe picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)")
-        print("HARNESS libraryRowMenuProbe: actions=\(actionsOK) picker=\(pickerOK) reset=\(pickerResetOK) append=\(appendOK) likeOn=\(likeOnOK) likeOff=\(likeOffOK)"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "339-library-row-menu")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("339-library-row-menu") { cont.resume() }
-        }
-        // 拍2: 冻结面——picker 关死, 队列长度 (快照行+1), 点赞镜像 off
-        // (菜单动作直呼净零)。
-        let frozenOK = probePicker.request == nil
-            && player.queue.count == baseQueueCount + 1
-            && !player.likedBvids.contains("BV1FT30HLetterA0")
-        player.note("library row menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
-        TestHarness.writeMarker(mode: "smoke", name: "339-library-row-menu-2")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("339-library-row-menu-2") { cont.resume() }
-        }
-        // 还原净零 (52 契约): 点赞清 → shuffle/origin 复位 → 队列快照回写
-        // → 曲库种子还原 (rememberTracks 落库被字母快照覆盖)。
-        if player.isShuffle != preShuffle { player.toggleShuffle() }
-        player.harnessClearLikes()
-        player.harnessSeedQueueOrigin(origin: preOrigin)
-        player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
-        player.harnessRestoreLibraryLetters()
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let restored = !player.likedBvids.contains("BV1FT30HLetterA0") && player.queue.count == baseQueueCount
-        print("HARNESS libraryRowMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)
-        player.note("library row menu probe restored ok=\(restored)")
-        TestHarness.writeMarker(mode: "smoke", name: "339-library-row-menu-restored")
-        // 340 链尾移交: finishSmoke 随 340 歌单详情行菜单窗单点兜底。
-    }
-
     /// 340-playlist-row-menu (feat 340 歌单详情行菜单) 尾窗: 339 承接链尾,
     /// finishSmoke 单点兜底随本窗 (338/339 混合样板镜像窗)。双门等 339
     /// restored marker; 种子走 31 同款队列本尊演练歌单 (saveQueueAsPlaylist
@@ -13586,9 +12576,9 @@ extension MusicHomeView {
     /// origin 复位+队列快照回写)。本体无网络腿。
     // Late captures can start over 30 minutes into the simulator run.
     private func runPlaylistRowMenuProbe() async {
-        print("HARNESS playlistRowMenuProbe: waiting for 339 restored marker"); fflush(stdout)
+        print("HARNESS playlistRowMenuProbe: waiting for 338 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("339-library-row-menu-restored", retries: 14400) { cont.resume() }
+            TestHarness.waitForMarker("338-search-row-menu-restored", retries: 14400) { cont.resume() }
         }
         // 残留防御: 搜索 tab 关回 (338 残留) + 四枚种子门清空 (156 契约
         // 同构) + 点赞镜像清空 (336 契约); isShuffle 持久化档强制回非随机。
@@ -14743,7 +13733,7 @@ extension MusicHomeView {
     /// ack. Zero-state: switch flip + in-memory seed only; the cover is
     /// closed before the seed clears so the final window ends drained.
     func runSubtitleProbe() async {
-        // Deep-drain budget (see runLibrarySelectProbe): this wait also
+        // Deep-drain budget: this wait also
         // anchors at 56's +3 dispatch and spans the whole 37→56 chain
         // (~60s — razor-thin against the default 60s timeout in
         // CI 47933830335, one added middle window from expiring too).

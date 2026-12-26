@@ -24,7 +24,7 @@
 - [MusicLibrary.swift](../ios/App/App/MusicLibrary.swift) 按视频提供曲库列表，同时保存已知分 P 的元数据。曲库、喜欢、历史和歌单优先播放上次实际听过的分 P，找不到时使用第一个已知可播放的分 P。「已下载」筛选优先使用已缓存的最近分 P。队列单独落盘，切换歌单、清除已播或移出队列都不会使曲库丢歌。音频缓存命中时可离线播放。
 - AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。同一视频的各分 P 共用计数。
 - [MusicCloud.swift](../ios/App/App/MusicCloud.swift) 在扫码后经 HTTPS 将 SESSDATA 交给 Worker 验证，取得短期会话。Worker 依据 B 站确认的 UID 访问 Neon。旧版用户需重新扫码，曾关闭同步的用户需在“播放设置 → 账号”打开开关。首个验证成功的账号合并本机原有数据。退出时将账号快照保存在本机并切到访客，换号后加载对应的本地快照。
-- [MusicCloudState.swift](../ios/App/App/MusicCloudState.swift) 定义同步字段，涵盖曲库、歌单和封面、喜欢、收藏标记与订阅、播放次数、历史、队列、歌词、音频分析和偏好。登录凭据、设备标识及下载的音视频不进入快照。启动、回到前台、数据变更或点“立即同步”时，客户端读取云端并对照上次同步结果合并，按版本写回。发生版本冲突时重新读取一次。请求超过 8 MiB 时停止上传并在账号页提示。旧共享计数缺少 UID，不自动分配给任何账号。
+- [MusicCloudState.swift](../ios/App/App/MusicCloudState.swift) 定义同步字段，涵盖曲库、歌单和封面、点赞、收藏标记、播放次数、历史、队列、歌词、音频分析和偏好。登录凭据、设备标识及下载的音视频不进入快照。启动、回到前台、数据变更或点“立即同步”时，客户端读取云端并对照上次同步结果合并，按版本写回。发生版本冲突时重新读取一次。请求超过 8 MiB 时停止上传并在账号页提示。旧共享计数缺少 UID，不自动分配给任何账号。
 - [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[ArtworkGestures.swift](../ios/App/App/ArtworkGestures.swift) 处理封面横滑切歌。音频模式下单击放大、双击点赞。视频模式下双指缩放，纵向滑动按起点调节亮度或音量。[InnerTune Thumbnail.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Thumbnail.kt) · [MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。
 - [Artwork.swift](../ios/App/App/Artwork.swift) 按 URL 合并列表、播放器和锁屏的封面请求，后台解码，按图片内存占用缓存。[ArtworkColor.swift](../ios/App/App/ArtworkColor.swift) 从当前图片取色，播放页、歌词和相关推荐使用同一份结果。新图加载失败时使用默认背景。[Metrolist PlaybackViewModel.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/viewmodels/PlaybackViewModel.kt#L76-L117)
 
@@ -42,9 +42,7 @@
 
 播放页和队列行共用睡眠定时菜单。分钟定时只在最后 30 秒逐秒淡出。选择“播完本曲停止”会优先于单曲循环停止。选择“播完队列停止”会取消正在请求的自动加歌，保留已有队列和续播偏好。循环期间队列不会自然结束，关闭循环后到达队尾才停止。[InnerTune SleepTimer.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/SleepTimer.kt)
 
-[LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 管理本机历史、喜欢和收藏夹绑定。绑定歌单和收藏视频共用收藏夹选择页，取消选择会结束本次加载。收藏目标在打开时确定。绑定接受纯数字编号、`fid` 和 `media_id` 链接，`mid` 是用户编号。[yt-dlp 收藏夹解析](https://github.com/yt-dlp/yt-dlp/blob/5069ada7332af7fa0f9ac3c770f402489621cbd7/yt_dlp/extractor/bilibili.py#L1623)
-
-首次绑定和订阅同步共用分 P 解析。已知单 P 且有首个 cid 时直接入库，其他待处理视频按分 P 清单展开。最多同时解析四个视频，歌单按收藏夹顺序每个视频只加入一次，分 P 信息单独保留在曲库中。同步跳过歌单已有的视频。已有曲目保留原位置。每轮沿用最多五页、每页二十个视频的读取范围。[yt-dlp 分 P 处理](https://github.com/yt-dlp/yt-dlp/blob/5069ada7332af7fa0f9ac3c770f402489621cbd7/yt_dlp/extractor/bilibili.py#L777-L793) · [PiliPlus 首个 cid](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/72422c23d816e7d0b227f43f8917b04a1e2c2dd2/lib/models_new/fav/fav_detail/ugc.dart)
+[LibraryView.swift](../ios/App/App/LibraryView.swift) 只显示收藏、点赞、历史、统计、缓存五个入口。[LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 复用当前账号的收藏夹列表，浏览时按页读取视频，选择收藏目标时沿用写入操作。收藏以视频为单位，播放时按需解析分 P。旧歌单保留，旧快照中的绑定和订阅设置不再使用。
 
 歌单管理和详情由 [PlaylistViews.swift](../ios/App/App/PlaylistViews.swift) 提供。当前页面通过 `playlistPickerHost` 展示加入歌单面板。单曲可以切换所属歌单，多选时在打开面板前就按显示顺序取出曲目，队列重排不影响本次保存。
 
@@ -52,7 +50,7 @@
 
 合集和分 P 使用同一套列表。点当前行切换播放或暂停，点其他行保留页面。批量播放、入队、缓存和保存歌单使用当前排序。每集保留自己的视频 ID、cid 和已知页序。分节只记录在整张列表中的位置，同一 BV 下的不同集不会互相覆盖。历史和首页最近播放按视频保留最后播放的 cid，旧记录没有 cid 时沿用曲库中首个匹配项。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
-当前曲目按缓冲、播放、暂停和失败显示不同状态。曲库、歌单和队列直接按曲目标题搜索和排序。[InnerTune PlayingIndicator.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/PlayingIndicator.kt)
+当前曲目按缓冲、播放、暂停和失败显示不同状态。歌单和队列支持按曲目标题搜索和排序。[InnerTune PlayingIndicator.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/PlayingIndicator.kt)
 
 ## 搜索与点播
 
@@ -70,7 +68,7 @@
 
 播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。A-B 循环、单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
 
-首页、曲库、歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、投稿和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏、下载和链接操作。队列当前行另可复制进度链接。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
+首页、歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索、投稿和相关推荐使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏、下载和链接操作。队列当前行另可复制进度链接。分享菜单和单曲改名已移除。[SongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/SongMenu.kt) · [YouTubeSongMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubeSongMenu.kt)
 
 展开播放器时按当前视频加载资料，收起再展开会复用已有分 P 清单。视频详情缺失时分开取统计与分 P，统计失败时仍可打开分 P 歌单。[InnerTune PlayerConnection.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/PlayerConnection.kt)
 

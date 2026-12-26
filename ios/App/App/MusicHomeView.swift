@@ -151,7 +151,7 @@ struct MusicHomeView: View {
                 .environment(player)
         }
         .sheet(item: $favoriteTarget) { target in
-            FavFolderPickerSheet(title: "收进指定收藏夹", icon: "star") { folder in
+            FavFoldersPage(title: "收进指定收藏夹") { folder in
                 player.favToBilibili(bvid: target.id, folderID: folder.id, folderTitle: folder.title)
                 #if DEBUG
                 if player.harnessFavTargetFolders != nil {
@@ -187,9 +187,8 @@ struct MusicHomeView: View {
         case .about: AboutSheet()
         case .history: HistoryPage()
         case .liked: SavedTracksPage()
-        case .favoritesImport: FavImportPage()
+        case .favorites: FavFoldersPage(title: "收藏")
         case .stats: LibraryStatsPage()
-        case .favSyncs: FavSyncsPage()
         #if DEBUG
         case .fixturePlaylist:
             NavigationStack {

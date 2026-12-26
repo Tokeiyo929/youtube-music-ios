@@ -1093,14 +1093,9 @@ enum LocalPlaylistStore {
         lists.removeValue(forKey: name)
         defaults.set(lists, forKey: storageKey)
         // Dropping a list also drops its pin, so the pin set never
-        // outlives the names it refers to. The fav subscription (feat 76)
-        // drops with it for the same reason — a deleted list must not
-        // keep pulling pages on every sync pass.
+        // outlives the names it refers to.
         if PinnedPlaylistStore.isPinned(name, defaults: defaults) {
             PinnedPlaylistStore.toggle(name, defaults: defaults)
-        }
-        if let sub = LocalFavSubStore.binding(for: name, defaults: defaults) {
-            LocalFavSubStore.remove(sub.fid, defaults: defaults)
         }
         // The group binding (feat 80) dies with the list for the same
         // reason — a deleted list must not keep anchoring a group block.
@@ -1126,15 +1121,10 @@ enum LocalPlaylistStore {
         defaults.set(lists, forKey: storageKey)
         // A pinned list keeps its seat through a rename: the pin moves to
         // the new name in the same flow (the taken-target guard above
-        // already rules out renaming onto itself). A fav subscription
-        // (feat 76) moves with it too — the binding's next sync pass must
-        // append into the list under its new name, not fold out.
+        // already rules out renaming onto itself).
         if PinnedPlaylistStore.isPinned(oldName, defaults: defaults) {
             PinnedPlaylistStore.toggle(target, defaults: defaults)
             PinnedPlaylistStore.toggle(oldName, defaults: defaults)
-        }
-        if let sub = LocalFavSubStore.binding(for: oldName, defaults: defaults) {
-            LocalFavSubStore.record(fid: sub.fid, playlistName: target, defaults: defaults)
         }
         // The group binding (feat 80) moves with the list, so the renamed
         // list keeps its group seat under the new name.
@@ -1270,13 +1260,12 @@ enum LocalPlaylistStore {
     }
 
     /// feat 308 删除歌单撤销的快照: 行表之外还盖删除时顺带死的四张子表
-    /// (置顶 70、收藏夹绑定 76、分组归属 80、描述 85) 和页序位 (页序归
+    /// (置顶 70、分组归属 80、描述 85) 和页序位 (页序归
     /// model 域, 这里只记位号)。全部值语义, 恢复器按缺省键补写。
     struct PlaylistDeleteSnapshot: Equatable {
         let name: String
         let rows: [String]
         let pinned: Bool
-        let favSubFid: String?
         let group: String?
         let description: String?
         let pageOrderIndex: Int?
@@ -1295,7 +1284,6 @@ enum LocalPlaylistStore {
             name: name,
             rows: rows,
             pinned: PinnedPlaylistStore.isPinned(name, defaults: defaults),
-            favSubFid: LocalFavSubStore.binding(for: name, defaults: defaults)?.fid,
             group: LocalPlaylistGroupStore.group(for: name, defaults: defaults),
             description: { let text = LocalPlaylistDescriptionStore.text(for: name, defaults: defaults); return text.isEmpty ? nil : text }(),
             pageOrderIndex: pageOrder.firstIndex(of: name),
@@ -1304,7 +1292,7 @@ enum LocalPlaylistStore {
 
     /// feat 308 撤销恢复: 只有被删名仍缺席才动——5 秒窗口内用户重建了
     /// 同名歌单, 快照就成了过期数据, 零写返回 false (门挡 pill, 这层是
-    /// 店侧保险)。恢复按快照逐面补写: 行表整表回填, pin/绑定/分组/描述
+    /// 店侧保险)。恢复按快照逐面补写: 行表整表回填, pin/分组/描述
     /// 只在快照记录过时才写, 缺省面 (没 pin/没分组) 恢复为不写。页序位
     /// 归 model 域插回, 这里不碰。feat 326: 封面行同面补写 (快照记过才
     /// 回写, 走 set 原路有效值直写——与 325 撤销恢复同形)。
@@ -1314,9 +1302,6 @@ enum LocalPlaylistStore {
         lists[snapshot.name] = snapshot.rows
         defaults.set(lists, forKey: storageKey)
         if snapshot.pinned { PinnedPlaylistStore.toggle(snapshot.name, defaults: defaults) }
-        if let fid = snapshot.favSubFid {
-            LocalFavSubStore.record(fid: fid, playlistName: snapshot.name, defaults: defaults)
-        }
         if let group = snapshot.group {
             LocalPlaylistGroupStore.assign(snapshot.name, to: group, defaults: defaults)
         }
@@ -1581,68 +1566,6 @@ enum LocalPlaylistDescriptionStore {
         var texts = all(defaults: defaults)
         guard texts.removeValue(forKey: name) != nil else { return }
         defaults.set(texts, forKey: storageKey)
-    }
-}
-
-/// Fav folder subscriptions (feat 76, YTM's auto-synced playlist): fid →
-/// (playlist name, last sync time) persisted in UserDefaults, so an
-/// imported 收藏夹 keeps pulling its newcomers on later sync passes. The
-/// name keying has the pins' limitation — a rename re-points the binding
-/// (LocalPlaylistStore.rename moves it), a delete drops it, and any
-/// binding whose list vanished folds out on the next sync instead of
-/// re-creating a list. Kept here so the Foundation-only core test layer
-/// can exercise the CRUD with an isolated defaults suite.
-enum LocalFavSubStore {
-    static let storageKey = "local_fav_subscriptions"
-
-    struct Binding: Equatable {
-        var fid: String
-        var playlistName: String
-        var syncedAt: Date
-    }
-
-    /// Every binding, fid-ascending for a deterministic sync order. The
-    /// read stays defensive like the playlists read: entries written by
-    /// another version, or missing a usable name, drop out rather than
-    /// sink unrelated keys. A binding without a recorded sync reads
-    /// distantPast (never yet synced).
-    static func all(defaults: UserDefaults = .standard) -> [Binding] {
-        let raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
-        return raw.compactMap { fid, value in
-            guard let entry = value as? [String: Any],
-                  let name = entry["name"] as? String, !name.isEmpty else { return nil }
-            let synced = (entry["synced"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? .distantPast
-            return Binding(fid: fid, playlistName: name, syncedAt: synced)
-        }
-        .sorted { $0.fid < $1.fid }
-    }
-
-    /// Records or re-points a binding and stamps it as just-synced; a
-    /// blank fid or name is inert (whitespace-only names count as blank)
-    /// so a failed pull can never write an unresolvable entry.
-    static func record(fid: String, playlistName: String, defaults: UserDefaults = .standard) {
-        let trimmedName = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !fid.isEmpty, !trimmedName.isEmpty else { return }
-        var raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
-        raw[fid] = ["name": playlistName, "synced": Date().timeIntervalSince1970]
-        defaults.set(raw, forKey: storageKey)
-    }
-
-    /// The binding for one list (the menu needs fid + subscribed state by
-    /// playlist name, not fid).
-    static func binding(for name: String, defaults: UserDefaults = .standard) -> Binding? {
-        all(defaults: defaults).first(where: { $0.playlistName == name })
-    }
-
-    static func isSubscribed(_ fid: String, defaults: UserDefaults = .standard) -> Bool {
-        all(defaults: defaults).contains(where: { $0.fid == fid })
-    }
-
-    static func remove(_ fid: String, defaults: UserDefaults = .standard) {
-        var raw = defaults.object(forKey: storageKey) as? [String: Any] ?? [:]
-        guard raw[fid] != nil else { return }
-        raw.removeValue(forKey: fid)
-        defaults.set(raw, forKey: storageKey)
     }
 }
 

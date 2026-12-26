@@ -5,19 +5,13 @@ import UIKit
 import Observation
 import Combine
 import Network
-import BackgroundTasks
 
 enum PlayerSheet: Identifiable {
     case queue, lyrics, cache, recap, diagnostics, preferences, account, about
-    case history, liked, favoritesImport, stats
-    /// feat 218 收藏夹订阅同步管理页：绑定 store 唯一出口在歌单菜单
-    /// （取消订阅/手动同步行），这里给列举面（取消订阅在此页发生）。
-    case favSyncs
+    case history, liked, favorites, stats
     #if DEBUG
     case fixturePlaylist
-    /// feat 217 歌单页拖动重排的烟测面：PlaylistsView 生产上只能从曲
-    /// 库菜单 push 进，烟窗把整页装进 sheet 取证（fixturePlaylist 同门
-    /// ——正常 push 页借 DEBUG case 呈现）。
+    /// 歌单详情相关测试单独使用的展示入口。
     case playlistsPage
     #endif
     /// feat 119 Spotlight 曲库索引: a system-search hit on an indexed
@@ -43,9 +37,8 @@ enum PlayerSheet: Identifiable {
         case .about: "about"
         case .history: "history"
         case .liked: "liked"
-        case .favoritesImport: "favoritesImport"
+        case .favorites: "favorites"
         case .stats: "stats"
-        case .favSyncs: "favSyncs"
         #if DEBUG
         case .fixturePlaylist: "fixturePlaylist"
         case .playlistsPage: "playlistsPage"
@@ -508,8 +501,6 @@ final class MusicPlayerModel {
         isPrecacheWifiOnly = LocalPrecacheStore.wifiOnly()
         isDataSaverOn = LocalDataSaverStore.isOn()
         isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
-        // feat 182: 缺读=on 的后台自动同步开关, init 直读不触发 didSet。
-        favSyncAutoOn = (UserDefaults.standard.object(forKey: "favsync_auto_on") as? Bool) ?? true
         crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
         let savedLibrary = LocalLibraryStore.load()
@@ -2199,94 +2190,6 @@ final class MusicPlayerModel {
         appendToQueue(rows)
     }
 
-    // MARK: 收藏夹导入 (feat 65)
-
-    private(set) var favImportStatus: String?
-
-    private func fetchFavorites(fid: String, binding: Bool) async -> [BiliFav.Video] {
-        var videos: [BiliFav.Video] = []
-        for page in 1...5 {
-            if binding { favImportStatus = "绑定中 第 \(page) 页…" }
-            guard let result = try? await BiliDirectClient.shared.favFolderItems(fid: fid, page: page) else { break }
-            videos += result.items
-            if videos.count >= result.total { break }
-        }
-        return videos
-    }
-
-    @discardableResult
-    func importBiliFavorites(fid: String) async -> String? {
-        favImportStatus = "正在获取收藏夹…"
-        defer { favImportStatus = nil }
-        let name = await BiliDirectClient.shared.favFolderTitle(fid: fid)
-        guard profileActive, !Task.isCancelled else { return nil }
-        let title = (name ?? "收藏夹 \(fid)").trimmingCharacters(in: .whitespacesAndNewlines)
-        let videos = await fetchFavorites(fid: fid, binding: true)
-        guard profileActive, !Task.isCancelled, !videos.isEmpty else { return nil }
-        favImportStatus = "正在读取分 P…"
-        let added = await applyFavImport(items: videos, folderTitle: title)
-        guard profileActive, !Task.isCancelled, playlists.contains(where: { $0.name == title }) else { return nil }
-        recordFavSubscription(fid: fid, title: title)
-        return "已绑定《\(title)》，本次新增 \(added) 首"
-    }
-
-    @discardableResult
-    func applyFavImport(items: [BiliFav.Video], folderTitle: String, subscription: String? = nil) async -> Int {
-        let pending = BiliFav.pendingVideos(items, existing: playlistKeys(folderTitle))
-        let tracks = await favoriteTracks(pending)
-        guard profileActive, !Task.isCancelled else { return 0 }
-        if let subscription {
-            guard favSubscription(for: folderTitle)?.fid == subscription,
-                  playlists.contains(where: { $0.name == folderTitle }) else { return 0 }
-        } else if !tracks.isEmpty && !playlists.contains(where: { $0.name == folderTitle }) {
-            LocalPlaylistStore.create(folderTitle)
-            refreshPlaylists()
-        }
-        let added = addTracksToPlaylist(folderTitle, tracks: tracks)
-        if let subscription { LocalFavSubStore.record(fid: subscription, playlistName: folderTitle) }
-        return added
-    }
-
-    func recordFavSubscription(fid: String, title: String) {
-        LocalFavSubStore.record(fid: fid, playlistName: title)
-        note("fav subscribe \(fid) → \(title)")
-    }
-
-    func removeFavSubscription(fid: String) {
-        LocalFavSubStore.remove(fid)
-        note("fav unsubscribe \(fid)")
-    }
-
-    func favSubscription(for name: String) -> LocalFavSubStore.Binding? {
-        LocalFavSubStore.binding(for: name)
-    }
-
-    @discardableResult
-    func syncFavSubscriptions(onlyFids: [String]? = nil) async -> String? {
-        let allBindings = LocalFavSubStore.all()
-        let bindings = onlyFids.map { fids in allBindings.filter { fids.contains($0.fid) } } ?? allBindings
-        guard !bindings.isEmpty else { return nil }
-        var addedTotal = 0
-        var syncedCount = 0
-        for binding in bindings {
-            guard profileActive, !Task.isCancelled else { return nil }
-            guard LocalPlaylistStore.playlists().contains(where: { $0.name == binding.playlistName }) else {
-                LocalFavSubStore.remove(binding.fid)
-                note("fav sync stale binding \(binding.fid) → \(binding.playlistName)")
-                continue
-            }
-            let fetched = await fetchFavorites(fid: binding.fid, binding: false)
-            guard profileActive, !Task.isCancelled else { return nil }
-            guard !fetched.isEmpty, favSubscription(for: binding.playlistName)?.fid == binding.fid else { continue }
-            addedTotal += await applyFavImport(items: fetched, folderTitle: binding.playlistName,
-                                                subscription: binding.fid)
-            syncedCount += 1
-        }
-        let summary = syncedCount == 0 ? nil : "已同步 \(syncedCount) 个收藏夹，新增 \(addedTotal) 首"
-        note("fav sync pass \(addedTotal) added over \(syncedCount)/\(bindings.count)")
-        return summary
-    }
-
     /// feat 249 合集详情页歌曲排序: 与 artistSongIndices 同构 — season.items
     /// 本体不碰, 行数据取 entry.item (网络合集无库行, 计数/最近播放仍取
     /// 全库真源, bvid 对不上即零计数标题序)。
@@ -2678,12 +2581,6 @@ final class MusicPlayerModel {
         trimQueue(keeping: survivors, message: PlaybackState.removalToast(title: queue[index].title))
     }
 
-    func removeLibraryTracksFromQueue(_ tracks: [DemoTrack]) {
-        let ids = Set(tracks.map(\.bvid))
-        let matches = queue.indices.filter { ids.contains(queue[$0].bvid) }
-        removeQueueIndices(indices: Set(matches))
-    }
-
     func removeQueueIndices(indices: Set<Int>) {
         let removable = indices.intersection(queue.indices).subtracting([queueIndex])
         guard let survivors = PlaybackState.queueRemovalPlan(
@@ -2773,13 +2670,6 @@ final class MusicPlayerModel {
         isSubtitlesOn = value
         UserDefaults.standard.set(value, forKey: "subtitle_cc_on")
         note("subtitles \(value ? "on" : "off")")
-    }
-
-    /// feat 182: 抽屉开关的唯一写路径(同 setVideoPlayback 形状,
-    /// 持久化+note 走属性 didSet)。
-    func setFavSyncAuto(_ value: Bool) {
-        guard value != favSyncAutoOn else { return }
-        favSyncAutoOn = value
     }
 
     /// feat 49 画面比例: the fullscreen controls' gravity chip writes
@@ -3868,7 +3758,7 @@ final class MusicPlayerModel {
 
     /// 确认执行: 先摘闸再删 (284 判例: confirm 先摘闸, 弹窗随
     /// isPresented 消失, 真删除随后)。feat 308: 删除前先采集五面快照
-    /// (行表/pin/收藏夹绑定/分组/描述+页序位), 删除成功即亮 5 秒撤销条;
+    /// (行表/pin/分组/描述+页序位), 删除成功即亮 5 秒撤销条;
     /// 未知名删除 (快照 nil) 不亮——没有东西可撤销。
     func confirmPlaylistDelete() {
         guard let name = pendingPlaylistDelete else { return }
@@ -4137,62 +4027,6 @@ final class MusicPlayerModel {
 
     // MARK: Fav unsubscribe confirmation (feat 301)
 
-    /// feat 301 收藏夹退订二次确认：挂起待退订的 fid (284 pending 闸同范式，
-    /// struct 型与 292 的 MergeDeleteGate 同形——闸携带 fid+歌单名，弹窗标题
-    /// 能回显退的是哪份同步)。生产入口有两个同门 (订阅页行侧滑 + 歌单菜单
-    /// 取消订阅行)——退订即级联瓦解 (解绑+清除盖戳，重订阅要重新配对)，
-    /// 而同族的删歌单/删分组早已挂闸 (287/288)——破坏梯度倒挂。挂在
-    /// model 而非视图本地，烟测探针可直驱同一闸门。
-    var pendingFavUnsubscribe: PlaybackState.FavUnsubscribeGate?
-
-    func beginFavUnsubscribe(fid: String, playlistName: String) {
-        pendingFavUnsubscribe = PlaybackState.FavUnsubscribeGate(fid: fid, playlistName: playlistName)
-    }
-
-    func cancelFavUnsubscribe() {
-        pendingFavUnsubscribe = nil
-    }
-
-    /// 确认执行：先摘闸再退订 (284 判例: confirm 先摘闸, 弹窗随 isPresented
-    /// 消失, 真退订随后)。removeFavSubscription 本体一字不动，只换触发点
-    /// ——最小化行为改动面。feat 313: 删前捕绑定快照挂撤销 (312 同构);
-    /// 绑定缺席 (重复退订竞态) 无物可撤销, 不亮条。
-    func confirmFavUnsubscribe() {
-        guard let gate = pendingFavUnsubscribe else { return }
-        pendingFavUnsubscribe = nil
-        let binding = LocalFavSubStore.all().first(where: { $0.fid == gate.fid })
-        removeFavSubscription(fid: gate.fid)
-        guard let binding else { return }
-        favUnsubscribeUndo.snapshot = FavUnsubscribeUndo(
-            message: PlaybackState.favUnsubscribeUndoMessage(name: binding.playlistName),
-            binding: binding)
-    }
-
-    // MARK: Fav unsubscribe undo (feat 313)
-
-    struct FavUnsubscribeUndo {
-        let message: String
-        fileprivate let binding: LocalFavSubStore.Binding
-    }
-
-    private let favUnsubscribeUndo = UndoWindow<FavUnsubscribeUndo>()
-
-    func favUnsubscribeUndoOffer() -> FavUnsubscribeUndo? {
-        favUnsubscribeUndo.snapshot
-    }
-
-    /// 恢复 = 重绑 (record 原语义): fid+歌单名原样写回并盖 now 戳——同步
-    /// 节奏回到刚同步, 下轮按正常间隔重拉。窗口内歌单被删时绑定按 76 既有
-    /// 语义在下次同步折叠掉, 这里只管恢复绑定本身。
-    @discardableResult
-    func undoFavUnsubscribe() -> Bool {
-        guard let undo = favUnsubscribeUndo.snapshot else { return false }
-        recordFavSubscription(fid: undo.binding.fid, title: undo.binding.playlistName)
-        favUnsubscribeUndo.snapshot = nil
-        note("fav unsubscribe undone")
-        return true
-    }
-
     // MARK: Listening stats reset confirmation + undo (feat 334)
 
     /// feat 334 重置收听统计二次确认：挂起待执行的重置 (284 pending 闸同
@@ -4431,16 +4265,6 @@ final class MusicPlayerModel {
             guard isVideoPlaybackOn != oldValue else { return }
             LocalVideoPlaybackStore.save(on: isVideoPlaybackOn)
             note("video playback → \(isVideoPlaybackOn ? "on" : "off")")
-        }
-    }
-    /// feat 182 收藏夹订阅后台自动同步开关: 默认开, 缺读=on。
-    /// didSet 只持久化+note, 后台处理器读这一位过
-    /// FavSyncSchedule 的开关门。
-    var favSyncAutoOn = true {
-        didSet {
-            guard favSyncAutoOn != oldValue else { return }
-            UserDefaults.standard.set(favSyncAutoOn, forKey: "favsync_auto_on")
-            note("fav sync auto → \(favSyncAutoOn ? "on" : "off")")
         }
     }
     /// 曲间过渡 (YTM's crossfade): the span the automatic track handoff
@@ -5337,24 +5161,6 @@ final class MusicPlayerModel {
     /// consumes the drill into 多选 with the first two cached rows checked
     /// (the probe can't reach the view-local selection state, 60/294 同构).
     var harnessCacheSelectDrill = false
-    /// 60-library-multiselect's test-only drill: LibraryView's onAppear
-    /// consumes the drill into 多选 with the first two visible rows checked
-    /// (the probe can't reach the view's local selection state).
-    var harnessLibrarySelectDrill = false
-    /// 255-library-like's test-only fire gate: the probe arms it on the
-    /// 60 drill's frozen multiselect face (a Menu can't be force-opened
-    /// from the probe); LibraryView runs the batch like through the same
-    /// 点赞 path and clears it (205 同门).
-    var harnessLibraryLikeFire = false
-    /// 211-library-index's test-only trio: the probe seeds a letter-spanning
-    /// library, then fires a jump letter through the sheet (the rail itself
-    /// can't be reached from the probe); LibraryView reports the letters it
-    /// rendered and the row title the jump landed on back here so the note
-    /// can pin both without screenshot OCR. Same reachability limit as the
-    /// drill above — the bar lives on the sheet.
-    var harnessLibraryIndexLettersOut = ""
-    var harnessLibraryIndexFire = ""
-    var harnessLibraryIndexJumpedTo = ""
     /// 72-queue-multiselect's test-only drill: QueueView's onAppear consumes
     /// the drill into 多选 with the first two queue rows checked (same
     /// reachability limit as the library drill — the selection lives on the
@@ -5675,38 +5481,6 @@ final class MusicPlayerModel {
         print("HARNESS dedupe queue seed: index=\(queueIndex) count=\(queue.count) dupAt=2"); fflush(stdout)
     }
 
-    func harnessSeedFavImportQueue() -> [BiliFav.Video] {
-        let base = DemoTrack.bilibiliSample
-        let rows = (0..<3).map { i -> DemoTrack in
-            DemoTrack(
-                title: "fav\(i)",
-                artist: base.artist,
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: "BVfav\(i)",
-                cid: UInt64(i + 1),
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        replaceQueue(with: rows, at: 0)
-        seedFixtureLibrary()
-        let parts = #"[{"page":1,"cid":2,"duration":30,"part":"P1"},{"page":2,"cid":4,"duration":30,"part":"P2"}]"#
-        TestHarness.harnessOffsitePageList = [
-            "BVfav1": try! JSONDecoder().decode([BiliPage].self, from: Data(parts.utf8)),
-            "BVfavfake": []
-        ]
-        return rows.map { row in
-            let item = BiliSearchItem(bvid: row.bvid, title: row.title, author: "probe",
-                                      durationSeconds: 60, pic: nil, play: 0)
-            return BiliFav.Video(item: item, pageCount: row.cid == 2 ? 2 : 1, firstCID: row.cid)
-        } + [BiliFav.Video(item: BiliSearchItem(bvid: "BVfavfake", title: "fake", author: "probe",
-                                               durationSeconds: 60, pic: nil, play: 0),
-                          pageCount: nil, firstCID: nil)]
-    }
-
     /// Test-only library seed for 211-library-index: the smoke library is
     /// the queue (five "rowN" titles, all one letter bucket), so the index
     /// bar would have nothing to show. This seeds a letter-spanning library
@@ -5746,15 +5520,9 @@ final class MusicPlayerModel {
             setLibrary(libraryBeforeFixture, persist: false)
             self.libraryBeforeFixture = nil
         }
-        harnessLibraryIndexLettersOut = ""
-        harnessLibraryIndexFire = ""
-        harnessLibraryIndexJumpedTo = ""
         print("HARNESS library letters restored"); fflush(stdout)
     }
 
-    /// Test-only reload for 65-fav-import: the probe deletes its playlist
-    /// straight through LocalPlaylistStore, so the in-memory playlists need
-    /// the private reload path rerun after those direct store mutations.
     func harnessRefreshPlaylists() {
         refreshPlaylists()
     }
@@ -6255,7 +6023,6 @@ final class MusicPlayerModel {
         print("HARNESS bili fav cleared"); fflush(stdout)
     }
 
-    var harnessFavPickerPresented = false
     var harnessFavTargetFolders: [BiliFavFolderSummary]?
     var harnessFavTargetFire = ""
     var harnessFavTargetOut = ""
@@ -6367,67 +6134,6 @@ final class MusicPlayerModel {
         harnessNotifyOut = ""
         harnessNotifyFired = ""
         print("HARNESS notify cleared"); fflush(stdout)
-    }
-
-    // MARK: feat 223 曲库已下载筛选 harness 键
-    /// harnessLibDlFire: 烟窗写入的火种,「on」/「off」由 LibraryView onChange
-    /// 消费——置 downloadedOnly 本地旗再按当前筛选写 Out=可见行数(筛选真路径
-    /// 同门: visibleLibraryIndices 带 downloadedOnly 参数),Fired 回显后同刻
-    /// 清空防重复 (211 火种同门)。种子写/删真实缓存文件 (BV1FT30LbD0-0.audio,
-    /// StreamCache parsed 同名约定),audioCache.refresh() 重建 contains 面。
-    var harnessLibDlFire = ""
-    var harnessLibDlOut = ""
-    var harnessLibDlFired = ""
-
-    /// 223 烟窗种子: 快照曲库 + 追加两条探针行 (ASCII 名防 Edit 截断, cid 0
-    /// 零网络门),第一条写真实音频缓存文件 (1 字节非空——directoryEntries
-    /// 滤掉 0 字节文件,空文件进不了 cachedAudioCids),
-    /// 第二条不写——筛选后的面就该是一有一无。写完 audioCache.refresh() 让
-    /// contains 读到新文件。
-    private var libDlLibraryBefore: [DemoTrack]?
-    func harnessSeedLibDl() {
-        let base = DemoTrack.bilibiliSample
-        func probeRow(_ bvid: String) -> DemoTrack {
-            DemoTrack(
-                title: "libdl\(bvid.suffix(2))",
-                artist: "LibDl",
-                artworkURL: base.artworkURL,
-                lyrics: base.lyrics,
-                bilibiliURL: base.bilibiliURL,
-                bvid: bvid,
-                cid: 0,
-                duration: base.duration,
-                version: base.version,
-                lyricsTranslation: base.lyricsTranslation
-            )
-        }
-        if libDlLibraryBefore == nil { libDlLibraryBefore = library.parts }
-        let rows = [probeRow("BV1FT30LbD0"), probeRow("BV1FT30LbD1")]
-        setLibrary(libDlLibraryBefore! + rows, persist: false)
-        let url = StreamCache.fileURL(for: "BV1FT30LbD0", cid: 0, kind: "audio")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            // 1 字节非空: directoryEntries 滤掉 0 字节文件 (size > 0),空文件
-            // 永远进不了 cachedAudioCids,contains 读不到。
-            FileManager.default.createFile(atPath: url.path, contents: Data("x".utf8))
-        }
-        audioCache.refresh()
-        print("HARNESS lib dl seeded"); fflush(stdout)
-    }
-
-    /// 223 跨 launch 残留防御: 删探针缓存文件 + 曲库快照归还 + 三键清零。
-    func harnessRestoreLibDl() {
-        if let library = libDlLibraryBefore {
-            setLibrary(library, persist: false)
-            libDlLibraryBefore = nil
-        }
-        for bvid in ["BV1FT30LbD0", "BV1FT30LbD1"] {
-            StreamCache.remove("\(bvid)-0.audio")
-        }
-        audioCache.refresh()
-        harnessLibDlFire = ""
-        harnessLibDlOut = ""
-        harnessLibDlFired = ""
-        print("HARNESS lib dl restored"); fflush(stdout)
     }
 
     // MARK: feat 224 缓存孤儿清理 harness 键
@@ -7025,38 +6731,6 @@ final class MusicPlayerModel {
         print("HARNESS count restored"); fflush(stdout)
     }
 
-    // MARK: feat 218 收藏夹订阅同步管理页 harness 键
-    /// harnessFavSyncFire: 烟窗写入的 fid,页面 onChange 消费走真回调路径
-    /// (removeFavSubscription——歌单菜单取消订阅行同门) 并回报 Fired=fire
-    /// 串;Out: 页面 onAppear 行清单回写「name:syncedText:exists」竖线连
-    /// 接,fire 后重写反映解绑后的行面。fire 写入后同刻清空防重复
-    /// (211 火种同门)。
-    var harnessFavSyncFire = ""
-    var harnessFavSyncOut = ""
-    var harnessFavSyncFired = ""
-
-    /// 218 烟窗种子:「fid=歌单名」对直落 LocalFavSubStore.record(record
-    /// 打 stamp=now,行面即「刚刚」),不碰歌单——列表面按绑定 store 为真
-    /// 源,exists 由页面传入的歌单名集合现算。
-    func harnessSeedFavSyncs(_ csv: String) {
-        for pair in csv.split(separator: ",").map(String.init) where !pair.isEmpty {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { continue }
-            LocalFavSubStore.record(fid: parts[0], playlistName: parts[1])
-        }
-        print("HARNESS fav syncs seeded: \(LocalFavSubStore.all().count)"); fflush(stdout)
-    }
-
-    /// 218 跨 launch 残留防御:store 落盘清空 + 三键清零(种子只写 store,
-    /// 无模型镜像,清 store 即全净)。
-    func harnessClearFavSyncs() {
-        UserDefaults.standard.set([:], forKey: LocalFavSubStore.storageKey)
-        harnessFavSyncFire = ""
-        harnessFavSyncOut = ""
-        harnessFavSyncFired = ""
-        print("HARNESS fav syncs cleared"); fflush(stdout)
-    }
-
     // MARK: feat 217 歌单页拖动重排 harness 键
     /// harnessReorderFire: 烟窗写入的「from|to」行索引，歌单页 onChange
     /// 消费走真回调路径 (reorderPlaylistPage——onMove 同门) 并回报
@@ -7640,11 +7314,6 @@ extension MusicPlayerModel {
         set { setSheet(.history, isPresented: newValue) }
     }
 
-    var isFavImportPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.favoritesImport.id }
-        set { setSheet(.favoritesImport, isPresented: newValue) }
-    }
-
     var isLikedPresented: Bool {
         get { presentedSheet?.id == PlayerSheet.liked.id }
         set { setSheet(.liked, isPresented: newValue) }
@@ -7656,87 +7325,3 @@ extension MusicPlayerModel {
     }
 }
 #endif
-
-// MARK: - feat 182 收藏夹订阅后台自动同步 (BGAppRefresh)
-
-/// BGAppRefreshTask 的注册/提交/处理器: App 冷启动注册一次并首次提交,
-/// 进后台时补提交下一次唤醒。处理器内再过 FavSyncSchedule 的三门, 只把
-/// 陈账 fid 喂给既有的 syncFavSubscriptions(它自己回写戳)——前台手动
-/// 腿、曲库 appear 腿不受影响。CI/烟测的 -autoSmoke/-autoTest 豁免同
-/// feat 170 门: 处理器会动真网络。模拟器 submit 恒抛(平台不支持),
-/// try? 吞掉即可。注册必须赶在 App finish launching 之前(App.init),
-/// 否则系统后台拉起时处理器缺席会直接终止进程。
-enum FavSyncBackground {
-    /// 与 Info.plist 的 BGTaskSchedulerPermittedIdentifiers 逐字对齐;
-    /// register 未列入该表的标识符是 ObjC 异常即 crash。
-    static let taskIdentifier = "com.example.youtubeMusic.favsync"
-
-    private static var registered = false
-    private static weak var playerRef: MusicPlayerModel?
-
-    /// 完成闸: 系统的 expirationHandler 与同步 Task 都可能想调
-    /// setTaskCompleted, 双调会 crash, 先到先得。
-    private final class CompletionGate {
-        private let lock = NSLock()
-        private var done = false
-        func once(_ body: () -> Void) {
-            lock.lock(); defer { lock.unlock() }
-            guard !done else { return }
-            done = true
-            body()
-        }
-    }
-
-    /// App.init 里调用一次; 幂等。烟测车道直接不注册。
-    static func register() {
-        guard !registered else { return }
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-autoSmoke")
-            || ProcessInfo.processInfo.arguments.contains("-autoTest") { return }
-        #endif
-        registered = true
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: taskIdentifier, using: nil) { task in
-            guard let refresh = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
-                return
-            }
-            handle(refresh)
-        }
-        submitNext()
-    }
-
-    /// 根视图 .task 里认领 player(弱引用); 后台拉起时若 .task 还没跑
-    /// 到这里, 处理器按失败完成, 系统会再排——不猜半成品状态。
-    static func adopt(player: MusicPlayerModel) {
-        playerRef = player
-    }
-
-    /// 进后台时提交下一次唤醒请求。失败只吞掉——系统预算用尽是常态。
-    static func submitNext() {
-        guard registered else { return }
-        let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: FavSyncSchedule.minInterval)
-        try? BGTaskScheduler.shared.submit(request)
-    }
-
-    private static func handle(_ task: BGAppRefreshTask) {
-        let gate = CompletionGate()
-        task.expirationHandler = { gate.once { task.setTaskCompleted(success: false) } }
-        guard let player = playerRef else {
-            gate.once { task.setTaskCompleted(success: false) }
-            return
-        }
-        // model 是 @MainActor: 读开关+同步腿都挂主 actor(LocalFavSubStore
-        // 的一次解码量级工作, 前台腿 76 本就同语境)。
-        Task { @MainActor in
-            let bindings = LocalFavSubStore.all()
-            let now = Date()
-            guard FavSyncSchedule.shouldRun(bindings, now: now, autoOn: player.favSyncAutoOn) else {
-                gate.once { task.setTaskCompleted(success: true) }
-                return
-            }
-            await player.syncFavSubscriptions(onlyFids: FavSyncSchedule.stale(bindings, now: now).map(\.fid))
-            gate.once { task.setTaskCompleted(success: true) }
-        }
-    }
-}

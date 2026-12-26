@@ -584,13 +584,6 @@ struct PlaybackState {
         return "已移出 \(count) 条失败记录"
     }
 
-    /// feat 313 收藏夹退订撤销的文案: 撤销族第九成员, 309/311/312 同构——
-    /// 退订是单绑定级联 (fid→歌单名), 门退化为绑定快照非空, 归调用侧
-    /// guard; 文案回显被退订的收藏夹挂在哪份歌单下。
-    static func favUnsubscribeUndoMessage(name: String) -> String {
-        "已取消订阅「\(name)」的收藏夹同步"
-    }
-
     /// feat 310 删除分组撤销的门: 被删分组名仍缺席 (5 秒窗口内用户重建
     /// 了同名分组, 快照即过期, 不亮条) 才认。与 308 歌单门同构——撤销只
     /// 补缺口。纯函数, 调用侧 (groupDeleteUndoOffer) 传现役组名集。
@@ -1094,14 +1087,6 @@ struct PlaybackState {
         }
     }
 
-    /// feat 301 收藏夹退订二次确认的闸载体 (MergeDeleteGate 同族 struct
-    /// 避可选元组裸比较——fid+歌单名两字段打包)。闸携带名字，弹窗标题能
-    /// 回显退的是哪份同步。
-    struct FavUnsubscribeGate {
-        let fid: String
-        let playlistName: String
-    }
-
     enum HistoryBatchDeletePrompt {
         /// feat 300 历史批量删除二次确认的弹窗文案单源 (HistoryClearPrompt
         /// 同族)。说明带条数让用户知道要丢多少行。
@@ -1134,23 +1119,6 @@ struct PlaybackState {
         /// 确认键与多选条移出按钮同词，两处入口的词汇一致。
         static func actionLabel() -> String {
             return "移出"
-        }
-    }
-
-    enum FavUnsubscribePrompt {
-        /// feat 301 收藏夹退订二次确认的弹窗文案单源。标题回显歌单名，
-        /// 说明讲真实销毁面 (绑定映射+盖戳，重订阅要重新配对)，不夸大。
-        static func confirmTitle(name: String) -> String {
-            return "取消订阅「\(name)」的收藏夹同步？"
-        }
-
-        static func confirmMessage() -> String {
-            return "将解除绑定并清除同步状态，再次订阅需重新配对，不可恢复。"
-        }
-
-        /// 确认键与行侧滑/菜单取消订阅行同词，两处入口的词汇一致。
-        static func actionLabel() -> String {
-            return "取消订阅"
         }
     }
 
@@ -1811,109 +1779,6 @@ struct PlaybackState {
         guard let sort else { return rows.map { $0.index } }
         return libraryRows(rows: rows, bvids: bvids, counts: counts, recentBvids: recentBvids,
                            likedBvids: [], query: "", likedOnly: false, sort: sort)
-    }
-
-    // MARK: - feat 211 曲库字母索引条
-
-    /// The index-bar letter a library title belongs to: the first
-    /// non-whitespace character, uppercased when it is an ASCII letter;
-    /// everything else (CJK, digits, symbols) folds to "#". The isASCII
-    /// guard is load-bearing — some non-ASCII letters uppercase into ASCII
-    /// ("ß" → "SS") and must stay in "#". Pure so the core test layer pins
-    /// the classification.
-    static func libraryLetterBucket(for title: String) -> String {
-        guard let first = title.first(where: { !$0.isWhitespace }),
-              first.isASCII,
-              let upper = first.uppercased().first,
-              ("A"..."Z").contains(upper) else { return "#" }
-        return String(upper)
-    }
-
-    /// The letters the index bar shows for these titles: deduplicated,
-    /// first-appearance order. The library sorts by code points in .title
-    /// sort, so first-appearance order is also alphabetical there (CJK
-    /// titles sort after ASCII, putting "#" last naturally). Pure so the
-    /// core test layer pins the ordering.
-    static func libraryIndexLetters(for titles: [String]) -> [String] {
-        var seen = Set<String>()
-        var letters: [String] = []
-        for title in titles {
-            let bucket = libraryLetterBucket(for: title)
-            if seen.insert(bucket).inserted { letters.append(bucket) }
-        }
-        return letters
-    }
-
-    /// The visible-row index a jump to `letter` lands on: the first row
-    /// whose bucket matches, nil when the letter has no rows (the bar only
-    /// renders letters that exist, but a stale tap can still ask). Pure so
-    /// the core test layer pins the first-row semantics.
-    static func libraryIndexAnchor(for letter: String, titles: [String]) -> Int? {
-        titles.firstIndex { libraryLetterBucket(for: $0) == letter }
-    }
-
-    /// The letter under a drag point on the bar: the y position maps
-    /// proportionally onto the letter list and clamps to the ends, nil for
-    /// an empty or zero-height bar. Segment boundaries (y exactly at
-    /// height * k/count) select the *following* letter — the top edge of a
-    /// segment belongs to it. Pure so the core test layer pins the mapping.
-    static func libraryIndexLetter(atY y: Double, height: Double, letters: [String]) -> String? {
-        guard !letters.isEmpty, height > 0 else { return nil }
-        let clamped = min(max(y, 0), height)
-        let index = Int((clamped / height) * Double(letters.count))
-        return letters[min(max(index, 0), letters.count - 1)]
-    }
-
-    /// feat 218 收藏夹订阅同步管理页: fav-folder subscriptions were only
-    /// reachable as per-playlist menu rows (取消订阅/手动同步) — the binding
-    /// itself (which fid, how stale) had no listing, so the page exists to
-    /// list and unbind. The binding store is the source of truth; the
-    /// playlist-name set only supplies an existence flag — a binding whose
-    /// list vanished still lists (unbinding is the page's own action, not
-    /// a data loss). Code-point sort by playlist name keeps the
-    /// deterministic order the smoke assertions rely on (ties fall back to
-    /// the fid). The sync stamp renders relative to an injected now so the
-    /// core pins stay clock-free. Plain-value inputs (the tuples mirror
-    /// the store's Binding) keep this file standalone in the core test
-    /// lane. Pure so the core test layer pins the listing.
-    struct FavSyncRow: Equatable {
-        let fid: String
-        let playlistName: String
-        let syncedText: String
-        let listExists: Bool
-    }
-
-    static func favSyncRows(bindings: [(fid: String, playlistName: String, syncedAt: Date)], playlistNames: [String], now: Date) -> [FavSyncRow] {
-        let names = Set(playlistNames)
-        return bindings.sorted { ($0.playlistName, $0.fid) < ($1.playlistName, $1.fid) }.map { binding in
-            FavSyncRow(fid: binding.fid,
-                       playlistName: binding.playlistName,
-                       syncedText: favSyncRelativeText(now: now, syncedAt: binding.syncedAt),
-                       listExists: names.contains(binding.playlistName))
-        }
-    }
-
-    /// Relative sync-stamp text in fixed coarse buckets (a listing only
-    /// needs "how stale", not a timestamp): a never-synced binding reads
-    /// 从未同步, then 刚刚 / N 分钟前 / N 小时前 / N 天前, and anything
-    /// past a month degrades to 很久未同步 — each boundary sits on the
-    /// exclusive side, so exactly 60s reads "1 分钟前", not "刚刚". Pure so
-    /// the core test layer pins the buckets with an injected clock.
-    static func favSyncRelativeText(now: Date, syncedAt: Date) -> String {
-        guard syncedAt != .distantPast else { return "从未同步" }
-        let delta = max(0, now.timeIntervalSince(syncedAt))
-        if delta < 60 { return "刚刚" }
-        if delta < 3600 { return "\(Int(delta / 60)) 分钟前" }
-        if delta < 86400 { return "\(Int(delta / 3600)) 小时前" }
-        if delta < 86400 * 30 { return "\(Int(delta / 86400)) 天前" }
-        return "很久未同步"
-    }
-
-    /// The management entry's label: the bare title when empty, the count
-    /// badge once anything is bound. Pure so the entry
-    /// and the page header agree.
-    static func favSyncsTitle(count: Int) -> String {
-        count == 0 ? "收藏夹订阅" : "收藏夹订阅 · \(count)"
     }
 
     /// Playlist-page search (YTM's 在此播放列表中搜索): the displayed rows
@@ -2688,29 +2553,6 @@ enum LocalNowPlayingInfo {
     static func infoText(now: TimeInterval = Date().timeIntervalSince1970, defaults: UserDefaults = .standard) -> String {
         let empty = PlaybackInfoSnapshot(title: "", artist: "", isPlaying: false, at: 0)
         return snapshot(defaults: defaults)?.text(now: now) ?? empty.text(now: now)
-    }
-}
-
-// MARK: - feat 182 收藏夹订阅后台自动同步 (BGAppRefresh)
-
-/// 76 订阅同步的后台送达腿：绑定语义本来就是 auto-synced playlist
-/// (76 代码注释锚)，缺的只是不打开 App 也跑的那一刀。调度策略纯函数
-/// 建在绑定各自的 syncedAt 上(同步路径回写戳,零新增也盖章),零绑定或
-/// 关闸都不值得申请后台唤醒。BGAppRefreshTask 的系统预算通常一天几次，
-/// 6h 是保守下限——门只决定要不要申请，跑不跑仍由系统掷骰。
-enum FavSyncSchedule {
-    /// 两次同步的最小间隔；恰好 6h 整算陈账(>= 语义)。
-    static let minInterval: TimeInterval = 6 * 3600
-
-    /// 挑出超过 minInterval 没回写戳的绑定。吃 Binding 而非裸时间戳，
-    /// 让 fid 序(all() 的确定性序)原样传给跑侧。
-    static func stale(_ bindings: [LocalFavSubStore.Binding], now: Date, minInterval: TimeInterval = FavSyncSchedule.minInterval) -> [LocalFavSubStore.Binding] {
-        bindings.filter { now.timeIntervalSince($0.syncedAt) >= minInterval }
-    }
-
-    /// 总闸：开关开且至少一条绑定陈账才申请唤醒。
-    static func shouldRun(_ bindings: [LocalFavSubStore.Binding], now: Date, autoOn: Bool) -> Bool {
-        autoOn && !stale(bindings, now: now).isEmpty
     }
 }
 

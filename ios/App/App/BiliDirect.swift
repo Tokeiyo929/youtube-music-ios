@@ -1156,12 +1156,7 @@ enum BiliLiked {
     }
 }
 
-/// x/v3/fav/resource/list 行解码 + fid 链接解析。media 行 bvid 走 bv
-/// 字段兜底(两字段名共存);非音频行(type≠2)/缺 bv/空标题/零时长
-/// 行剔除——播放链必需键,与 search 行同契约。cid 不在行内,
-/// 入队时走 pagelist 现解(与搜索链同跳)。
-/// 行模型直接用 BiliSearchItem:入队/详情路径整条复用搜索链。
-/// 纯函数,core 测试钉 bv 兜底、失效行剔除、fid 双形态解析。
+/// 收藏夹按视频展示，播放时复用搜索页的分 P 处理。
 enum BiliFav {
     /// code 信封:签名腿 code 非 0 时打日志换裸腿(与 gaia 降级日志同形)。
     struct CodeEnvelope: Decodable { let code: Int }
@@ -1189,20 +1184,15 @@ enum BiliFav {
         let firstCID: UInt64?
     }
 
-    static func pendingVideos(_ videos: [Video], existing: [String]) -> [Video] {
-        var seen = Set(existing.map(PlaylistTrackReference.videoID))
-        return videos.filter { seen.insert($0.item.bvid).inserted }
-    }
-
-    static func decodeMedias(_ data: Data) -> (items: [Video], total: Int)? {
+    static func decodeMedias(_ data: Data, page: Int = 1) -> (items: [Video], total: Int, hasMore: Bool)? {
         struct Media: Decodable {
             let bvid: String?
             let bv: String?
             let title: String?
             let upper: Upper?
-            let duration: Int
+            let duration: Int?
             let cover: String?
-            let type: Int
+            let type: Int?
             let page: Int?
             let ugc: UGC?
             struct UGC: Decodable { let first_cid: UInt64? }
@@ -1210,44 +1200,29 @@ enum BiliFav {
         }
         struct Info: Decodable { let title: String?; let media_count: Int? }
         struct Payload: Decodable {
-            struct Body: Decodable { let medias: [Media]?; let info: Info? }
+            let code: Int?
+            struct Body: Decodable { let medias: [Media?]?; let info: Info?; let has_more: Bool? }
             let data: Body?
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              let body = payload.data else { return nil }
-        let items = (body.medias ?? []).compactMap { m -> Video? in
-            guard m.type == 2, let bvid = m.bvid ?? m.bv, !bvid.isEmpty,
-                  m.duration > 0, let title = m.title, !title.isEmpty else { return nil }
+              (payload.code ?? 0) == 0, let body = payload.data,
+              body.medias != nil || body.info?.media_count == 0 else { return nil }
+        let items = (body.medias ?? []).compactMap { row -> Video? in
+            guard let m = row, m.type == 2, let bvid = m.bvid ?? m.bv, !bvid.isEmpty,
+                  let duration = m.duration, duration > 0, let title = m.title, !title.isEmpty else { return nil }
             let item = BiliSearchItem(
                 bvid: bvid,
                 title: title,
                 author: m.upper?.name ?? "",
-                durationSeconds: m.duration,
+                durationSeconds: duration,
                 pic: m.cover.flatMap(BiliSearch.httpsPic),
                 play: 0
             )
             return Video(item: item, pageCount: m.page, firstCID: m.ugc?.first_cid)
         }
-        return (items: items, total: body.info?.media_count ?? 0)
-    }
-
-    /// 收藏夹元信息(x/v3/fav/folder/info):data.title。缺 data 归 nil。
-    static func decodeFolderInfo(_ data: Data) -> String? {
-        struct Payload: Decodable {
-            struct Body: Decodable { let title: String? }
-            let data: Body?
-        }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
-        return payload.data?.title
-    }
-
-    static func parseFid(_ text: String) -> String? {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let id = UInt64(value), id > 0 { return String(id) }
-        let query = URLComponents(string: value)?.queryItems ?? []
-        guard let raw = query.first(where: { $0.name == "fid" || $0.name == "media_id" })?.value,
-              let id = UInt64(raw), id > 0 else { return nil }
-        return String(id)
+        let total = body.info?.media_count ?? 0
+        let hasMore = body.has_more ?? (page * 20 < total)
+        return (items, total, hasMore && body.medias?.isEmpty == false)
     }
 }
 
@@ -1638,60 +1613,40 @@ final class BiliDirectClient {
         return pageResult
     }
 
-    /// 收藏夹内容页：x/v3/fav/resource/list。wbi 族同 space 投稿列表
-    /// （media_id=收藏夹 fid，pn/ps 翻页，每页 20）。主腿带签名+SPA
-    /// 指纹+真 buvid 对+浏览器 UA；老端点历史上免签也可达，签名腿
-    /// code 非 0 时换无签名裸腿重试一次。行数 0 + medias_count>0 是
-    /// 降级信号（与 related 的空态契约一致），真空夹
-    /// （medias_count==0）由调用方按"空收藏夹"提示。
-    func favFolderItems(fid: String, page: Int) async throws -> (items: [BiliFav.Video], total: Int) {
-        let cookie = try await realBuvidCookie()
-        // 主腿：wbi 签名。
-        let key = try await wbiKeyWithRefresh()
+    /// 用当前账号读取收藏，包括不公开的收藏夹。
+    func favFolderItems(fid: String, page: Int, defaults: UserDefaults = .standard) async throws
+        -> (items: [BiliFav.Video], total: Int, hasMore: Bool) {
+        guard let sessdata = BiliSessdataKey.value(defaults: defaults) else { throw BiliDirectError.needLogin }
+        let cookie = await authedCookie(sessdata: sessdata, jct: BiliJctKey.value(defaults: defaults) ?? "")
+        let base = "https://api.bilibili.com/x/v3/fav/resource/list?"
         var params = BiliFav.itemsParams(fid: fid, page: page)
-        params["wts"] = String(Int(Date().timeIntervalSince1970))
-        let signedURL = URL(string: "https://api.bilibili.com/x/v3/fav/resource/list?\(WbiSign.signedQuery(params, key: key))")!
-        let (signedData, signedResp) = try await fetch(
-            request(url: signedURL, referer: "https://space.bilibili.com/", cookie: cookie)
-        )
-        if let page = BiliFav.decodeMedias(signedData) {
-            return (page.items, page.total)
+        var queries: [String] = []
+        if let key = try? await wbiKeyWithRefresh() {
+            params["wts"] = String(Int(Date().timeIntervalSince1970))
+            queries.append(WbiSign.signedQuery(params, key: key))
         }
-        if let code = (try? JSONDecoder().decode(BiliFav.CodeEnvelope.self, from: signedData))?.code, code != 0 {
-            print("FAV signed code=\(code), trying unsigned leg"); fflush(stdout)
-        }
-        // 降级腿：无签名裸端点（老客户端形状）。
-        let bareParams = BiliFav.itemsParams(fid: fid, page: page)
+        let plain = BiliFav.itemsParams(fid: fid, page: page)
             .filter { !$0.key.hasPrefix("dm_") && $0.key != "web_location" && !$0.key.hasPrefix("x-bili-") }
             .map { "\($0.key)=\($0.value)" }.joined(separator: "&")
-        guard let bareURL = URL(string: "https://api.bilibili.com/x/v3/fav/resource/list?\(bareParams)") else {
-            throw BiliDirectError.badFavResponse
+        queries.append(plain)
+        for query in queries {
+            try Task.checkCancellation()
+            guard let url = URL(string: base + query) else { continue }
+            var req = request(url: url, referer: "https://space.bilibili.com/", cookie: cookie)
+            req.httpShouldHandleCookies = false
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            guard let (data, response) = try? await session.data(for: req) else { continue }
+            let status = (response as? HTTPURLResponse)?.statusCode
+            let code = (try? JSONDecoder().decode(BiliFav.CodeEnvelope.self, from: data))?.code
+            if status == 401 || code == -101 { throw BiliDirectError.needLogin }
+            if status == 200, let result = BiliFav.decodeMedias(data, page: page) { return result }
         }
-        let (bareData, bareResp) = try await fetch(
-            request(url: bareURL, referer: "https://space.bilibili.com/", cookie: cookie)
-        )
-        guard (bareResp as? HTTPURLResponse)?.statusCode == 200,
-              let page = BiliFav.decodeMedias(bareData) else {
-            print("FAV bare decode fail: \(String(data: bareData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badFavResponse
-        }
-        return (page.items, page.total)
+        throw BiliDirectError.badFavResponse
     }
 
-    /// 收藏夹元信息：x/v3/fav/folder/info 免签游客可达。失败归 nil，
-    /// 由调用方回退默认名——导入的主价值在曲目，名字只是锦上添花。
-    func favFolderTitle(fid: String) async -> String? {
-        guard let url = URL(string: "https://api.bilibili.com/x/v3/fav/folder/info?media_id=\(fid)") else { return nil }
-        guard let (data, response) = try? await fetch(
-            request(url: url, referer: "https://space.bilibili.com/")
-        ), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return BiliFav.decodeFolderInfo(data)
-    }
-
-    /// feat 111 账号收藏夹 picker：nav(带 SESSDATA) 取 mid，再拉
-    func fetchFavFolders() async throws -> [BiliFavFolderSummary] {
-        guard let sessdata = BiliSessdataKey.value() else { throw BiliDirectError.needLogin }
-        let cookie = await authedCookie(sessdata: sessdata, jct: BiliJctKey.value() ?? "")
+    func fetchFavFolders(defaults: UserDefaults = .standard) async throws -> [BiliFavFolderSummary] {
+        guard let sessdata = BiliSessdataKey.value(defaults: defaults) else { throw BiliDirectError.needLogin }
+        let cookie = await authedCookie(sessdata: sessdata, jct: BiliJctKey.value(defaults: defaults) ?? "")
         return try await favoriteFolders(cookie: cookie, aid: nil)
     }
 

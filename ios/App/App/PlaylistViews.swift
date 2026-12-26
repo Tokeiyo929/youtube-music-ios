@@ -216,28 +216,6 @@ private struct PlaylistRow: View {
             } label: {
                 Label("移除重复歌曲", systemImage: "square.on.square.intersection.dashed")
             }
-            // 收藏夹订阅 (feat 76): a bound list gets its manual sync row
-            // (the toast says what landed) plus the unsubscribe row — both
-            // ride the model's store wrappers, the sync reusing the import
-            // funnel's write chain.
-            if let sub = player.favSubscription(for: name) {
-                Button {
-                    Task {
-                        if let summary = await player.syncFavSubscriptions() {
-                            player.showAppendToast(summary)
-                        }
-                    }
-                } label: {
-                    Label("同步收藏夹新增", systemImage: "arrow.triangle.2.circlepath")
-                }
-                Button(role: .destructive) {
-                    // feat 306 菜单面同闸归族: 301 只闸了 FavSyncsPage 侧滑,
-                    // 歌单菜单这行还裸呼真路径; 与 287 删歌单行同形改挂闸。
-                    player.beginFavUnsubscribe(fid: sub.fid, playlistName: name)
-                } label: {
-                    Label("取消订阅收藏夹", systemImage: "bell.slash")
-                }
-            }
             // 分组 (feat 80, YTM's playlist folders): the Move-to-group
             // submenu lists every live group plus a 新建分组… row-local
             // prompt; the current group reads a ✓. One group per list —
@@ -322,24 +300,6 @@ private struct PlaylistRow: View {
             }
         } message: {
             Text(PlaybackState.PlaylistDeletePrompt.confirmMessage())
-        }
-        // feat 306 菜单面退订闸弹窗: 与 287 弹窗同挂本 row, isPresented 绑
-        // pendingFavUnsubscribe (301 FavSyncsPage 侧滑同构), cancel 只落闸。
-        .confirmationDialog(
-            Text(player.pendingFavUnsubscribe.map {
-                PlaybackState.FavUnsubscribePrompt.confirmTitle(name: $0.playlistName)
-            } ?? ""),
-            isPresented: Binding(
-                get: { player.pendingFavUnsubscribe != nil },
-                set: { if !$0 { player.cancelFavUnsubscribe() } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(PlaybackState.FavUnsubscribePrompt.actionLabel(), role: .destructive) {
-                player.confirmFavUnsubscribe()
-            }
-        } message: {
-            Text(PlaybackState.FavUnsubscribePrompt.confirmMessage())
         }
         // feat 316 相册封面: PhotosPicker 选图 → PNG 落 Caches → 复用 68
         // 的 file:// 封面管道 (ArtworkImageLoader isFileURL 腿既有)。

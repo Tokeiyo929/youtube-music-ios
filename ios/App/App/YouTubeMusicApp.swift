@@ -147,12 +147,6 @@ struct YouTubeMusicApp: App {
                                        videoPlaying: player.mode == .video && player.isPlaying)
     }
 
-    // feat 182: BGAppRefresh 处理器注册必须赶在 finish launching 之前,
-    // App.init 是 SwiftUI 侧最早的锚(系统后台拉起时晚注册=进程被杀)。
-    init() {
-        FavSyncBackground.register()
-    }
-
     var body: some Scene {
         WindowGroup {
             MusicHomeView()
@@ -173,7 +167,6 @@ struct YouTubeMusicApp: App {
                     if cloud.sameAccount { player.resumeAfterSync(from: previous) }
                     searchHistory = SearchHistory()
                     cloud.player = player
-                    FavSyncBackground.adopt(player: player)
                     player.refreshSpotlightCatalog()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
@@ -188,8 +181,6 @@ struct YouTubeMusicApp: App {
                     #endif
                     cloud.player = player
                     cloud.sync()
-                    // feat 182: 认领弱引用, 后台处理器靠它驱动同步腿。
-                    FavSyncBackground.adopt(player: player)
                     // feat 119 曲库全库索引: refresh at cold start — the
                     // persisted library, playlists and lists are the
                     // snapshot, so the catalog donation covers the whole
@@ -231,11 +222,8 @@ struct YouTubeMusicApp: App {
                         QuickActionRoute.consumePending(into: player)
 
                     }
-                    // feat 182: 进后台补提交下一次后台唤醒请求(注册后的
-                    // 每次进后台都要续, 系统不自动重排)。
                     if phase == .background {
                         cloud.sync(force: false)
-                        FavSyncBackground.submitNext()
                     }
                 }
                 // 主屏快捷动作 (YTM's quick actions): 热启动即时路,

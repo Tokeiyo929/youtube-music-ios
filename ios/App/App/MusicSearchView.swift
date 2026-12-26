@@ -1314,7 +1314,7 @@ struct SpaceVideosView: View {
     }
 }
 
-private struct RemoteTrackRow: View {
+struct RemoteTrackRow: View {
     @Environment(MusicPlayerModel.self) private var player
     let item: BiliSearchItem
     var cid: UInt64? = nil

@@ -24,8 +24,6 @@ struct CorePlaybackTests {
         artistSongRowsChecks()
         libraryVisibleIndicesChecks()
         libraryDownloadedChecks()
-        libraryIndexChecks()
-        favSyncChecks()
         queueDeduplicationChecks()
         biliFavChecks()
         favFolderPickerChecks()
@@ -129,7 +127,6 @@ struct CorePlaybackTests {
         cacheBatchDeleteUndoChecks()
         cacheWipeUndoChecks()
         cacheQuotaChangeUndoChecks()
-        favUnsubscribeUndoChecks()
         playHistoryGroupChecks()
         playHistoryTitleChecks()
         playHistoryPicChecks()
@@ -183,8 +180,6 @@ struct CorePlaybackTests {
         supermixChecks()
         m3uChecks()
         m3uImportChecks()
-        favSubStoreChecks()
-        favSyncPlanChecks()
         hotChartChecks()
         appendedToastChecks()
         playlistGroupChecks()
@@ -246,7 +241,6 @@ struct CorePlaybackTests {
         playlistSuggestionAdmissionsChecks()
         uniquePlaylistNameChecks()
         playbackInfoSnapshotChecks()
-        favSyncScheduleChecks()
         songMatchPlanChecks()
         seasonShelfPlanChecks()
         routeResumeChecks()
@@ -254,26 +248,6 @@ struct CorePlaybackTests {
         karaokeSweepChecks()
         netEaseLyricsChecks()
         print("CORE PLAYBACK PASS")
-    }
-
-    /// feat 182 调度门：stale 按 syncedAt 年龄挑陈账(恰 6h 整算陈账,
-    /// 锁 >= 算子;取值避开其他恰等位),保序;shouldRun 三门(开关、
-    /// 陈账非空、零绑定)各自独立钉。
-    static func favSyncScheduleChecks() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        func binding(_ fid: String, age: TimeInterval) -> LocalFavSubStore.Binding {
-            LocalFavSubStore.Binding(fid: fid, playlistName: "歌单-\(fid)", syncedAt: Date(timeIntervalSince1970: now.timeIntervalSince1970 - age))
-        }
-        let fresh = binding("f1", age: FavSyncSchedule.minInterval - 1)
-        let staleOne = binding("f2", age: FavSyncSchedule.minInterval)
-        let staleTwo = binding("f3", age: FavSyncSchedule.minInterval + 1)
-        precondition(FavSyncSchedule.stale([fresh], now: now).isEmpty, "新鲜绑定不得判陈账")
-        precondition(FavSyncSchedule.stale([staleOne], now: now).map(\.fid) == ["f2"], "恰 6h 整算陈账(>= 语义)")
-        precondition(FavSyncSchedule.stale([fresh, staleOne, staleTwo], now: now).map(\.fid) == ["f2", "f3"], "陈账挑出保序")
-        precondition(!FavSyncSchedule.shouldRun([fresh], now: now, autoOn: true), "全新鲜不得跑")
-        precondition(!FavSyncSchedule.shouldRun([staleOne], now: now, autoOn: false), "关闸不得跑")
-        precondition(!FavSyncSchedule.shouldRun([], now: now, autoOn: true), "零绑定不得跑")
-        precondition(FavSyncSchedule.shouldRun([fresh, staleTwo], now: now, autoOn: true), "开关开+有陈账才跑")
     }
 
     /// feat 183 识曲裁定面：种子三支("t|a" 拆对 / "err|" 归失败 /
@@ -560,6 +534,13 @@ struct CorePlaybackTests {
         try MusicCloudState.restore([:], defaults: defaults)
         precondition(LocalQueueStore.load(defaults: defaults) == nil)
         precondition(defaults.string(forKey: BiliSessdataKey.storageKey) == "private")
+        var legacy = remote
+        legacy["local_fav_subscriptions"] = ["42": ["name": "A"]]
+        legacy["favsync_auto_on"] = true
+        try MusicCloudState.restore(legacy, defaults: defaults)
+        precondition(defaults.object(forKey: "local_fav_subscriptions") == nil)
+        let upgraded = try MusicCloudState.merged(local: remote, remote: legacy, base: legacy)
+        precondition(MusicCloudState.equal(upgraded, remote), "old subscriptions retire without changing saved music")
         try MusicCloudState.restore(remote, defaults: defaults)
         precondition(LocalQueueStore.load(defaults: defaults)?.tracks.first?.continuesVideo == true)
         precondition(LocalTrackVideoStore.pairs(defaults: defaults) == [[video, "Video"]])
@@ -1158,103 +1139,6 @@ struct CorePlaybackTests {
         precondition(visible([0, 3], sort: .recent) == [3, 0])
     }
 
-    /// 211's 曲库字母索引条 (PlaybackState.libraryLetterBucket and friends):
-    /// bucket classification (ASCII letters fold to their uppercase self,
-    /// everything else — CJK, digits, symbols, the ß-trap — lands in "#"),
-    /// first-appearance letter order, the jump anchor's first-row rule, and
-    /// the drag y-mapping's clamped segments.
-    static func libraryIndexChecks() {
-        // Bucket classification: ASCII letters (both cases), and the
-        // non-letter families all fold to "#". Leading whitespace is
-        // skipped, so an indented "a" still buckets A; the empty and
-        // all-whitespace titles collapse to "#" too.
-        precondition(PlaybackState.libraryLetterBucket(for: "alpha") == "A", "lowercase ASCII buckets uppercase")
-        precondition(PlaybackState.libraryLetterBucket(for: "Bravo") == "B", "uppercase ASCII passes through")
-        precondition(PlaybackState.libraryLetterBucket(for: "晴天") == "#", "CJK folds to #")
-        precondition(PlaybackState.libraryLetterBucket(for: "3rd") == "#", "digits fold to #")
-        precondition(PlaybackState.libraryLetterBucket(for: "…ellipses") == "#", "symbols fold to #")
-        precondition(PlaybackState.libraryLetterBucket(for: "ß-sample") == "#", "non-ASCII letters stay in # even though ß uppercases into SS")
-        precondition(PlaybackState.libraryLetterBucket(for: "   indented") == "I", "leading whitespace is skipped")
-        precondition(PlaybackState.libraryLetterBucket(for: "") == "#", "the empty title folds to #")
-        precondition(PlaybackState.libraryLetterBucket(for: " \t\n ") == "#", "all-whitespace titles fold to #")
-
-        // First-appearance order: the bar shows letters in the order the
-        // rows carry them, deduplicated — sorted data yields alphabetical,
-        // unsorted data yields first-seen order.
-        precondition(PlaybackState.libraryIndexLetters(for: ["a1", "b1", "a2", "c1", "b2"]) == ["A", "B", "C"], "first appearance dedupes in row order")
-        precondition(PlaybackState.libraryIndexLetters(for: ["中", "alpha", "3rd"]) == ["#", "A"], "the # bucket takes the order its rows arrive in")
-        precondition(PlaybackState.libraryIndexLetters(for: []) == [], "no titles render no letters")
-
-        // Jump anchors: the first row whose bucket matches wins; a letter
-        // with no rows has no anchor (the bar never renders such a letter,
-        // but a stale tap must not crash).
-        let titles = ["alpha", "bravo", "中歌", "delta", "echo"]
-        precondition(PlaybackState.libraryIndexAnchor(for: "B", titles: titles) == 1, "the anchor is the letter's first row")
-        precondition(PlaybackState.libraryIndexAnchor(for: "#", titles: titles) == 2, "# anchors its own rows")
-        precondition(PlaybackState.libraryIndexAnchor(for: "Z", titles: titles) == nil, "a letterless jump has no anchor")
-        precondition(PlaybackState.libraryIndexAnchor(for: "E", titles: []) == nil, "an empty list anchors nothing")
-
-        // The y-mapping: fixed 16pt letter rows, proportional segments with
-        // clamped ends. y=0 is the first letter; the exact top edge of a
-        // segment selects that following letter; the bar's bottom clamps to
-        // the last letter; out-of-range y clamps rather than crashing.
-        let letters = ["A", "B", "C", "D"]
-        precondition(PlaybackState.libraryIndexLetter(atY: 0, height: 64, letters: letters) == "A", "the bar's top is the first letter")
-        precondition(PlaybackState.libraryIndexLetter(atY: 15, height: 64, letters: letters) == "A", "the first segment reaches y=15")
-        precondition(PlaybackState.libraryIndexLetter(atY: 16, height: 64, letters: letters) == "B", "a segment's top edge selects it")
-        precondition(PlaybackState.libraryIndexLetter(atY: 64, height: 64, letters: letters) == "D", "the bar's bottom clamps to the last letter")
-        precondition(PlaybackState.libraryIndexLetter(atY: -10, height: 64, letters: letters) == "A", "negative y clamps to the top")
-        precondition(PlaybackState.libraryIndexLetter(atY: 500, height: 64, letters: letters) == "D", "overshooting y clamps to the bottom")
-        precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 0, letters: letters) == nil, "a zero-height bar maps nothing")
-        precondition(PlaybackState.libraryIndexLetter(atY: 10, height: 64, letters: []) == nil, "an empty bar maps nothing")
-    }
-
-    /// 218's 收藏夹订阅管理页 (PlaybackState.favSyncRows): the binding
-    /// store lists every fid, the playlist-name set only flags existence,
-    /// and the sync stamp renders in coarse buckets against an injected
-    /// clock — so the pin covers the merge, the sort and the buckets.
-    static func favSyncChecks() {
-        // An empty binding store lists nothing, whatever the playlists hold.
-        precondition(PlaybackState.favSyncRows(bindings: [], playlistNames: ["a"], now: Date(timeIntervalSince1970: 1000)) == [], "an empty binding store lists nothing")
-
-        // A binding whose list vanished still lists — unbinding is the
-        // page's own action, not a data loss; the flag says so.
-        let rows = PlaybackState.favSyncRows(bindings: [("f1", "Gone", Date.distantPast)],
-                                             playlistNames: ["Here"], now: Date(timeIntervalSince1970: 1000))
-        precondition(rows == [PlaybackState.FavSyncRow(fid: "f1", playlistName: "Gone", syncedText: "从未同步", listExists: false)],
-                     "a vanished list keeps its row with the existence flag down")
-
-        // Mixed keys: code-point order by playlist name puts Latin before
-        // CJK; identical names break the tie on the fid.
-        let mixed = PlaybackState.favSyncRows(bindings: [("f3", "晴天", Date.distantPast), ("f1", "Aster", Date.distantPast), ("f9", "Echo", Date.distantPast), ("f4", "Echo", Date.distantPast)],
-                                              playlistNames: ["晴天", "Aster"], now: Date(timeIntervalSince1970: 1000))
-        precondition(mixed.map(\.playlistName) == ["Aster", "Echo", "Echo", "晴天"], "rows sort by name code point, Latin before CJK")
-        precondition(mixed.map(\.fid) == ["f1", "f4", "f9", "f3"], "a name tie falls back to the fid")
-        precondition(mixed[0].listExists && mixed[3].listExists && !mixed[1].listExists, "the existence flag reads the playlist set")
-
-        // The relative buckets against an injected now: never-synced, then
-        // 刚刚 / 分钟 / 小时 / 天, and the month door degrades. Each door is
-        // exclusive from the zero side, so exactly 60s already reads the
-        // next bucket up.
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        func text(_ synced: TimeInterval) -> String {
-            PlaybackState.favSyncRelativeText(now: now, syncedAt: now.addingTimeInterval(-synced))
-        }
-        precondition(PlaybackState.favSyncRelativeText(now: now, syncedAt: .distantPast) == "从未同步", "a never-synced binding reads its own bucket")
-        precondition(text(59.9) == "刚刚", "under a minute reads just now")
-        precondition(text(60) == "1 分钟前", "exactly a minute crosses the door")
-        precondition(text(3599.9) == "59 分钟前", "minutes run up to the hour door")
-        precondition(text(3600) == "1 小时前", "exactly an hour crosses the door")
-        precondition(text(86399.9) == "23 小时前", "hours run up to the day door")
-        precondition(text(86400) == "1 天前", "exactly a day crosses the door")
-        precondition(text(86400 * 29) == "29 天前", "days run up to the month door")
-        precondition(text(86400 * 30) == "很久未同步", "exactly a month degrades to the stale bucket")
-
-        // The entry label: bare when empty, count badge once populated.
-        precondition(PlaybackState.favSyncsTitle(count: 0) == "收藏夹订阅", "an empty page keeps the bare title")
-        precondition(PlaybackState.favSyncsTitle(count: 2) == "收藏夹订阅 · 2", "the title carries the count badge")
-    }
-
     /// 63's 队列去重 pool (PlaybackState.queueDeduplicationPlan): every key
     /// keeps one copy, the playing row keeps its slot, and the removal
     /// rides the 60 funnel — so the pin only covers the index math.
@@ -1289,9 +1173,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.deduplicationToast(count: 3) == "已去重 3 首", "the toast names the removed count")
     }
 
-    /// 收藏夹导入(feat 65): decodeMedias 的 bv 兜底/失效行剔除/total
-    /// 搭载、itemsParams 的指纹族形状、decodeFolderInfo、parseFid 的双
-    /// 形态解析。每条规则单独一组钉,不混组。
     static func biliFavChecks() {
         // decodeMedias: a full row maps bvid/title/author/duration and
         // https-ifies the cover; media_count rides along as total. play is
@@ -1304,7 +1185,14 @@ struct CorePlaybackTests {
         guard let decoded = BiliFav.decodeMedias(full) else {
             preconditionFailure("a well-formed fav payload decodes")
         }
-        precondition(decoded.total == 7, "media_count rides as the total")
+        precondition(decoded.total == 7 && !decoded.hasMore, "a short folder ends on page one")
+        let paged = Data(#"{"code":0,"data":{"info":{"media_count":21},"medias":[null,{"type":2,"bvid":"BV1","duration":90,"title":"一首歌","page":3,"ugc":{"first_cid":12}}]}}"#.utf8)
+        let first = BiliFav.decodeMedias(paged)
+        precondition(first?.hasMore == true && first?.items.count == 1 && first?.items.first?.pageCount == 3)
+        precondition(first?.items.first?.firstCID == 12 && BiliFav.decodeMedias(paged, page: 2)?.hasMore == false)
+        precondition(BiliFav.decodeMedias(Data(#"{"code":-101,"data":{"medias":[]}}"#.utf8)) == nil)
+        precondition(BiliFav.decodeMedias(Data(#"{"data":{"info":{"media_count":0},"medias":null}}"#.utf8))?.hasMore == false)
+        precondition(BiliFav.decodeMedias(Data(#"{"data":{"has_more":false,"info":{"media_count":99},"medias":[{}]}}"#.utf8))?.hasMore == false)
         precondition(decoded.items.count == 1, "one row decodes")
         let item = decoded.items[0].item
         precondition(item.bvid == "BVfull" && item.title == "夜跑" && item.author == "阿强", "row fields map by name")
@@ -1363,21 +1251,6 @@ struct CorePlaybackTests {
         precondition(bareParams.contains("media_id=654321"), "the bare leg keeps the fid")
         precondition(!bareParams.contains("dm_") && !bareParams.contains("x-bili-") && !bareParams.contains("web_location"),
                      "the bare leg strips the whole fingerprint family")
-
-        // decodeFolderInfo: the folder page's title, nil on a missing body.
-        let folder = #"{"code":0,"data":{"id":42,"title":"精选集","media_count":3}}"#.data(using: .utf8)!
-        precondition(BiliFav.decodeFolderInfo(folder) == "精选集", "the folder page carries its title")
-        precondition(BiliFav.decodeFolderInfo(#"{"code":-404}"#.data(using: .utf8)!) == nil, "a bodyless folder page reads nil")
-
-        precondition(BiliFav.parseFid("654321") == "654321", "bare digits are a fid")
-        precondition(BiliFav.parseFid(" https://space.bilibili.com/1/favlist?media_id=654321") == "654321", "the media_id query picks the fid")
-        precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist?mid=987&fid=123&ftype=create") == "123")
-        precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist?mid=987") == nil)
-        precondition(BiliFav.parseFid("  12345 ") == "12345", "whitespace trims before the digit check")
-        precondition(BiliFav.parseFid("fav/654321") == nil, "a path without a query is not a fid")
-        precondition(BiliFav.parseFid("media_id=abc") == nil, "a non-numeric value is not a fid")
-        precondition(BiliFav.parseFid("") == nil, "an empty string is not a fid")
-        precondition(BiliFav.parseFid("https://space.bilibili.com/1/favlist") == nil, "a favlist URL without the query is not a fid")
     }
 
     static func favoriteRequestChecks() async throws {
@@ -1403,6 +1276,11 @@ struct CorePlaybackTests {
         BiliSessdataKey.save("explicit", defaults: defaults)
         let chosen = try await client.favVideo(bvid: "BV1GJ411x7h7", add: true, folderFid: "55", defaults: defaults)
         precondition(chosen == .ok)
+        BiliSessdataKey.save("browse", defaults: defaults)
+        let folders = try await client.fetchFavFolders(defaults: defaults)
+        precondition(folders.map(\.id) == ["66", "77"])
+        let page = try await client.favFolderItems(fid: "66", page: 2, defaults: defaults)
+        precondition(page.items.map(\.item.bvid) == ["BVfav"] && !page.hasMore)
     }
 
     /// 账号收藏夹 picker(feat 111): BiliFavFolderSummary.decode 的宽容
@@ -4669,54 +4547,8 @@ struct CorePlaybackTests {
                      "the single-count echo keeps the count shape without a title form")
     }
 
-    /// 收藏夹退订撤销（feat 313, 251/303/307/308/309/310/311/312 撤销族第
-    /// 九成员）：退订是单绑定级联 (fid→歌单名), 门退化为绑定快照非空——退
-    /// 订了空表 = 无可撤销。恢复 = record 重绑原语义: fid+歌单名原样写回并
-    /// 盖 now 戳, 下轮按正常间隔重拉。绑定缺席的 confirm 无物可撤销。
-    static func favUnsubscribeUndoChecks() {
-        let suite = "coretest.favunsubscribeundo.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        // The gate snapshot: confirm consumes the pending gate, then the
-        // undo model captures the live binding before removing it.
-        LocalFavSubStore.record(fid: "fidA", playlistName: "慶歌單", defaults: defaults)
-        let before = Date().timeIntervalSince1970
-        precondition(LocalFavSubStore.all(defaults: defaults) == [LocalFavSubStore.Binding(fid: "fidA", playlistName: "慶歌單", syncedAt: LocalFavSubStore.all(defaults: defaults).first!.syncedAt)],
-                     "the seeded binding reads back whole")
-        let binding = LocalFavSubStore.all(defaults: defaults).first { $0.fid == "fidA" }
-        precondition(binding != nil, "a live binding offers an undo snapshot")
-
-        // Unsubscribe removes the row; the snapshot outlives it.
-        LocalFavSubStore.remove("fidA", defaults: defaults)
-        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty,
-                     "the unsubscribe leaves no live binding")
-        precondition(binding != nil, "the snapshot outlives the removed row")
-
-        // Undo = rebind via record's own semantics: fid + name come back
-        // whole with a fresh now stamp (sync cadence restarts).
-        LocalFavSubStore.record(fid: binding!.fid, playlistName: binding!.playlistName, defaults: defaults)
-        let restored = LocalFavSubStore.all(defaults: defaults)
-        precondition(restored.count == 1 && restored[0].fid == "fidA" && restored[0].playlistName == "慶歌單",
-                     "the undo restores the binding whole")
-        precondition(restored[0].syncedAt.timeIntervalSince1970 >= before,
-                     "the restored binding carries a fresh sync stamp")
-
-        // A blank fid rebind stays inert (record's guard holds for undo too).
-        LocalFavSubStore.remove("fidA", defaults: defaults)
-        LocalFavSubStore.record(fid: "", playlistName: "慶歌單", defaults: defaults)
-        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty,
-                     "an empty-fid rebind is inert, no zombie binding")
-
-        // Copy pinned.
-        precondition(PlaybackState.favUnsubscribeUndoMessage(name: "夜跑歌单") == "已取消订阅「夜跑歌单」的收藏夹同步",
-                     "the pill copy stays pinned")
-    }
-
-    /// 歌单删除撤销（feat 308, 251/303/307 撤销族第四成员）：快照五面
-    /// 全捕（行/钉/收藏订阅绑定/分组/描述）外加页序座次；重建守卫把窗口
+    /// 歌单删除撤销（feat 308, 251/303/307 撤销族第四成员）：快照四面
+    /// 全捕（行/钉/分组/描述）外加页序座次；重建守卫把窗口
     /// 内同名新建的歌单挡在旧快照外；空歌单也值得撤销（名字本身是数据）。
     static func playlistDeleteUndoChecks() {
         let suite = "coretest.playlistdeleteundo.\(UUID().uuidString)"
@@ -4730,7 +4562,6 @@ struct CorePlaybackTests {
         precondition(LocalPlaylistStore.append(bvids: ["b0", "b1", "b2"], name: "慶歌單", defaults: defaults) == 3,
                      "the seeded list takes all three rows")
         precondition(PinnedPlaylistStore.toggle("慶歌單", defaults: defaults) == true, "the seed pins the list")
-        LocalFavSubStore.record(fid: "fid123", playlistName: "慶歌單", defaults: defaults)
         LocalPlaylistGroupStore.assign("慶歌單", to: "夜聽", defaults: defaults)
         LocalPlaylistDescriptionStore.record("我的夜聽清單", for: "慶歌單", defaults: defaults)
 
@@ -4740,7 +4571,7 @@ struct CorePlaybackTests {
                      "an unknown list snapshots to nothing")
         let snap = LocalPlaylistStore.deleteSnapshot("慶歌單", pageOrder: ["A", "慶歌單", "B"], defaults: defaults)
         precondition(snap?.name == "慶歌單" && snap?.rows == ["b0", "b1", "b2"] && snap?.pinned == true
-                     && snap?.favSubFid == "fid123" && snap?.group == "夜聽" && snap?.description == "我的夜聽清單"
+                     && snap?.group == "夜聽" && snap?.description == "我的夜聽清單"
                      && snap?.pageOrderIndex == 1,
                      "the capture pins every face of the doomed list: \(String(describing: snap))")
 
@@ -4748,14 +4579,12 @@ struct CorePlaybackTests {
         LocalPlaylistStore.delete("慶歌單", defaults: defaults)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).isEmpty, "the delete empties the list table")
         precondition(PinnedPlaylistStore.isPinned("慶歌單", defaults: defaults) == false, "the delete unpins")
-        precondition(LocalFavSubStore.binding(for: "慶歌單", defaults: defaults) == nil, "the delete drops the binding")
         precondition(LocalPlaylistGroupStore.group(for: "慶歌單", defaults: defaults) == nil, "the delete unassigns the group")
         precondition(LocalPlaylistDescriptionStore.text(for: "慶歌單", defaults: defaults).isEmpty, "the delete drops the description")
         precondition(LocalPlaylistStore.restore(snapshot: snap!, defaults: defaults) == true, "the undo restores a deleted list")
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first?.bvids == ["b0", "b1", "b2"],
                      "the undo puts the rows back in order")
         precondition(PinnedPlaylistStore.isPinned("慶歌單", defaults: defaults) == true, "the undo re-pins")
-        precondition(LocalFavSubStore.all(defaults: defaults).first?.fid == "fid123", "the undo re-points the binding")
         precondition(LocalPlaylistGroupStore.group(for: "慶歌單", defaults: defaults) == "夜聽", "the undo re-assigns the group")
         precondition(LocalPlaylistDescriptionStore.text(for: "慶歌單", defaults: defaults) == "我的夜聽清單", "the undo restores the description")
 
@@ -4775,7 +4604,7 @@ struct CorePlaybackTests {
         // An empty list is undoable too: the name itself is the data.
         LocalPlaylistStore.create("空歌單", defaults: defaults)
         let snapEmpty = LocalPlaylistStore.deleteSnapshot("空歌單", pageOrder: [], defaults: defaults)
-        precondition(snapEmpty?.rows == [] && snapEmpty?.pinned == false && snapEmpty?.favSubFid == nil
+        precondition(snapEmpty?.rows == [] && snapEmpty?.pinned == false
                      && snapEmpty?.group == nil && snapEmpty?.description == nil,
                      "an empty list snapshots nil faces: \(String(describing: snapEmpty))")
         LocalPlaylistStore.delete("空歌單", defaults: defaults)
@@ -6604,88 +6433,6 @@ struct CorePlaybackTests {
         precondition(PlaybackState.playlistM3U(name: "夜跑", rows: negative).contains("#EXTINF:-1,"), "a negative duration counts as unknown too")
         let flat = [(title: "上\n篇", artist: "A\nB", duration: 60.0, url: "https://www.bilibili.com/video/BV5")]
         precondition(PlaybackState.playlistM3U(name: "夜跑", rows: flat).contains("#EXTINF:60,A B - 上 篇\n"), "a newline inside a name flattens to a space")
-    }
-
-    /// Fav subscription sync (feat 76): the store round-trips bindings in
-    /// an isolated defaults suite (record, re-point, remove, defensive
-    /// read), and the list cascades keep a deleted list from pulling
-    /// pages while a renamed list keeps its binding under the new name.
-    static func favSubStoreChecks() {
-        let suite = "coretest.favsub.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty, "a fresh store holds no bindings")
-        precondition(!LocalFavSubStore.isSubscribed("BV1FavSub", defaults: defaults))
-        precondition(LocalFavSubStore.binding(for: "夜跑", defaults: defaults) == nil)
-
-        LocalFavSubStore.record(fid: "", playlistName: "夜跑", defaults: defaults)
-        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty, "a blank fid is inert")
-        LocalFavSubStore.record(fid: "9", playlistName: "  ", defaults: defaults)
-        precondition(LocalFavSubStore.all(defaults: defaults).isEmpty, "a blank name is inert")
-
-        LocalFavSubStore.record(fid: "9", playlistName: "夜跑", defaults: defaults)
-        let first = LocalFavSubStore.binding(for: "夜跑", defaults: defaults)
-        precondition(first?.fid == "9")
-        precondition(first!.syncedAt > Date(timeIntervalSinceNow: -5), "recording stamps a fresh sync time")
-        precondition(LocalFavSubStore.isSubscribed("9", defaults: defaults))
-
-        // Re-pointing the same fid moves the binding to the new list name;
-        // the old name no longer resolves.
-        LocalFavSubStore.record(fid: "9", playlistName: "夜跑 2", defaults: defaults)
-        precondition(LocalFavSubStore.binding(for: "夜跑", defaults: defaults) == nil)
-        precondition(LocalFavSubStore.binding(for: "夜跑 2", defaults: defaults)?.fid == "9")
-
-        LocalFavSubStore.record(fid: "3", playlistName: "晨跑", defaults: defaults)
-        precondition(LocalFavSubStore.all(defaults: defaults).map(\.fid) == ["3", "9"], "bindings list fid-ascending regardless of insert order")
-
-        // The defensive read drops an entry another version may have
-        // written without a usable name.
-        var raw = defaults.object(forKey: LocalFavSubStore.storageKey) as? [String: Any] ?? [:]
-        raw["7"] = ["synced": 1_000.0]
-        defaults.set(raw, forKey: LocalFavSubStore.storageKey)
-        precondition(LocalFavSubStore.all(defaults: defaults).map(\.fid) == ["3", "9"], "a nameless entry drops out instead of sinking the rest")
-        precondition(LocalFavSubStore.isSubscribed("9", defaults: defaults))
-
-        LocalFavSubStore.remove("7", defaults: defaults)
-        precondition(LocalFavSubStore.all(defaults: defaults).map(\.fid) == ["3", "9"], "removing an absent fid is a no-op")
-        LocalFavSubStore.remove("9", defaults: defaults)
-        precondition(LocalFavSubStore.binding(for: "夜跑 2", defaults: defaults) == nil, "the removed binding is gone")
-        precondition(LocalFavSubStore.binding(for: "晨跑", defaults: defaults) != nil, "the other binding stays independent")
-
-        // List cascades: delete drops the binding, rename moves it.
-        let cascadeSuite = "coretest.favsubcascade.\(UUID().uuidString)"
-        guard let lists = UserDefaults(suiteName: cascadeSuite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { lists.removePersistentDomain(forName: cascadeSuite) }
-        LocalPlaylistStore.create("夜跑", defaults: lists)
-        LocalPlaylistStore.append(bvids: ["BV1", "BV2"], name: "夜跑", defaults: lists)
-        LocalFavSubStore.record(fid: "9", playlistName: "夜跑", defaults: lists)
-        LocalPlaylistStore.delete("夜跑", defaults: lists)
-        precondition(!LocalFavSubStore.isSubscribed("9", defaults: lists), "a deleted list cannot keep pulling pages")
-
-        LocalPlaylistStore.create("晨跑", defaults: lists)
-        LocalPlaylistStore.append(bvids: ["BV3"], name: "晨跑", defaults: lists)
-        LocalFavSubStore.record(fid: "3", playlistName: "晨跑", defaults: lists)
-        LocalPlaylistStore.rename(from: "晨跑", to: "晝跑", defaults: lists)
-        precondition(LocalFavSubStore.binding(for: "晝跑", defaults: lists)?.fid == "3", "a rename moves the binding to the new name")
-        precondition(LocalFavSubStore.binding(for: "晨跑", defaults: lists) == nil)
-    }
-
-    static func favSyncPlanChecks() {
-        func video(_ bvid: String, count: Int = 1) -> BiliFav.Video {
-            let item = BiliSearchItem(bvid: bvid, title: bvid, author: "a", durationSeconds: 60, pic: nil, play: 1)
-            return BiliFav.Video(item: item, pageCount: count, firstCID: nil)
-        }
-        let folder = [video("BV1"), video("BV2", count: 2), video("BV1"), video("BV3")]
-        let existing = ["BV1#cid=1", "BV2#cid=2"]
-        precondition(BiliFav.pendingVideos(folder, existing: existing).map(\.item.bvid) == ["BV3"])
-        precondition(BiliFav.pendingVideos(folder, existing: []).map(\.item.bvid) == ["BV1", "BV2", "BV3"])
-        let full = existing + ["BV2#cid=4", "BV3#cid=3"]
-        precondition(BiliFav.pendingVideos(folder, existing: full).isEmpty)
-        precondition(BiliFav.pendingVideos([], existing: existing).isEmpty)
     }
 
     /// m3u import (PlaybackState.bvid(fromURL:)/m3uTrackKeys/m3uPlaylistName):
@@ -9127,7 +8874,12 @@ private final class FavoriteRequestFixture: URLProtocol {
             precondition(!cookie.contains("SESSDATA=explicit"))
             body = cookie.contains("SESSDATA=expired") ? #"{"code":-101}"# : #"{"code":0,"data":{"isLogin":true,"mid":"42"}}"#
         case "/x/v3/fav/folder/created/list-all":
-            precondition(url.query?.contains("up_mid=42") == true && url.query?.contains("rid=80433022") == true)
+            precondition(url.query?.contains("up_mid=42") == true)
+            if cookie.contains("SESSDATA=browse") {
+                precondition(url.query?.contains("rid=") == false)
+            } else {
+                precondition(url.query?.contains("rid=80433022") == true)
+            }
             body = #"{"code":0,"data":null}"#
         case "/x/v3/fav/folder/created/list":
             if cookie.contains("SESSDATA=empty") {
@@ -9139,6 +8891,10 @@ private final class FavoriteRequestFixture: URLProtocol {
             } else {
                 body = #"{"code":0,"data":{"list":[{"id":66,"title":"自建"}],"has_more":true}}"#
             }
+        case "/x/v3/fav/resource/list":
+            precondition(request.httpMethod == "GET" && cookie.contains("SESSDATA=browse"))
+            precondition(url.query?.contains("media_id=66") == true && url.query?.contains("pn=2") == true)
+            body = #"{"code":0,"data":{"has_more":false,"medias":[{"bvid":"BVfav","type":2,"title":"收藏视频","duration":180}]}}"#
         case "/x/v3/fav/resource/deal":
             precondition(request.httpMethod == "POST")
             precondition(cookie.contains("SESSDATA=paged") || cookie.contains("SESSDATA=explicit"))

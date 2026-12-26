@@ -336,7 +336,7 @@ struct SavedTracksPage: View {
             }
             .overlay {
                 if entries.isEmpty {
-                    ContentUnavailableView("还没有喜欢的歌曲", systemImage: "heart")
+                    ContentUnavailableView("还没有点赞的歌曲", systemImage: "heart")
                 } else if !term.isEmpty && matches.isEmpty {
                     ContentUnavailableView.search(text: term)
                 }
@@ -345,8 +345,8 @@ struct SavedTracksPage: View {
             .onDisappear { videoLookup.cancel() }
             .onChange(of: query) { videoLookup.cancel() }
             .onChange(of: isSelecting) { videoLookup.cancel() }
-            .searchable(text: $query, prompt: "搜索喜欢的歌曲")
-            .navigationTitle("喜欢的歌曲")
+            .searchable(text: $query, prompt: "搜索点赞的歌曲")
+            .navigationTitle("点赞")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
                 if isSelecting {
@@ -454,7 +454,7 @@ struct SavedTracksPage: View {
         let checked = $selection.membership(of: bvid)
         return CollectionTrackRow(lookup: videoLookup, item: item, track: track, isCurrent: current,
                                   selection: isSelecting ? checked : nil,
-                                  removeTitle: "从喜欢的歌曲移出", removeIcon: "heart.slash", play: {
+                                  removeTitle: "取消点赞", removeIcon: "heart.slash", play: {
             if let start = tracks.firstIndex(where: { $0.bvid == bvid }) {
                 await player.selectListRow(at: start, in: tracks, origin: "喜欢的歌曲")
             } else {
@@ -589,87 +589,10 @@ private struct CollectionTrackRow: View {
     }
 }
 
-struct FavImportPage: View {
-    @Environment(MusicPlayerModel.self) private var player
-    @Environment(\.dismiss) private var dismiss
-    @State private var input = ""
-    @State private var outcome: String?
-    @State private var showsFolders = false
-    @FocusState private var editing: Bool
-
-    var body: some View {
-        let busy = player.favImportStatus != nil
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("收藏夹链接或 fid", text: $input)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .focused($editing)
-                    Button {
-                        editing = false
-                        showsFolders = true
-                    } label: {
-                        Label("从账号收藏夹选择", systemImage: "folder.badge.person.crop")
-                    }
-                } footer: {
-                    Text("绑定后，收藏夹里的歌曲会保存到同名歌单。每个视频只加入一次，新增内容会自动同步。")
-                }
-                .disabled(busy)
-
-                Section {
-                    Button {
-                        editing = false
-                        guard let fid = BiliFav.parseFid(input) else {
-                            outcome = "请粘贴包含 fid 或 media_id 的收藏夹链接，或直接输入收藏夹编号"
-                            return
-                        }
-                        outcome = nil
-                        Task {
-                            let result = await player.importBiliFavorites(fid: fid)
-                            outcome = result ?? "未能读取歌曲，请检查网络和收藏夹访问权限"
-                        }
-                    } label: {
-                        if let status = player.favImportStatus {
-                            HStack {
-                                ProgressView()
-                                Text(status)
-                            }
-                        } else {
-                            Label("绑定", systemImage: "square.and.arrow.down")
-                        }
-                    }
-                    .disabled(busy || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if let outcome {
-                        Text(outcome).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .onChange(of: input) { _, _ in outcome = nil }
-            .navigationTitle("绑定收藏夹")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-            .sheet(isPresented: $showsFolders) {
-                FavFolderPickerSheet(title: "选择收藏夹", icon: "chevron.right") { folder in
-                    input = folder.id
-                }
-            }
-            #if DEBUG
-            .onChange(of: player.harnessFavPickerPresented) { _, visible in showsFolders = visible }
-            #endif
-        }
-    }
-}
-
-struct FavFolderPickerSheet: View {
+/// 曲库中浏览收藏夹，播放器中选择收藏的目标文件夹。
+struct FavFoldersPage: View {
     let title: String
-    let icon: String
-    let onPick: (BiliFavFolderSummary) -> Void
+    var onPick: ((BiliFavFolderSummary) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     #if DEBUG
     @Environment(MusicPlayerModel.self) private var player
@@ -701,20 +624,18 @@ struct FavFolderPickerSheet: View {
                         Text("没有自建收藏夹").foregroundStyle(.secondary)
                     }
                     ForEach(folders) { folder in
-                        Button { select(folder) } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(folder.title)
-                                    Text("\(folder.mediaCount) 个视频")
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: icon).font(.footnote).foregroundStyle(.tertiary)
+                        if onPick != nil {
+                            Button { select(folder) } label: {
+                                folderLabel(folder)
                             }
-                            .contentShape(Rectangle())
+                            .foregroundStyle(.primary)
+                        } else {
+                            NavigationLink {
+                                FavoriteVideosPage(folder: folder)
+                            } label: {
+                                folderLabel(folder)
+                            }
                         }
-                        .foregroundStyle(.primary)
                     }
                 }
             }
@@ -722,7 +643,7 @@ struct FavFolderPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(onPick == nil ? "完成" : "取消") { dismiss() }
                 }
             }
             .task(id: attempt) { await load() }
@@ -737,7 +658,21 @@ struct FavFolderPickerSheet: View {
         }
     }
 
+    private func folderLabel(_ folder: BiliFavFolderSummary) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "folder.fill").foregroundStyle(.orange)
+            Text(folder.title)
+            Spacer()
+            Text("\(folder.mediaCount) 个视频")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
     private func select(_ folder: BiliFavFolderSummary) {
+        guard let onPick else { return }
         onPick(folder)
         dismiss()
     }
@@ -757,6 +692,58 @@ struct FavFolderPickerSheet: View {
             phase = .needLogin
         } catch {
             if !Task.isCancelled { phase = .failed }
+        }
+    }
+}
+
+private struct FavoriteVideosPage: View {
+    @Environment(MusicPlayerModel.self) private var player
+    let folder: BiliFavFolderSummary
+    @State private var videos: [BiliFav.Video] = []
+    @State private var nextPage: Int? = 1
+    @State private var failed = false
+    @State private var needsLogin = false
+    @State private var lookup = VideoLookup()
+    @State private var pageDetail: PagesSheetData?
+
+    var body: some View {
+        List {
+            ForEach(videos, id: \.item.bvid) { video in
+                RemoteTrackRow(item: video.item, cid: video.firstCID, showsPlayCount: false,
+                               showsMenu: true, partCount: video.pageCount, onCurrentTap: lookup.cancel,
+                               videoAction: { action in
+                    await lookup.resolve(video.item, using: player, action: action,
+                                         fallbackCID: video.firstCID) { pageDetail = $0 }
+                })
+            }
+            if needsLogin {
+                Text("请重新扫码登录 B 站")
+            } else if failed {
+                Button("加载失败，点按重试") { failed = false }
+            } else if let page = nextPage {
+                ProgressView("正在加载收藏…")
+                    .task(id: page) { await load(page: page) }
+            } else if videos.isEmpty {
+                ContentUnavailableView("暂无可播放的收藏", systemImage: "star")
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(folder.title)
+        .navigationDestination(item: $pageDetail) { PagesDetailView(sheet: $0) }
+        .onDisappear { lookup.cancel() }
+    }
+
+    private func load(page: Int) async {
+        do {
+            let result = try await BiliDirectClient.shared.favFolderItems(fid: folder.id, page: page)
+            guard !Task.isCancelled, nextPage == page else { return }
+            var seen = Set(videos.map(\.item.bvid))
+            videos.append(contentsOf: result.items.filter { seen.insert($0.item.bvid).inserted })
+            nextPage = result.hasMore ? page + 1 : nil
+        } catch BiliDirectError.needLogin {
+            needsLogin = true
+        } catch {
+            if !Task.isCancelled { failed = true }
         }
     }
 }

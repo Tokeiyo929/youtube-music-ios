@@ -8,7 +8,7 @@ enum MusicCloudState {
         "local_liked_synced", "song_match_history", "local_bilibili_fav_bvids",
         "local_playlist_covers", "local_playlist_sort_keys", "local_playlists",
         "local_playlist_pins", "local_playlist_groups", "local_playlist_descriptions",
-        "local_fav_subscriptions", "local_video_quality_qn", "local_cache_quota_mb",
+        "local_video_quality_qn", "local_cache_quota_mb",
         "local_audio_quality_id", "local_subtitle_lan", "local_download_quality_id",
         "local_cellular_quality_id", "local_repeat_mode", "local_shuffle_on",
         "local_volume", "local_volume_muted", "local_precache_wifi_only",
@@ -22,12 +22,14 @@ enum MusicCloudState {
         "local_radio_seed_title", "local_lyrics_translation_on", "loudness_normalization_on",
         "loudness_target_lufs", "skip_silence_on", "route_resume_auto_play",
         "network_resume_auto_play", "haptics_on", "download_notify_on",
-        "historyBucket", "collapsedPlaylistGroups", "favsync_auto_on",
+        "historyBucket", "collapsedPlaylistGroups",
         "playlistGroupOrder", "playlistPageOrder", "playlistViewModeIsGrid",
         "subtitle_cc_on", "video_gravity",
         "local_loudness_lufs", "local_silence_windows", "local_lyrics_text", "local_lyrics_payload"
     ]
     static let fields = keys.union(["library", "cover_images"])
+    // 旧版快照可读。合并和恢复都只消费现用字段，不重新启用订阅。
+    private static let readableFields = fields.union(["local_fav_subscriptions", "favsync_auto_on"])
     enum Failure: Error { case invalid, stale, identity, unavailable, size, unauthorized }
 
     static func data(_ value: Any) throws -> Data {
@@ -76,7 +78,7 @@ enum MusicCloudState {
 
     static func restore(_ state: Object, defaults: UserDefaults = .standard,
                         caches: URL = .cachesDirectory) throws {
-        guard Set(state.keys).isSubset(of: fields) else { throw Failure.invalid }
+        guard Set(state.keys).isSubset(of: readableFields) else { throw Failure.invalid }
         var values = state
         if var queue = values[LocalQueueStore.snapshotKey] as? Object {
             guard let rows = queue["tracks"] else { throw Failure.invalid }
@@ -125,7 +127,7 @@ enum MusicCloudState {
     /// Compare with the last acknowledged state, including deletions. On first use union the
     /// two libraries and playlists. A remote-only edit (including a manual Neon edit) wins.
     static func merged(local: Object, remote: Object, base: Object) throws -> Object {
-        guard Set(remote.keys).isSubset(of: fields) else { throw Failure.invalid }
+        guard Set(remote.keys).isSubset(of: readableFields) else { throw Failure.invalid }
         if !remote.isEmpty { _ = try tracks(in: remote) }
         var result = Object()
         for key in fields {

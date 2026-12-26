@@ -1,245 +1,38 @@
 import SwiftUI
 
 struct LibraryView: View {
-    @Environment(PlaylistPicker.self) private var picker
     @Environment(MusicPlayerModel.self) private var player
-    @State private var query = ""
-    @State private var likedOnly = false
-    @State private var downloadedOnly = false
-    @State private var sort: PlaybackState.LibrarySort = .title
-    @State private var isSelecting = false
-    @State private var selection: Set<String> = []
 
     var body: some View {
-        let visible = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
-                                                   downloadedOnly: downloadedOnly, sort: sort)
-        let tracks = visible.compactMap { downloadedOnly ? player.downloadedSong(at: $0) : player.libraryTracks[$0] }
-        let showsIndex = sort == .title && query.isEmpty && !isSelecting && tracks.count > 1
-        let displayTitles = showsIndex ? tracks.map(\.title) : []
-        let letters = PlaybackState.libraryIndexLetters(for: displayTitles)
-        let visibleIDs = isSelecting ? Set(tracks.map(\.bvid)) : []
-        let checked = selection.intersection(visibleIDs)
         NavigationStack {
-            ScrollViewReader { proxy in
             List {
-                if !isSelecting && query.isEmpty {
-                    collectionLinks
-                }
-                Section {
-                    if tracks.isEmpty {
-                        ContentUnavailableView("没有符合条件的歌曲", systemImage: "music.note")
-                    }
-                    ForEach(tracks, id: \.bvid) { track in
-                        SelectableTrackRow(track: track, tracks: tracks, selection: $selection,
-                                           isSelecting: isSelecting) {
-                            isSelecting = true
-                        }
-                        .padding(.trailing, letters.isEmpty ? 0 : 12)
-                    }
-                } header: {
-                    // feat 256: multiselect controls left the section
-                    // header for the bottom action bar, so the normal
-                    // face keeps this header to itself.
-                    if !isSelecting {
-                        songControls(tracks: tracks)
-                    }
-                }
+                entry("收藏", icon: "star.fill", color: .orange, sheet: .favorites)
+                entry("点赞", icon: "hand.thumbsup.fill", color: .pink, sheet: .liked)
+                entry("历史", icon: "clock.fill", color: .blue, sheet: .history)
+                entry("统计", icon: "chart.bar.fill", color: .purple, sheet: .stats)
+                entry("缓存", icon: "arrow.down.circle.fill", color: .teal, sheet: .cache)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .searchable(text: $query, prompt: "搜索曲库")
-            // feat 256: the multiselect bottom action bar (HistoryPage's
-            // bar) — batch controls stay pinned while the list scrolls.
-            .safeAreaInset(edge: .bottom) {
-                if isSelecting {
-                    TrackSelectionBar(tracks: tracks, visibleIDs: visibleIDs, selection: $selection,
-                                      origin: nil, onFinish: exitSelection) { chosen in
-                        librarySelectionActions(chosen)
-                    }
-                }
-            }
-            .navigationTitle(isSelecting ? "已选 \(checked.count) 首" : "曲库")
+            .navigationTitle("曲库")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if isSelecting {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("完成") { exitSelection() }
-                    }
-                }
-            }
-            .onChange(of: visibleIDs) { _, ids in
-                if isSelecting { selection.formIntersection(ids) }
-            }
-            .onAppear {
-                #if DEBUG
-                if player.harnessLibrarySelectDrill && !isSelecting {
-                    selection = Set(tracks.prefix(2).map(\.bvid))
-                    isSelecting = true
-                }
-                player.harnessLibraryIndexLettersOut = letters.joined()
-                #endif
-                Task { _ = await player.syncFavSubscriptions() }
-            }
-            // feat 211: the trailing letter rail. Letters are ASCII-only
-            // (bucket function guarantees it), colors absolute — the
-            // sheet-chrome lesson keeps the rail readable in dark mode.
-            .overlay(alignment: .trailing) {
-                if !letters.isEmpty {
-                    LibraryIndexBar(letters: letters) { letter in
-                        jumpWith(proxy: proxy, letter: letter, titles: displayTitles, tracks: tracks)
-                    }
-                }
-            }
-            #if DEBUG
-            // Smoke 211-library-index: the probe can't tap the rail, so it
-            // fires a jump letter through the model (201 move-fire 同构);
-            // the view consumes it through the same jump path a real tap
-            // takes and reports the landed title back.
-            .onChange(of: player.harnessLibraryIndexFire) { _, letter in
-                guard !letter.isEmpty else { return }
-                player.harnessLibraryIndexFire = ""
-                jumpWith(proxy: proxy, letter: letter, titles: displayTitles, tracks: tracks)
-            }
-            .onChange(of: letters) { _, current in
-                player.harnessLibraryIndexLettersOut = current.joined()
-            }
-            // feat 255 fire pair: the harness can't force a Menu open, so
-            // the probe arms the flag on the 60 drill's frozen selection
-            // and this consumer runs the batch like through the same
-            // only-add path the 点赞 button takes (245 同门).
-            .onChange(of: player.harnessLibraryLikeFire) { _, fire in
-                if fire, isSelecting {
-                    player.likeTrackRows(tracks.filter { checked.contains($0.bvid) })
-                    player.harnessLibraryLikeFire = false
-                }
-            }
-            .onChange(of: player.harnessLibDlFire) { _, fire in
-                // 223 火种同门: 「on」/「off」置 downloadedOnly 本地旗(曲库
-                // 菜单「已下载」Toggle 同一状态位),再按当前筛选重算可见行数
-                // 写 Out=行数。Fired 回显后同刻清空防重复。
-                guard fire == "on" || fire == "off" else { return }
-                downloadedOnly = fire == "on"
-                let count = player.visibleLibraryIndices(query: query, likedOnly: likedOnly,
-                                                         downloadedOnly: downloadedOnly, sort: sort).count
-                player.harnessLibDlOut = String(count)
-                player.harnessLibDlFired = fire
-                player.harnessLibDlFire = ""
-            }
-            #endif
-            }
         }
     }
 
-    /// feat 211: scrolls the list to `letter`'s first row and reports the
-    /// landed title back to the smoke harness (the probe can't observe the
-    /// scroll offset, so the landed row title is the jump's evidence).
-    private func jumpWith(proxy: ScrollViewProxy, letter: String,
-                          titles: [String], tracks: [DemoTrack]) {
-        guard let anchor = PlaybackState.libraryIndexAnchor(for: letter, titles: titles),
-              tracks.indices.contains(anchor) else { return }
-        #if DEBUG
-        player.harnessLibraryIndexJumpedTo = titles[anchor]
-        #endif
-        withAnimation { proxy.scrollTo(tracks[anchor].bvid, anchor: .top) }
-    }
-
-    private var collectionLinks: some View {
-        Section {
-            HStack {
-                Button { player.presentedSheet = .cache } label: { Label("缓存", systemImage: "arrow.down.circle") }
+    private func entry(_ title: String, icon: String, color: Color, sheet: PlayerSheet) -> some View {
+        Button { player.presentedSheet = sheet } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .foregroundStyle(color)
+                    .frame(width: 24)
+                Text(title)
                 Spacer()
-                Button { player.presentedSheet = .stats } label: { Label("统计", systemImage: "chart.bar") }
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .labelStyle(.titleOnly)
-            .buttonStyle(.borderless)
             .frame(minHeight: 44)
-
-            NavigationLink {
-                PlaylistsView()
-            } label: {
-                Label("歌单", systemImage: "music.note.list")
-            }
-            Button {
-                player.presentedSheet = .history
-            } label: {
-                Label("播放历史", systemImage: "clock.arrow.circlepath")
-            }
-            Button {
-                player.presentedSheet = .liked
-            } label: {
-                Label(player.likedBvids.isEmpty ? "喜欢的歌曲" : "喜欢的歌曲 · \(player.likedBvids.count)",
-                      systemImage: "heart")
-            }
-            Button {
-                player.presentedSheet = .favoritesImport
-            } label: {
-                Label("绑定收藏夹", systemImage: "square.and.arrow.down")
-            }
-            // feat 218 收藏夹订阅同步管理页: 绑定 store 的列举面,标题同
-            // 源。绑定无模型镜像(菜单行直读 store,行轻)。
-            Button {
-                player.presentedSheet = .favSyncs
-            } label: {
-                Label(PlaybackState.favSyncsTitle(count: LocalFavSubStore.all().count),
-                      systemImage: "arrow.triangle.2.circlepath")
-            }
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(Color.primary)
-    }
-
-    private func songControls(tracks: [DemoTrack]) -> some View {
-        HStack {
-            Menu {
-                Picker("排序", selection: $sort) {
-                    ForEach(PlaybackState.LibrarySort.allCases, id: \.self) { candidate in
-                        Text(candidate.label).tag(candidate)
-                    }
-                }
-                Toggle("仅点赞", isOn: $likedOnly)
-                Toggle("已下载", isOn: $downloadedOnly)
-            } label: {
-                Label(sort.label, systemImage: likedOnly || downloadedOnly
-                      ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                    .frame(minHeight: 44)
-            }
-            .accessibilityLabel("排序和筛选，\(sort.label)")
-            Spacer()
-            Button {
-                Task { await player.playTracks(tracks, shuffle: true, keepCurrentItem: true) }
-            } label: {
-                Label("随机播放", systemImage: "shuffle")
-                    .labelStyle(.iconOnly)
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("随机播放当前列表")
-            .disabled(tracks.isEmpty)
-        }
-        .buttonStyle(.borderless)
-    }
-
-    @ViewBuilder
-    private func librarySelectionActions(_ chosen: [DemoTrack]) -> some View {
-        Button {
-            player.downloadTracks(chosen)
-        } label: {
-            Label("下载", systemImage: "arrow.down.circle")
-        }
-        Button {
-            picker.present(.add(chosen, onFinish: exitSelection))
-        } label: {
-            Label("加入歌单", systemImage: "music.note.list")
-        }
-        Button(role: .destructive) {
-            player.removeLibraryTracksFromQueue(chosen)
-            exitSelection()
-        } label: {
-            Label("移出队列", systemImage: "trash")
-        }
-    }
-
-    private func exitSelection() {
-        isSelecting = false
-        selection.removeAll()
+        .buttonStyle(.plain)
     }
 }
 
@@ -263,163 +56,5 @@ struct LibrarySortPill: View {
                                 : AnyShapeStyle(.quaternary),
                             in: Capsule())
         }
-    }
-}
-
-/// feat 218 收藏夹订阅同步管理页：绑定 store 的列举面。此前订阅绑定
-/// 唯一出口在歌单菜单（取消订阅行），绑定本身（哪个 fid、多久没同步）
-/// 没有列举面——本页把列举与取消订阅（行侧滑挂 301 pending 闸，真路径
-/// removeFavSubscription 由确认键消费）变成随时可及的动作；歌单菜单的
-/// 取消订阅行同闸（306 归族）。行面 = 歌单名 + 相对同步时间小字，消失
-/// 的歌单仍列出（flag 提示）。
-struct FavSyncsPage: View {
-    @Environment(MusicPlayerModel.self) private var player
-
-    private var rows: [PlaybackState.FavSyncRow] {
-        PlaybackState.favSyncRows(bindings: LocalFavSubStore.all().map { ($0.fid, $0.playlistName, $0.syncedAt) },
-                                  playlistNames: player.playlists.map(\.name),
-                                  now: Date())
-    }
-
-    private var rowsOut: String {
-        rows.map { "\($0.playlistName):\($0.syncedText):\($0.listExists ? 1 : 0)" }.joined(separator: "|")
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(rows, id: \.fid) { row in
-                    HStack {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading) {
-                            Text(row.playlistName)
-                            Text(row.listExists ? row.syncedText : "\(row.syncedText) · 歌单已消失")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            // feat 301 退订挂闸: 侧滑只挂起闸, 真退订在确认
-                            // 键触发 (284 范式——同族删歌单/删分组早已挂闸,
-                            // 级联瓦解的退订摩擦必须≥它们)。
-                            player.beginFavUnsubscribe(fid: row.fid, playlistName: row.playlistName)
-                        } label: {
-                            Label("取消订阅", systemImage: "xmark.circle")
-                        }
-                    }
-                }
-            }
-            .overlay {
-                if rows.isEmpty {
-                    ContentUnavailableView("没有订阅", systemImage: "arrow.triangle.2.circlepath",
-                                           description: Text("从收藏夹导入的歌单会自动出现在这里"))
-                }
-            }
-            .navigationTitle("收藏夹订阅")
-            .navigationBarTitleDisplayMode(.inline)
-            // feat 301 退订弹窗: isPresented 绑 pendingFavUnsubscribe (286
-            // 弹窗同构), 取消经 cancelFavUnsubscribe 回 nil; 确认键真退订。
-            .confirmationDialog(
-                Text(PlaybackState.FavUnsubscribePrompt.confirmTitle(
-                    name: player.pendingFavUnsubscribe?.playlistName ?? "")),
-                isPresented: Binding(
-                    get: { player.pendingFavUnsubscribe != nil },
-                    set: { if !$0 { player.cancelFavUnsubscribe() } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button(role: .destructive) {
-                    player.confirmFavUnsubscribe()
-                } label: {
-                    Text(PlaybackState.FavUnsubscribePrompt.actionLabel())
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text(PlaybackState.FavUnsubscribePrompt.confirmMessage())
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let undo = player.favUnsubscribeUndoOffer() {
-                    UndoBanner(message: undo.message) { player.undoFavUnsubscribe() }
-                }
-            }
-            #if DEBUG
-            .onAppear {
-                // 218 Out 回写: 行清单进 note 链的观察面(烟窗拍1判据)。
-                if player.harnessFavSyncOut.isEmpty {
-                    player.harnessFavSyncOut = rowsOut
-                }
-            }
-            .onChange(of: player.harnessFavSyncFire) { fire in
-                // 211/212 火种同门: 视图消费火种走真回调路径,回报后同刻清空。
-                // feat 301: 直驱腿走真闸 (begin+confirm 同刻)——退订本体
-                // 只经闸门执行, 烟测与生产同门。
-                guard !fire.isEmpty else { return }
-                if let target = rows.first(where: { $0.fid == fire }) {
-                    player.beginFavUnsubscribe(fid: target.fid, playlistName: target.playlistName)
-                    player.confirmFavUnsubscribe()
-                }
-                player.harnessFavSyncFired = fire
-                player.harnessFavSyncOut = rowsOut
-                player.harnessFavSyncFire = ""
-            }
-            #endif
-            .appColorScheme()
-        }
-    }
-}
-
-/// feat 211 曲库字母索引条: a trailing A–Z jump rail over the library list
-/// (YTM's section-index bar). A tap or drag highlights the letter under the
-/// finger and jumps the list to that letter's first row as it scrubs. Every
-/// letter is ASCII (the bucket function guarantees it) and colors are
-/// absolute system colors — the sheet-chrome lesson keeps the rail's look
-/// independent of any tint environment.
-struct LibraryIndexBar: View {
-    let letters: [String]
-    let onJump: (String) -> Void
-
-    @State private var active: String?
-
-    private var barHeight: Double { Double(letters.count) * 16 }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(letters, id: \.self) { letter in
-                Text(letter)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(active == letter
-                        ? Color(uiColor: .label)
-                        : Color(uiColor: .secondaryLabel))
-                    .frame(width: 22, height: 16)
-                    .background(
-                        Capsule()
-                            .fill(active == letter ? Color(uiColor: .secondarySystemFill) : .clear)
-                    )
-            }
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-        .gesture(drag)
-        .padding(.trailing, 2)
-    }
-
-    /// Live scrub: each new letter under the finger jumps immediately
-    /// (minimumDistance 0 makes a plain tap work through the same path).
-    /// Row frames are fixed-height, so the bar's rendered height is exactly
-    /// count * 16 and the pure y-mapping stays honest.
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                let letter = PlaybackState.libraryIndexLetter(
-                    atY: value.location.y, height: barHeight, letters: letters)
-                if letter != active {
-                    active = letter
-                    if let letter { onJump(letter) }
-                }
-            }
-            .onEnded { _ in active = nil }
     }
 }
