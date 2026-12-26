@@ -940,7 +940,7 @@ struct MusicHomeView: View {
         let offset = min(travel, max(0, (open ? 0 : travel) + distance))
         ZStack(alignment: .bottom) {
             if open || (distance < 0 && player.presentedSheet == nil) {
-                Color.black.opacity(0.4 * (1 - offset / travel))
+                Color.black.opacity(0.4 * (1 - Double(offset / travel)))
                     .ignoresSafeArea()
                     .onTapGesture { setQueueOpen(false) }
                     .accessibilityHidden(true)
