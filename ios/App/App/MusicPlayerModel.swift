@@ -2468,7 +2468,6 @@ final class MusicPlayerModel {
     private func setLibrary(_ rows: [DemoTrack], persist: Bool = true) {
         library = MusicLibrary()
         library.remember(rows, recent: recentParts)
-        reshuffleHomeLibrary()
         if persist { persistLibrary() }
     }
 
