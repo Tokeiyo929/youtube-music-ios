@@ -14,6 +14,7 @@ struct MusicHomeView: View {
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var mainPicker = PlaylistPicker()
     @State var sheetPicker = PlaylistPicker()
@@ -157,6 +158,9 @@ struct MusicHomeView: View {
             }
         }
         .onChange(of: player.mode) { _, _ in playerCover = nil }
+        .task(id: scenePhase == .active ? player.videoPreloadID : nil) {
+            await player.updateVideoPreload(scenePhase == .active ? player.videoPreloadID : nil)
+        }
         #if DEBUG
         .modifier(SmokeFireGates(player: player, onStart: { startSmokeHarness(model: player) }))
         #endif
@@ -407,30 +411,29 @@ struct MusicHomeView: View {
     }
 
     private func artwork(size: CGSize) -> some View {
-        Group {
-            if player.mode == .video {
-                RemoteVideoView(player: isInlineVideoDetached ? nil : player.videoPlayer)
-                    .overlay {
-                        if player.isBuffering {
-                            ProgressView("正在加载视频")
-                                .tint(.white)
-                                .allowsHitTesting(false)
-                        }
-                    }
-            } else {
-                // Audio mode shows the video's own cover (the payload's
-                // cover_url is the Bilibili archive thumbnail; hdslb serves it
-                // without a Referer). A placeholder covers the load window.
-                CachedArtwork(url: player.track.artworkURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    ZStack {
-                        PlayerStyle.background
-                        Image(systemName: "music.note")
-                            .font(.system(size: 44).weight(.light))
-                            .foregroundStyle(PlayerStyle.muted)
-                    }
+        ZStack {
+            CachedArtwork(url: player.track.artworkURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                ZStack {
+                    PlayerStyle.background
+                    Image(systemName: "music.note")
+                        .font(.system(size: 44).weight(.light))
+                        .foregroundStyle(PlayerStyle.muted)
                 }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            if player.mode == .video || player.isPreloadingVideo || player.isPreparingVideo {
+                RemoteVideoView(player: isInlineVideoDetached ? nil : player.videoPlayer,
+                                showsPicture: player.mode == .video)
+                    .allowsHitTesting(player.mode == .video)
+                    .accessibilityHidden(player.mode != .video)
+            }
+            if player.mode == .video && player.isBuffering {
+                ProgressView("正在加载视频")
+                    .tint(.white)
+                    .allowsHitTesting(false)
             }
         }
         // 88's pinch zoom: the zoomed picture draws inside the clip so the

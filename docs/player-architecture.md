@@ -17,6 +17,7 @@
 - [MusicService.swift](../ios/App/App/MusicService.swift) 按当前模式准备播放源，负责解析地址、组装音视频轨和提供备用地址。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和自动接续共用响应解码，缺少 cid 时才查询视频详情。
 - [PlaybackClock.swift](../ios/App/App/PlaybackClock.swift) 通过 AVPlayer 的周期和边界回调更新进度、歌词行及 A-B 循环。停播或更换媒体时释放观察者。[PlaybackActivityPublisher.swift](../ios/App/App/PlaybackActivityPublisher.swift) 负责实时活动更新。
 - 取播放地址时沿用 B 站登录会话，跳过过期的接口缓存。每次取址的空闲超时为 5 秒，DASH 和 MP4 均未成功且出现暂时性网络或服务故障时，最多补试一次。离线或收到限流回应时停止本轮取址。媒体请求由本机代理转发，不附带登录凭据。
+- 在前台展开播放器并稳定播放在线音频后，允许自动视频且使用非计费、未受限的 Wi-Fi 时，每次选曲最多预加载一次对应视频。低电量模式和省流模式下跳过。预加载播放器保持暂停，按当前进度预缓冲，前台退出或收起播放器时取消未使用的预加载。点击视频可接管正在准备的请求，画面层能显示首帧后再淡入。播放诊断记录从点击到播放器进入播放状态的毫秒数，暂停切换则量到画面轨道就绪。
 - 音频切视频时保留当前音频，后台准备视频并按实时进度定位。首次尝试最多 5 秒，备用格式最多 7 秒。先复用就绪的画面和同一首歌的播放地址，视频轨道就绪后再切换播放器。点音频、换歌或切换账号会取消准备。视频切回音频时，音质一致且音轨已就绪就复用媒体资源，两个播放器各自持有独立播放项。音频模式关闭画面轨。独立音轨通过带有 m4a 扩展名的本地地址挂载，代理只向允许的域名转发，保留原始签名和查询参数。若上游忽略单段 Range 且返回完整长度，代理按请求范围转成 206，超出文件末尾则返回 416。
 - 「播放诊断」按音频和视频分别统计本次运行的在线起播。以播放器进入播放状态为成功，最终放弃本次起播为失败，自动换线不增加分母。缓存命中、用户中途暂停和换曲取消不计入。样本随播放器会话重置，未上传诊断数据。线上失败率需要真机网络样本验证。
 - 在线媒体加载出错或连续缓冲 8 秒时，尝试备用线路。首次加载有备用地址且无需定位时，等待 4 秒就换线。所有线路失败且仍在线播放时，刷新一次地址并优先尝试另一种格式。换线沿用原队列、播放进度和计数。暂停、换曲和退出账号会取消缓冲计时。
@@ -89,6 +90,10 @@
 [ListeningReport.swift](../ios/App/App/ListeningReport.swift) 用同一份本机数据生成统计和 CSV。每个视频只保留最近一次播放时间，日期分布无法还原全部播放事件。分钟数按已知时长和视频播放次数估算，同一视频有多个分 P 时优先用最近播放的分 P。删除历史不会删除累计次数。
 
 本机播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。播放全部和随机播放只取筛选后可播放的曲目，使用历史行对应的分 P。没有可播放结果时两个操作均禁用。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+
+## 切换体验及平台接口
+
+[YouTube Music 的音视频切换说明](https://support.google.com/youtubemusic/answer/6313574) 描述了用户操作。预加载参考 [Media3 预加载管理](https://developer.android.com/media/media3/exoplayer/preloading-media/preloadmanager)。iOS 采用 [AVPlayer.preroll](https://developer.apple.com/documentation/avfoundation/avplayer/preroll(atrate:completionhandler:)) 在播放器就绪并暂停时准备播放。
 
 ## 开源源码参考
 

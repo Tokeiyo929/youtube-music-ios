@@ -380,6 +380,10 @@ final class MusicPlayerModel {
         if let stream = currentStream {
             lines.append("格式 \(stream.isMuxed ? "MP4" : "DASH") · 剩余备用线路 \(mountedStreams[mode]?.backups.count ?? 0)")
         }
+        if let lastSwitchMilliseconds {
+            let path = lastSwitchWasWarm ? "复用" : "新建"
+            lines.append("切到视频 \(lastSwitchMilliseconds) ms · \(path)")
+        }
         lines.append("本次运行 · 在线起播")
         lines.append("音频 \((startStats[.audio] ?? PlaybackStartStats()).summary)")
         lines.append("视频 \((startStats[.video] ?? PlaybackStartStats()).summary)")
@@ -437,7 +441,13 @@ final class MusicPlayerModel {
     @ObservationIgnored private var modeFallback: PlaybackMode?
     private var manualVideoSelection = false
     private var videoSwitchID: UUID?
-    var isPreparingVideo: Bool { videoSwitchID != nil }
+    private(set) var isPreloadingVideo = false
+    var isPreparingVideo: Bool { videoSwitchID != nil && !isPreloadingVideo }
+    private var preloadAttempt: UUID?
+    private var switchStartedAt: TimeInterval?
+    private var lastSwitchMilliseconds: Int?
+    private var lastSwitchWasWarm = false
+    private var pendingSwitchWasWarm = false
     @ObservationIgnored private var videoPreparation: Task<Void, Never>?
     @ObservationIgnored private var videoTimeout: Task<Void, Never>?
     @ObservationIgnored private var previousSources: [PlaybackMode: (asset: AVAsset, stream: MountedStream?)] = [:]
@@ -813,6 +823,10 @@ final class MusicPlayerModel {
         // Status and failed-to-end can both fire, including after a retry.
         guard profileActive, item === player.currentItem else { return }
         // A staged video has its own fallback and must never stop the audio player.
+        if slot == .video, isPreloadingVideo {
+            cancelVideoSwitch()
+            return
+        }
         if slot == .video, isPreparingVideo { return }
         if slot == mode {
             capturePlaybackPosition()
@@ -942,6 +956,7 @@ final class MusicPlayerModel {
         cancelVideoSwitch()
         trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
+        switchStartedAt = nil
         manualVideoSelection = false
         queueEnded = false
         modeFallback = nil
@@ -1200,7 +1215,11 @@ final class MusicPlayerModel {
     private func startActivePlayerIfReady() {
         guard isPlaying, seekRequest == nil, activePlayer.currentItem?.status == .readyToPlay else { return }
         observePlaybackClock()
-        activePlayer.play()
+        if mode == .video, switchStartedAt != nil, activePlayer.currentItem?.isPlaybackBufferEmpty == false {
+            activePlayer.playImmediately(atRate: 1)
+        } else {
+            activePlayer.play()
+        }
     }
 
     private func observePlaybackClock() {
@@ -3120,6 +3139,7 @@ final class MusicPlayerModel {
     private func recordAudiblePlay() {
         guard profileActive, isPlaying, activePlayer.currentItem != nil else { return }
         modeFallback = nil
+        if mode == .video { recordSwitchTime() }
         startStats[mode]?.finish(playing: true)
         if consecutiveResolveFailures != 0 { consecutiveResolveFailures = 0 }
         guard countedSelection != trackSelection else { return }
@@ -3297,12 +3317,22 @@ final class MusicPlayerModel {
             manualVideoSelection = true
             showAppendToast("仅本次播放视频，原设置保持不变")
         }
+        if target == .video, isPreloadingVideo, audioPlayer.currentItem?.status != .readyToPlay {
+            cancelVideoSwitch()
+            if oneTimeVideo { manualVideoSelection = true }
+        }
         if target == .video, audioPlayer.currentItem?.status == .readyToPlay {
+            switchStartedAt = ProcessInfo.processInfo.systemUptime
+            pendingSwitchWasWarm = isPreloadingVideo || videoPlayer.currentItem?.status == .readyToPlay
             cancelStreamLoad()
             if isPlaying { startStats[.video, default: PlaybackStartStats()].begin() }
-            let existing = mountedStreams[.audio]?.stream
-            let preferMP4 = preferredVideoQuality == nil && (streamAudioQuality == nil || existing?.isMuxed == true)
-            stageVideo(progressive: preferMP4, retry: false)
+            if isPreloadingVideo {
+                isPreloadingVideo = false
+                videoPlayer.cancelPendingPrerolls()
+                // Adopt an in-flight request instead of resolving the same URL twice.
+                if videoSwitchID != nil { return }
+            }
+            stageVideo(progressive: preferProgressiveVideo, retry: false)
             return
         }
         if !oneTimeVideo { rememberMode(target) }
@@ -3322,8 +3352,40 @@ final class MusicPlayerModel {
         }
     }
 
+    private var preferProgressiveVideo: Bool {
+        preferredVideoQuality == nil && (streamAudioQuality == nil || mountedStreams[.audio]?.stream.isMuxed == true)
+    }
+
+    /// One speculative load per selection, limited to stable online audio.
+    /// The view also gates this on the active foreground scene.
+    var videoPreloadID: UUID? {
+        guard isPlayerPresented, presentedSheet == nil, mode == .audio, isPlaying, !isBuffering,
+              isVideoPlaybackOn, !isLowPowerMode, !isDataSaverOn,
+              pathIsAvailable, pathIsWiFi, !pathIsExpensive, !pathIsConstrained,
+              mountedStreams[.audio] != nil else { return nil }
+        return trackSelection
+    }
+
+    func updateVideoPreload(_ selection: UUID?) async {
+        guard let selection else {
+            if isPreloadingVideo { cancelVideoSwitch() }
+            return
+        }
+        guard selection != preloadAttempt else { return }
+        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+        guard profileActive, videoPreloadID == selection, !Task.isCancelled,
+              videoSwitchID == nil, videoPlayer.currentItem == nil,
+              audioPlayer.timeControlStatus == .playing else { return }
+        preloadAttempt = selection
+        isPreloadingVideo = true
+        stageVideo(progressive: preferProgressiveVideo, retry: false)
+    }
+
     private func cancelVideoSwitch() {
-        guard isPreparingVideo else { return }
+        guard videoSwitchID != nil || isPreloadingVideo else { return }
+        isPreloadingVideo = false
+        switchStartedAt = nil
+        videoPlayer.cancelPendingPrerolls()
         videoSwitchID = nil
         videoTimeout?.cancel()
         videoTimeout = nil
@@ -3363,6 +3425,7 @@ final class MusicPlayerModel {
                 }
                 mountedStreams[.video] = MountedStream(intent: intent, stream: source.stream,
                                                        backups: source.backups, refreshed: false)
+                if isPreloadingVideo { source.item.preferredForwardBufferDuration = 3 }
                 replaceItem(source.item, for: .video)
             }
             while videoSwitchID == id, let item = videoPlayer.currentItem {
@@ -3373,6 +3436,13 @@ final class MusicPlayerModel {
                     videoTimeout?.cancel()
                     videoTimeout = nil
                     videoPreparation = nil
+                    if isPreloadingVideo {
+                        if videoPlayer.status == .readyToPlay, videoPlayer.rate == 0 {
+                            videoPlayer.preroll(atRate: 1, completionHandler: { _ in })
+                        }
+                        return
+                    }
+                    item.preferredForwardBufferDuration = 0
                     if !manualVideoSelection { rememberMode(.video) }
                     switchMode(to: .video, allowFallback: true, primed: true)
                     return
@@ -3385,6 +3455,13 @@ final class MusicPlayerModel {
         }
     }
 
+    private func recordSwitchTime() {
+        guard let start = switchStartedAt else { return }
+        lastSwitchMilliseconds = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+        lastSwitchWasWarm = pendingSwitchWasWarm
+        switchStartedAt = nil
+    }
+
     private func primeVideo(_ item: AVPlayerItem, id: UUID) async -> Bool {
         while item.status == .unknown, videoSwitchID == id {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return false }
@@ -3395,17 +3472,22 @@ final class MusicPlayerModel {
         // the target during this await, so check the live clock again.
         for _ in 0..<2 {
             let seconds = seekRequest?.seconds ?? livePlaybackSeconds
+            if abs(videoPlayer.currentTime().seconds - seconds) < (isPlaying ? 0.15 : 0.01) { return true }
             let target = CMTime(seconds: seconds, preferredTimescale: 600)
             let tolerance = CMTime(seconds: isPlaying ? 0.12 : 0, preferredTimescale: 600)
             let done = await videoPlayer.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
             guard videoSwitchID == id, done, item.status == .readyToPlay else { return false }
-            if abs((seekRequest?.seconds ?? livePlaybackSeconds) - seconds) < 0.25 { break }
+            if isPreloadingVideo || abs((seekRequest?.seconds ?? livePlaybackSeconds) - seconds) < 0.25 { break }
         }
         return true
     }
 
     private func videoCandidateFailed(_ id: UUID, progressive: Bool, retry: Bool) {
         guard videoSwitchID == id else { return }
+        if isPreloadingVideo {
+            cancelVideoSwitch()
+            return
+        }
         videoPreparation?.cancel()
         videoTimeout?.cancel()
         replaceItem(nil, for: .video)
@@ -3413,6 +3495,7 @@ final class MusicPlayerModel {
             stageVideo(progressive: !progressive, retry: true)
             return
         }
+        switchStartedAt = nil
         startStats[.video]?.finish(playing: false)
         lastStreamError = "视频 · 视频轨道准备失败"
         cancelVideoSwitch()
@@ -3443,6 +3526,8 @@ final class MusicPlayerModel {
         if target == .audio { manualVideoSelection = false }
         mode = target
         let aligned = primed && abs(activePlayer.currentTime().seconds - targetTime) < 0.25
+        if target != .video { switchStartedAt = nil }
+        if primed, !isPlaying { recordSwitchTime() }
         seekRequest = aligned ? nil : SeekRequest(seconds: targetTime)
         updateBuffer(activePlayer.currentItem?.loadedTimeRanges ?? [])
         isResolveFailed = activePlayer.currentItem?.status == .failed
@@ -4353,6 +4438,7 @@ final class MusicPlayerModel {
     /// Live network posture for the precache gate, refreshed by
     /// NWPathMonitor; the default reads as "offline" until the first
     /// update lands.
+    private var pathIsWiFi = false
     private var pathIsExpensive = false
     private var pathIsConstrained = false
     private var pathIsAvailable = false
@@ -4378,6 +4464,7 @@ final class MusicPlayerModel {
                     wasAvailable: self.pathIsAvailable,
                     isNowAvailable: path.status == .satisfied)
                 if !self.pathIsExpensive && path.isExpensive { self.manualVideoSelection = false }
+                self.pathIsWiFi = path.usesInterfaceType(.wifi)
                 self.pathIsExpensive = path.isExpensive
                 self.pathIsConstrained = path.isConstrained
                 self.pathIsAvailable = path.status == .satisfied
@@ -7234,7 +7321,18 @@ extension MusicPlayerModel {
             print("AUTOTEST could not create local H264/AAC composition")
             return false
         }
+        // The paused player must be able to warm a picture without changing
+        // mode or the active audio clock, then reuse it on the first tap.
         replaceItem(picture, for: .video)
+        isPreloadingVideo = true
+        stageVideo(progressive: false, retry: false)
+        guard await waitForPlaybackCheck({ self.videoSwitchID == nil }),
+              isPreloadingVideo, !isPreparingVideo, mode == .audio,
+              videoPlayer.currentItem === picture, videoPlayer.rate == 0,
+              audioPlayer.currentItem === audioItem else {
+            print("AUTOTEST video preload interrupted audio or discarded the picture")
+            return false
+        }
         setPlaybackMode(.video)
         guard isPreparingVideo, mode == .audio, audioPlayer.currentItem === audioItem else { return false }
         let switchedToVideo = await waitForPlaybackCheck {
@@ -7242,6 +7340,11 @@ extension MusicPlayerModel {
                 && abs(self.videoPlayer.currentTime().seconds - 1) < 0.05
         }
         let retainedSetting = !isVideoPlaybackOn && !isPlaying
+        guard lastSwitchWasWarm, let delay = lastSwitchMilliseconds, videoPlayer.currentItem === picture else {
+            print("AUTOTEST video preload was not reused")
+            return false
+        }
+        print("AUTOTEST reused preloaded H264 video, paused handoff ms=\(delay)")
         // Exercise the production video → audio path without an existing
         // audio item. cid=0 prevents any network rescue from masking a miss.
         let readyAsset = videoPlayer.currentItem?.asset

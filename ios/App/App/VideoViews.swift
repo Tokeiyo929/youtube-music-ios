@@ -8,14 +8,17 @@ struct RemoteVideoView: UIViewRepresentable {
     /// "fill" crops (the inline square), "fit" letterboxes (the fullscreen
     /// cover seeds this from the model's persisted 画面比例, feat 49).
     var gravity = "fill"
+    var showsPicture = true
     func makeUIView(context: Context) -> VideoPlayerView {
         let view = VideoPlayerView()
+        view.showsPicture = showsPicture
         view.player = player
         view.gravityMode = PlaybackState.sanitizedVideoGravity(gravity)
         return view
     }
     func updateUIView(_ view: VideoPlayerView, context: Context) {
         if view.player !== player { view.player = player }
+        if view.showsPicture != showsPicture { view.showsPicture = showsPicture }
         let mode = PlaybackState.sanitizedVideoGravity(gravity)
         if view.gravityMode != mode { view.gravityMode = mode }
     }
@@ -26,7 +29,34 @@ struct RemoteVideoView: UIViewRepresentable {
 }
 
 final class VideoPlayerView: UIView {
-    var player: AVPlayer? { didSet { playerLayer.player = player } }
+    var player: AVPlayer? {
+        didSet {
+            playerLayer.player = player
+            updatePicture()
+        }
+    }
+    var showsPicture = true {
+        didSet {
+            pipController?.canStartPictureInPictureAutomaticallyFromInline = showsPicture
+            updatePicture()
+        }
+    }
+    private var readyObserver: NSKeyValueObservation?
+
+    private func updatePicture() {
+        let visible = showsPicture && player != nil && playerLayer.isReadyForDisplay
+        let target: CGFloat = visible ? 1 : 0
+        guard alpha != target else { return }
+        if visible && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.16, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.alpha = 1
+            }
+        } else {
+            layer.removeAllAnimations()
+            alpha = target
+        }
+    }
+
     private let playerLayer = AVPlayerLayer()
     /// Picture-in-picture (YouTube Music Premium's floating window): the
     /// controller wraps this view's own layer, and leaving the app in video
@@ -40,7 +70,11 @@ final class VideoPlayerView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .black
+        alpha = 0
         layer.addSublayer(playerLayer)
+        readyObserver = playerLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.updatePicture() }
+        }
         if AVPictureInPictureController.isPictureInPictureSupported() {
             let controller = AVPictureInPictureController(playerLayer: playerLayer)
             controller?.canStartPictureInPictureAutomaticallyFromInline = true
