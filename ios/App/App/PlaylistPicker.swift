@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 /// Each presentation level owns its sheet. A batch captures the visible songs at tap time.
@@ -190,3 +191,4 @@ private struct SaveToPlaylistSheet: View {
         dismiss()
     }
 }
+#endif

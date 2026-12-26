@@ -1618,22 +1618,23 @@ final class MusicPlayerModel {
         await playTracks(tracks, shuffle: shuffle, origin: shuffle ? "缓存随机播放" : "缓存播放")
     }
 
-    /// Local playlists (YouTube Music's Save to playlist): the observed
-    /// mirror of LocalPlaylistStore, so the Save menu's ✓ marks and the
-    /// queue sheet's 歌单 section follow every mutation.
+    /// 旧歌单继续供系统搜索、快捷指令和账号同步读取。
     private(set) var playlists: [(name: String, bvids: [String])] = []
 
+    #if DEBUG
     /// feat 130 歌单推荐补全（YTM 的 "Suggest songs for this playlist"）：
     /// 详情页「猜你想加入」shelf 的行。target 记当前已加载的歌单名——
     /// 换歌单即换面（suggestions(for:) 对不上名返回空），重入同歌单由
     /// loadPlaylistSuggestions 短路，网络腿只跑一次。
     private(set) var playlistSuggestions: [BiliRelatedRow] = []
     private var playlistSuggestionTarget = ""
+    #endif
 
     private func refreshPlaylists() {
         playlists = LocalPlaylistStore.playlists()
     }
 
+    #if DEBUG
     func isInPlaylist(_ name: String, bvid: String) -> Bool {
         playlistKeys(name).contains { PlaylistTrackReference.videoID($0) == bvid }
     }
@@ -1703,12 +1704,14 @@ final class MusicPlayerModel {
         playlistSuggestionTarget = name
         playlistSuggestions = relatedSuggestions(rows, excluding: Set(playlistTracks(name: name).map(\.bvid)))
     }
+    #endif
 
     private func relatedSuggestions(_ rows: [BiliRelatedRow], excluding existing: Set<String>) -> [BiliRelatedRow] {
         PlaybackState.recommendations(rows, excluding: existing.union(queue.map(\.bvid)),
                                       limit: 8, bvid: \.item.bvid)
     }
 
+    #if DEBUG
     /// feat 130：shelf 单行入单。走 addTracksToPlaylist 同一条入单链
     /// （入库、按视频去重、刷新歌单），入成功才从 shelf
     /// 消失——失败行留在原位可重试。
@@ -1733,7 +1736,6 @@ final class MusicPlayerModel {
         playlistSuggestions = []
     }
 
-    #if DEBUG
     /// 130-playlist-suggest 的注入面：probe 先置 rows+target 再呈现详情
     /// ——loadPlaylistSuggestions 撞 target 命中即短路，取证零网络腿
     /// （漏斗本身由 core 钉测把守）。
@@ -2158,6 +2160,7 @@ final class MusicPlayerModel {
         playlistEntries(playlistKeys(name))
     }
 
+    #if DEBUG
     /// One .m3u temp file per non-empty playlist (CacheView's 歌单备份
     /// section gains the interop export): the JSON backup is the app's
     /// own round-trip format, the m3u is the generic one any reader (VLC,
@@ -2225,6 +2228,7 @@ final class MusicPlayerModel {
         note("m3u import \(name): +\(joined) of \(matched.count), \(skipped) skipped")
         return (matched.count, skipped, joined)
     }
+    #endif
 
     /// Flatten each playlist in the group, keeping the first occurrence of each track.
     func playPlaylistGroup(_ group: String) async {

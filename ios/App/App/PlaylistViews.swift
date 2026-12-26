@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import PhotosUI
 
+#if DEBUG
 struct PlaylistsView: View {
     @Environment(MusicPlayerModel.self) private var player
     @State private var openedPlaylist: String?
@@ -564,6 +565,7 @@ private struct MergePlaylistSheet: View {
         }
     }
 }
+#endif
 
 private struct PlaylistCover: View {
     let covers: [URL]
@@ -607,6 +609,7 @@ private struct PlaylistCover: View {
     }
 }
 
+#if DEBUG
 /// feat 219 歌单页网格 tile 面: 与行视图同门——PlaylistCover 拼贴 +
 /// 标题 + 首数,行点击 onOpen 打开详情;网格分支没有 onMove,重排钮在
 /// 网格态本就拖不动 (视图切回列表才可拖)。tile 伪装成列表行的翻版:
@@ -662,6 +665,7 @@ private struct PlaylistGridTile: View {
         .buttonStyle(.plain)
     }
 }
+#endif
 
 struct PlaylistDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
@@ -672,7 +676,9 @@ struct PlaylistDetailView: View {
     @FocusState private var searchFocused: Bool
     @State private var isSelecting = false
     @State private var selection: Set<String> = []
+    #if DEBUG
     @Environment(PlaylistPicker.self) private var picker
+    #endif
     @State private var isEditingDescription = false
     @State private var descriptionDraft = ""
 
@@ -714,6 +720,7 @@ struct PlaylistDetailView: View {
             }
             // feat 256: multiselect controls left the section header for
             // the bottom action bar (HistoryPage's bar).
+            #if DEBUG
             // feat 130 歌单推荐补全（YTM 的 "Suggest songs for this
             // playlist"）：详情尾部的猜你想加入 shelf。行点击逐条入单
             // 并从 shelf 消失，「全部加入」一次收完；漏斗已在 core 钉测
@@ -758,6 +765,7 @@ struct PlaylistDetailView: View {
                     }
                 }
             }
+            #endif
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.interactively)
@@ -773,6 +781,7 @@ struct PlaylistDetailView: View {
                 if isSelecting {
                     TrackSelectionBar(tracks: visible, visibleIDs: visibleIDs, selection: $selection,
                                       origin: name, onFinish: exitSelection) { chosen in
+                        #if DEBUG
                         Group {
                             Button { transfer(chosen, action: .copy) } label: {
                                 Label("添加到另一歌单", systemImage: "text.badge.plus")
@@ -782,6 +791,7 @@ struct PlaylistDetailView: View {
                             }
                         }
                         .disabled(!player.playlists.contains { $0.name != name })
+                        #endif
                         Button(role: .destructive) {
                             player.removePlaylistTracks(name: name, ids: checked)
                             exitSelection()
@@ -795,9 +805,11 @@ struct PlaylistDetailView: View {
                 }
             }
         }
+        #if DEBUG
         .task(id: name) {
             await player.loadPlaylistSuggestions(for: name)
         }
+        #endif
         .alert("编辑描述", isPresented: $isEditingDescription) {
             TextField("描述", text: $descriptionDraft)
             Button("保存") { player.setPlaylistDescription(descriptionDraft, for: name) }
@@ -966,9 +978,11 @@ struct PlaylistDetailView: View {
         }
     }
 
+    #if DEBUG
     private func transfer(_ tracks: [DemoTrack], action: PlaylistPicker.Transfer.Action) {
         picker.present(.transfer(.init(action: action, source: name, tracks: tracks, onFinish: exitSelection)))
     }
+    #endif
 
     private func moveTracks(from source: IndexSet, to destination: Int) {
         guard isReordering else { return }
@@ -1025,7 +1039,7 @@ struct PlaylistPlaybackActions: View {
                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                 }
             }
-            .accessibilityLabel("歌单操作")
+            .accessibilityLabel("列表操作")
             .disabled(tracks.isEmpty)
         }
         .buttonStyle(.borderless)

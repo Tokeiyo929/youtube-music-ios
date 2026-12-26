@@ -47,11 +47,11 @@
 
 [LibraryView.swift](../ios/App/App/LibraryView.swift) 只显示收藏、点赞、历史、统计、缓存五个入口。[LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 复用当前账号的收藏夹列表，浏览时按页读取视频，选择收藏目标时沿用写入操作。收藏以视频为单位，播放时按需解析分 P。旧歌单保留，旧快照中的绑定和订阅设置不再使用。
 
-歌单管理和详情由 [PlaylistViews.swift](../ios/App/App/PlaylistViews.swift) 提供。当前页面通过 `playlistPickerHost` 展示加入歌单面板。单曲可以切换所属歌单，多选时在打开面板前就按显示顺序取出曲目，队列重排不影响本次保存。
+播放器、队列、搜索和合集不再提供保存歌单的操作。点按播放器星标收藏整个视频，长按可指定 B 站收藏夹。系统搜索和快捷指令仍可访问旧歌单，账号同步保留原有数据。歌单选择器、导入界面和推荐补全仅用于调试版的旧数据回归测试。
 
 整条视频作为一行加入播放队列。正常顺序播放时，当前分 P 自然结束后在同一行继续下一 P，直到视频结束再切歌。手动指定的分 P 列表和缓存队列沿用自己的顺序。歌单按 BVID 去重，旧版 `bvid#cid=…` 引用中的 cid 可在本机没有曲库数据时用于播放。旧歌单读取时合并显示，移除视频会移除该视频的全部旧引用，撤销可恢复原顺序。[InnerTune OnlinePlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/OnlinePlaylistScreen.kt) · [InnerTune LocalPlaylistScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/playlist/LocalPlaylistScreen.kt)
 
-合集和分 P 使用同一套列表。点当前行切换播放或暂停，点其他行保留页面。批量播放、入队、缓存和保存歌单使用当前排序。每集保留自己的视频 ID、cid 和已知页序。分节只记录在整张列表中的位置，同一 BV 下的不同集不会互相覆盖。历史按视频保留最后播放的 cid，旧记录没有 cid 时沿用曲库中首个匹配项。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
+合集和分 P 使用同一套列表。点当前行切换播放或暂停，点其他行保留页面。批量播放、入队和缓存使用当前排序。每集保留自己的视频 ID、cid 和已知页序。分节只记录在整张列表中的位置，同一 BV 下的不同集不会互相覆盖。历史按视频保留最后播放的 cid，旧记录没有 cid 时沿用曲库中首个匹配项。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
 当前曲目按缓冲、播放、暂停和失败显示不同状态。歌单和队列支持按曲目标题搜索和排序。[InnerTune PlayingIndicator.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/component/PlayingIndicator.kt)
 
@@ -65,9 +65,9 @@
 
 [SearchCapture.swift](../ios/App/App/SearchCapture.swift) 管理语音搜索与听歌识曲，同一时间只能启动一种。离开搜索页、打开播放器或进入后台时停止采集。语音搜索结束后恢复录音前的音频类别、模式和选项，保持播放器使用的音频会话活动。[Metrolist IosRecognitionManager.swift](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/iosApp/Recognition/IosRecognitionManager.swift)
 
-搜索只查询视频，可按综合、播放量或发布时间排序。重新进入时只恢复关键词。搜索结果、最佳匹配和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开歌单，链接指定了有效的 P 序时从该 P 起播。下一首播放、加入队列、保存和缓存都按 P 序处理整个列表。分 P 页内的单行操作只作用于选中的 cid。队列搜索和相关歌曲复用同一套分 P 处理。换搜索词后取消上次查询，相关歌曲请求失败时可重试。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
+搜索只查询视频，可按综合、播放量或发布时间排序。重新进入时只恢复关键词。搜索结果、最佳匹配和粘贴链接共用分 P 列表。当前单曲在缓冲时也可点按暂停。点多 P 视频先打开分 P 列表，链接指定了有效的 P 序时从该 P 起播。下一首播放、加入队列和缓存都按 P 序处理整个列表。分 P 页内的单行操作只作用于选中的 cid。队列搜索和相关歌曲复用同一套分 P 处理。换搜索词后取消上次查询，相关歌曲请求失败时可重试。[InnerTune OnlineSearchResult.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/search/OnlineSearchResult.kt) · [YouTubePlaylistMenu.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/menu/YouTubePlaylistMenu.kt)
 
-各页面通过 [VideoLookup](../ios/App/App/VideoActions.swift) 管理点播和选歌单的分 P 查询。离开页面时取消查询，已经发起的入队、插播和下载继续执行。识曲历史和快捷指令直接播放多 P 结果时从第一 P 开始播放整张列表。指定 cid 时只点播该曲。
+各页面通过 [VideoLookup](../ios/App/App/VideoActions.swift) 管理点播时的分 P 查询。离开页面时取消查询，已经发起的入队、插播和下载继续执行。识曲历史和快捷指令直接播放多 P 结果时从第一 P 开始播放整张列表。指定 cid 时只点播该曲。
 
 播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。A-B 循环、单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
 

@@ -169,7 +169,7 @@ struct MusicSearchView: View {
             guard let pages = await videoLookup.pages(for: item.bvid, using: player, action: action,
                                                        cached: results.pageLists[item.bvid]) else { return }
             switch action {
-            case .open, .save:
+            case .open:
                 guard session === results, player.selectedTab == .search,
                       !player.isPlayerPresented, player.presentedSheet == nil else { return }
             case .enqueue, .download:
@@ -600,8 +600,6 @@ struct SeasonDetailView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     let season: BiliSeason
-    // feat 136 合集存为歌单：落表成功后按钮定格为已存态，防双击重复落表。
-    @State private var savedAsPlaylist = false
 
     var body: some View {
         let entries = player.seasonSongItems(season)
@@ -609,17 +607,6 @@ struct SeasonDetailView: View {
         List {
             Section {
                 PlaylistPlaybackActions(tracks: tracks, origin: season.title)
-            }
-            Section {
-                Button {
-                    let added = player.createPlaylist(named: season.title, tracks: tracks)
-                    if added > 0 { savedAsPlaylist = true }
-                } label: {
-                    Label(savedAsPlaylist ? "已存为歌单" : "存为歌单",
-                          systemImage: savedAsPlaylist ? "checkmark.circle.fill" : "square.and.arrow.down.on.square")
-                        .frame(minHeight: 44)
-                }
-                .disabled(tracks.isEmpty || savedAsPlaylist)
             }
             seasonSortPills
             RemotePlaylistRows(entries: entries, tracks: tracks, origin: season.title,

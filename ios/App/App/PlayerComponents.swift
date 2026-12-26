@@ -438,7 +438,7 @@ struct MusicSyncSection: View {
                     .disabled(cloud.busy)
             }
         } header: { Text("云同步") } footer: {
-            Text("按 B 站账号分别保存曲库、歌单、喜欢、历史、队列和设置。首次连接会合并本机数据。")
+            Text("按 B 站账号分别同步曲库、点赞、收藏、历史、队列和设置。首次连接会合并本机数据。")
         }
     }
 }
@@ -719,7 +719,6 @@ struct TrackMenuActions: View {
     enum Context { case standard, queue, cache, collection }
 
     @Environment(MusicPlayerModel.self) private var player
-    @Environment(PlaylistPicker.self) private var picker
     let track: DemoTrack
     var context: Context = .standard
 
@@ -737,11 +736,6 @@ struct TrackMenuActions: View {
             } label: {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
-        }
-        Button {
-            picker.present(.toggle(item: track))
-        } label: {
-            Label("加入歌单", systemImage: "music.note.list")
         }
         Button {
             player.appendToQueue([track])

@@ -23,7 +23,6 @@ private struct QueueDurationLabel: View {
 }
 
 struct QueueView: View {
-    @Environment(PlaylistPicker.self) private var picker
     private enum Mode: Equatable { case browse, search, reorder, select(fromSearch: Bool) }
     private enum Anchor: Hashable { case current }
 
@@ -44,9 +43,6 @@ struct QueueView: View {
     @State private var selection: Set<UUID> = []
     @State private var showsPlayed = false
     @State private var showsHistory = false
-    @State private var historyPicker = PlaylistPicker()
-    @State private var isSaveQueuePrompted = false
-    @State private var saveQueueName = ""
 
     private var isSelecting: Bool {
         if case .select = mode { return true }
@@ -188,19 +184,7 @@ struct QueueView: View {
                     }
                 }
             }
-            .alert("保存为歌单", isPresented: $isSaveQueuePrompted) {
-                TextField("歌单名称", text: $saveQueueName)
-                Button("保存") {
-                    let name = saveQueueName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let added = player.saveQueueAsPlaylist(named: name)
-                    if added > 0 {
-                        player.showAppendToast("已保存 \(added) 首到「\(name)」")
-                    }
-                    saveQueueName = ""
-                }
-                Button("取消", role: .cancel) { saveQueueName = "" }
-            }
-            .sheet(isPresented: $showsHistory) { HistoryPage().playlistPickerHost(historyPicker) }
+            .sheet(isPresented: $showsHistory) { HistoryPage() }
             #if DEBUG
             .onAppear(perform: openSmokeFixture)
             .onDisappear { player.harnessQueueFilter = false }
@@ -430,8 +414,6 @@ struct QueueView: View {
                     mode = .select(fromSearch: false)
                 }
                     .disabled(player.queue.count < 2)
-                Button("保存为歌单", systemImage: "text.badge.plus") { isSaveQueuePrompted = true }
-                    .disabled(player.queue.isEmpty)
                 Button {
                     let text = PlaybackState.queueExportText(rows: player.queuePlaybackOrder.map { index in
                         let track = player.queue[index]
@@ -566,12 +548,6 @@ struct QueueView: View {
                     player.downloadTracks(player.selectedQueueTracks(checked))
                 } label: {
                     Label("下载", systemImage: "arrow.down.circle")
-                }
-                Button {
-                    let tracks = player.selectedQueueTracks(checked)
-                    if !tracks.isEmpty { picker.present(.add(tracks, onFinish: exitSelection)) }
-                } label: {
-                    Label("加入歌单", systemImage: "music.note.list")
                 }
                 Button {
                     player.moveQueueRows(checked, to: .next)

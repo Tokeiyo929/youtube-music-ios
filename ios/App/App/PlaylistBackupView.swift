@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -105,3 +106,4 @@ struct PlaylistBackupView: View {
         updateExports()
     }
 }
+#endif

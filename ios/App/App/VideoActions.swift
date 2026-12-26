@@ -36,7 +36,6 @@ struct SearchVideoLink {
 enum VideoAction {
     case open, download
     case enqueue(next: Bool)
-    case save(@MainActor ([DemoTrack]) -> Void)
 }
 
 /// Each page owns one pending navigation. Explicit queue and download
@@ -56,22 +55,17 @@ final class VideoLookup {
         case .enqueue, .download:
             if let cached { return cached }
             return (try? await player.videoPages(bvid)) ?? []
-        case .open, .save:
+        case .open:
             cancel()
             if let cached {
-                if case .open = action { player.beginPlaybackCommand() }
+                player.beginPlaybackCommand()
                 return cached
             }
             let task = Task { (try? await player.videoPages(bvid)) ?? [] }
             request = task
-            let command: Int?
-            if case .open = action {
-                command = player.beginPlaybackCommand { task.cancel() }
-            } else {
-                command = nil
-            }
+            let command = player.beginPlaybackCommand { task.cancel() }
             let pages = await task.value
-            let current = command.map { player.finishPlaybackLookup($0) } ?? true
+            let current = player.finishPlaybackLookup(command)
             guard request == task else { return nil }
             request = nil
             return current && !task.isCancelled ? pages : nil
@@ -157,10 +151,6 @@ extension MusicPlayerModel {
                 }
             case .enqueue(let next):
                 appendToQueue(sheet.tracks(using: self), next: next)
-            case .save(let save):
-                let parts = sheet.tracks(using: self)
-                let selected = parts.first { $0.cid == recentParts[item.bvid] } ?? parts.first
-                if let selected { save([selected]) }
             case .download:
                 downloadTracks(sheet.tracks(using: self))
             }
@@ -194,8 +184,6 @@ extension MusicPlayerModel {
             }
         case .enqueue(let next):
             queueSearchResult(item, cid: cid, page: page, next: next)
-        case .save(let save):
-            save([searchTrack(item, cid: cid, page: page)])
         case .download:
             downloadTracks([searchTrack(item, cid: cid, page: page)])
         }
@@ -233,7 +221,6 @@ extension PagesSheetData {
 }
 
 struct VideoMenuActions: View {
-    @Environment(PlaylistPicker.self) private var picker
     let item: BiliSearchItem
     let track: DemoTrack?
     let offersNext: Bool
@@ -245,17 +232,6 @@ struct VideoMenuActions: View {
             Button { perform(.enqueue(next: true)) } label: {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
-        }
-        Button {
-            perform(.save { tracks in
-                if tracks.count == 1, let song = tracks.first {
-                    picker.present(.toggle(item: song))
-                } else {
-                    picker.present(.add(tracks, onFinish: {}))
-                }
-            })
-        } label: {
-            Label("加入歌单", systemImage: "music.note.list")
         }
         Button { perform(.enqueue(next: false)) } label: {
             Label(isQueued ? "已在队列" : "加入队列", systemImage: isQueued ? "checkmark" : "text.badge.plus")

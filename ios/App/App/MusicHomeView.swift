@@ -11,13 +11,13 @@ struct MusicHomeView: View {
     @Environment(MusicPlayerModel.self) var player
     #if DEBUG
     @Environment(SearchHistory.self) var searchHistory
+    @State var mainPicker = PlaylistPicker()
+    @State var sheetPicker = PlaylistPicker()
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State var mainPicker = PlaylistPicker()
-    @State var sheetPicker = PlaylistPicker()
     @State private var showsTrackDetails = false
     @State var playerCover: PlayerCover?
     struct FavoriteTarget: Identifiable {
@@ -128,10 +128,18 @@ struct MusicHomeView: View {
         .overlay(alignment: .bottom) {
             if player.presentedSheet == nil { PlayerToast().padding(.bottom, 90) }
         }
+        #if DEBUG
         .playlistPickerHost(mainPicker)
-        .sheet(item: $player.presentedSheet, onDismiss: { sheetPicker.request = nil }) { sheet in
+        #endif
+        .sheet(item: $player.presentedSheet, onDismiss: {
+            #if DEBUG
+            sheetPicker.request = nil
+            #endif
+        }) { sheet in
             sheetContent(sheet)
+                #if DEBUG
                 .playlistPickerHost(sheetPicker)
+                #endif
                 .overlay(alignment: .bottom) {
                     if sheet.id != PlayerSheet.queue.id || player.queueUndoOffer == nil {
                         PlayerToast().padding(.bottom, 12)
@@ -287,13 +295,6 @@ struct MusicHomeView: View {
                 Button("曲库", systemImage: "books.vertical") { player.showTab(.library) }
             }
             Section {
-                // feat 344 当前曲目域: 加入歌单/立即缓存补齐「更多」菜单
-                // 对行菜单家族 (336-342) 的缺口, API 同款直挂当前曲目。
-                Button {
-                    mainPicker.present(.toggle(item: player.track))
-                } label: {
-                    Label("加入歌单", systemImage: "music.note.list")
-                }
                 TrackFeedbackActions(bvid: player.track.bvid, track: player.track)
                 let cached = player.isAudioCached(player.track)
                 let downloading = player.isDownloading(player.track)
@@ -1006,76 +1007,62 @@ struct MusicHomeView: View {
     private var actionRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                // Like chip, YouTube Music's thumb: toggles and persists
-                // locally.
-                HStack(spacing: 0) {
-                    Button {
-                        let wasLiked = player.isLiked
-                        player.toggleLike()
-                        if wasLiked { Haptics.tap() } else { Haptics.success() }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                                .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
-                            if let likes = archiveDetail?.like {
-                                Text(BiliVideoDetail.countText(likes))
-                            }
+                Button {
+                    let wasLiked = player.isLiked
+                    player.toggleLike()
+                    if wasLiked { Haptics.tap() } else { Haptics.success() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .foregroundStyle(player.isLiked ? Color.yellow : Color.white)
+                        if let likes = archiveDetail?.like {
+                            Text(BiliVideoDetail.countText(likes))
                         }
-                        .padding(.leading, 12)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
                     }
-                    .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
-                }
-            .background(PlayerStyle.surface, in: Capsule())
-            Button {
-                player.presentedSheet = .comments(player.track.bvid)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bubble.left.fill")
-                    if let reply = archiveDetail?.reply {
-                        Text(String(reply))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(minWidth: 44, minHeight: 44)
-                .background(PlayerStyle.surface, in: Capsule())
-                .lineLimit(1)
-            }
-            .accessibilityLabel("评论")
-            Button {
-                Haptics.tap()
-                player.favToBilibili(bvid: player.track.bvid)
-            } label: {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
                     .padding(.horizontal, 14)
                     .frame(minWidth: 44, minHeight: 44)
-                    .background(PlayerStyle.surface, in: Capsule())
-            }
-            .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
-            Menu {
-                Button("加入歌单", systemImage: "music.note.list") {
-                    mainPicker.present(.toggle(item: player.track))
+                    .contentShape(Rectangle())
                 }
-                Button("收进指定收藏夹…") {
-                    favoriteTarget = FavoriteTarget(id: player.track.bvid)
-                }
-            } label: {
-                HStack(spacing: 6) { Image(systemName: "plus"); Text("保存") }
+                .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
+                .background(PlayerStyle.surface, in: Capsule())
+                Button {
+                    player.presentedSheet = .comments(player.track.bvid)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bubble.left.fill")
+                        if let reply = archiveDetail?.reply {
+                            Text(String(reply))
+                        }
+                    }
                     .padding(.horizontal, 14)
                     .frame(minWidth: 44, minHeight: 44)
                     .background(PlayerStyle.surface, in: Capsule())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .accessibilityLabel("保存到歌单")
+                }
+                .accessibilityLabel("评论")
+                Button {
+                    Haptics.tap()
+                    player.favToBilibili(bvid: player.track.bvid)
+                } label: {
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(player.isFavToBilibili ? Color.yellow : Color.white)
+                        .padding(.horizontal, 14)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(PlayerStyle.surface, in: Capsule())
+                }
+                .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
+                .accessibilityHint("长按选择收藏夹")
+                .contextMenu {
+                    Button("收进指定收藏夹…", systemImage: "folder.badge.plus") {
+                        favoriteTarget = FavoriteTarget(id: player.track.bvid)
+                    }
+                }
             }
             .padding(.horizontal, PlayerStyle.sidePadding)
         }
+        .defaultScrollAnchor(.center)
         .font(.callout.weight(.semibold))
         .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func playbackControls(compact: Bool) -> some View {
