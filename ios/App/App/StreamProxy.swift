@@ -26,7 +26,7 @@ final class StreamProxyServer {
     /// on akamaized). Anything else is refused so the proxy stays a helper for
     /// this app only.
     private static let allowedHostSuffixes = [
-        "bilivideo.com", "bilivideo.cn", "bilibili.com", "akamaized.net", "hdslb.com",
+        "bilivideo.com", "bilivideo.cn", "bilivideo.net", "bilibili.com", "akamaized.net", "hdslb.com",
     ]
 
     /// Hop-by-hop headers a relay must not forward; everything else from the
@@ -65,10 +65,11 @@ final class StreamProxyServer {
     /// Wraps a CDN URL so AVPlayer can request it without custom headers.
     /// The target is encoded with unreserved characters only so it survives
     /// the query round trip byte for byte.
-    func proxyURL(for remote: URL) -> URL? {
-        guard let base = baseURL else { return nil }
+    func proxyURL(for remote: URL, dashAudio: Bool = false) -> URL? {
+        guard Self.permits(remote), let base = baseURL else { return nil }
         let encoded = remote.absoluteString.addingPercentEncoding(withAllowedCharacters: Self.unreservedCharacters) ?? remote.absoluteString
-        return URL(string: "\(base.absoluteString)/stream?target=\(encoded)")
+        let path = dashAudio ? "stream.m4a" : "stream"
+        return URL(string: "\(base.absoluteString)/\(path)?target=\(encoded)")
     }
 
     /// Starts the listener if needed and waits until it can serve requests.
@@ -149,12 +150,14 @@ final class StreamProxyServer {
             return
         }
         let method = String(requestLine[0])
+        let dashAudio = requestLine[1].hasPrefix("/stream.m4a?")
 
         var outbound = URLRequest(url: target)
         outbound.httpMethod = method
         outbound.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         for (key, value) in Self.injectedHeaders { outbound.setValue(value, forHTTPHeaderField: key) }
-        if let range = headers["range"] { outbound.setValue(range, forHTTPHeaderField: "Range") }
+        let range = headers["range"]
+        if let range { outbound.setValue(range, forHTTPHeaderField: "Range") }
 
         Task {
             do {
@@ -165,12 +168,47 @@ final class StreamProxyServer {
                     let name = "\(key)".lowercased()
                     if !Self.hopByHopHeaders.contains(name) { relayed[name] = "\(value)" }
                 }
-                if http.statusCode == 200 { relayed["accept-ranges"] = relayed["accept-ranges"] ?? "bytes" }
-                try await reply(connection, status: http.statusCode, headers: relayed)
+                var status = http.statusCode
+                var skip = 0
+                var remaining: Int?
+                if status == 200 || status == 206 {
+                    let mime = (http.mimeType ?? "").lowercased()
+                    guard !mime.hasPrefix("text/"), mime != "application/json" else {
+                        bytes.task.cancel()
+                        try await reply(connection, status: 502, headers: ["Content-Length": "0"])
+                        await finish(connection)
+                        return
+                    }
+                    if dashAudio { relayed["content-type"] = "audio/mp4" }
+                    if status == 200, let length = relayed["content-length"].flatMap(Int.init), length >= 0 {
+                        relayed["accept-ranges"] = "bytes"
+                        if method == "GET", let range, let slice = Self.byteSlice(range, length: length) {
+                            guard !slice.isEmpty else {
+                                bytes.task.cancel()
+                                try await reply(connection, status: 416, headers: [
+                                    "Content-Range": "bytes */\(length)", "Content-Length": "0"
+                                ])
+                                await finish(connection)
+                                return
+                            }
+                            status = 206
+                            skip = slice.lowerBound
+                            remaining = slice.count
+                            relayed["content-length"] = String(slice.count)
+                            relayed["content-range"] = "bytes \(slice.lowerBound)-\(slice.upperBound - 1)/\(length)"
+                        }
+                    }
+                }
+                try await reply(connection, status: status, headers: relayed)
                 if method != "HEAD" {
                     var buffered = Data()
-                    for try await chunk in bytes {
-                        buffered.append(chunk)
+                    for try await byte in bytes {
+                        if skip > 0 { skip -= 1; continue }
+                        buffered.append(byte)
+                        if let count = remaining {
+                            remaining = count - 1
+                            if count == 1 { bytes.task.cancel(); break }
+                        }
                         if buffered.count >= 32 * 1024 {
                             try await send(connection, buffered)
                             buffered.removeAll(keepingCapacity: true)
@@ -183,6 +221,23 @@ final class StreamProxyServer {
                 connection.cancel()
             }
         }
+    }
+
+    // A CDN may ignore a single byte range. An empty slice indicates a valid
+    // but unsatisfiable request. Invalid or multipart requests stay untouched.
+    static func byteSlice(_ range: String, length: Int) -> Range<Int>? {
+        guard length >= 0, range.lowercased().hasPrefix("bytes=") else { return nil }
+        let bounds = range.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+        guard bounds.count == 2 else { return nil }
+        if bounds[0].isEmpty {
+            guard let suffix = Int(bounds[1]), suffix >= 0 else { return nil }
+            return max(0, length - suffix)..<length
+        }
+        guard let start = Int(bounds[0]), start >= 0 else { return nil }
+        if bounds[1].isEmpty { return min(start, length)..<length }
+        guard let end = Int(bounds[1]), end >= start else { return nil }
+        guard start < length else { return length..<length }
+        return start..<(min(end, length - 1) + 1)
     }
 
     private func resolvedTarget(_ rawPath: String) -> URL? {

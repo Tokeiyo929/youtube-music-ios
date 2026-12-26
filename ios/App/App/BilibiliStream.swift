@@ -32,14 +32,35 @@ struct BilibiliStream {
     }
 }
 
+/// Count one completed online start across all retries, not each HTTP request.
+struct PlaybackStartStats {
+    private(set) var started = 0
+    private(set) var failed = 0
+    private var pending = false
+
+    mutating func begin() { pending = true }
+    mutating func cancel() { pending = false }
+    mutating func finish(playing: Bool) {
+        guard pending else { return }
+        pending = false
+        if playing { started += 1 } else { failed += 1 }
+    }
+
+    var summary: String {
+        let total = started + failed
+        guard total > 0 else { return "暂无样本" }
+        let rate = String(format: "%.2f%%", 100 * Double(failed) / Double(total))
+        return "失败 \(failed)/\(total) · \(rate)"
+    }
+}
+
 /// Parses Bilibili playurl responses (fnval=16 DASH) into CDN stream URLs.
 /// Resolution must happen on-device: the playurl API rejects datacenter IPs,
 /// so proxying it through the worker always fails in production.
 enum BilibiliStreamResolver {
     /// Progressive-MP4 request: without fnval=16 Bilibili returns a plain MP4
     /// under durl instead of fMP4 DASH segments. AVPlayer plays that single
-    /// progressive file far more reliably, so it is requested first and DASH
-    /// stays as the fallback.
+    /// progressive file without assembling separate audio and video tracks.
     static func html5RequestURL(bvid: String, cid: UInt64) -> URL? {
         var components = URLComponents(string: "https://api.bilibili.com/x/player/playurl")
         components?.queryItems = [
@@ -69,13 +90,14 @@ enum BilibiliStreamResolver {
     /// user picked before (quality selector); `preferredAudioID` does the
     /// same for the 音质 selector. A tier the payload does not offer falls
     /// back to the payload's own first entry.
-    static func resolve(_ data: Data, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil) -> BilibiliStream? {
+    static func resolve(_ data: Data, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil,
+                        permits: (URL) -> Bool = { _ in true }) -> BilibiliStream? {
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data), payload.code == 0 else { return nil }
         let body = payload.data
         if let dash = body?.dash {
             func pick(_ entries: [Payload.Media]?, preferred: Int?) -> (BilibiliStream.Tier?, [BilibiliStream.Tier]) {
                 let usable = (entries ?? []).compactMap { entry -> BilibiliStream.Tier? in
-                    let urls = candidates(entry)
+                    let urls = candidates(entry).filter(permits)
                     guard let first = urls.first else { return nil }
                     return .init(id: entry.id ?? 0, url: first, backups: Array(urls.dropFirst()))
                 }
@@ -92,7 +114,7 @@ enum BilibiliStreamResolver {
             }
         }
         guard let entry = body?.durl?.first else { return nil }
-        let urls = candidates(entry)
+        let urls = candidates(entry).filter(permits)
         guard let url = urls.first else { return nil }
         let backups = Array(urls.dropFirst())
         return BilibiliStream(audioURL: url, videoURL: url, audioBackups: backups, videoBackups: backups, qualityID: body?.quality)
@@ -104,7 +126,7 @@ enum BilibiliStreamResolver {
         let primary = [media.baseUrl, media.base_url, media.url].compactMap { $0 }
         let all = primary + (media.backupUrl ?? []) + (media.backup_url ?? [])
         var seen = Set<URL>()
-        return all.compactMap { raw in
+        let urls: [URL] = all.compactMap { raw in
             var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if value.hasPrefix("//") { value = "https:" + value }
             if value.hasPrefix("http://") { value = "https://" + String(value.dropFirst(7)) }
@@ -112,6 +134,20 @@ enum BilibiliStreamResolver {
                   url.user == nil, url.password == nil, seen.insert(url).inserted else { return nil }
             return url
         }
+        // Prefer normal mirrors over peer/redirect routes. Only use signed
+        // URLs supplied by this response, without rewriting hosts or queries.
+        var mirrors: [URL] = []
+        var deferred: [URL] = []
+        for url in urls {
+            let host = url.host?.lowercased() ?? ""
+            let peer = host.contains(".mcdn.") || host.contains("-302.") ||
+                URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains {
+                    $0.name == "os" && $0.value == "mcdn"
+                } == true
+            if peer || !StreamProxyServer.permits(url) { deferred.append(url) }
+            else { mirrors.append(url) }
+        }
+        return mirrors + deferred
     }
 
     /// The 数据节省 audio bias: the cheapest tier in the label ladder.
@@ -178,6 +214,13 @@ enum BilibiliStreamResolver {
         struct Dash: Decodable {
             let audio: [Media]?
             let video: [Media]?
+
+            private enum CodingKeys: String, CodingKey { case audio, video }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                audio = try? c.decode([Media].self, forKey: .audio)
+                video = try? c.decode([Media].self, forKey: .video)
+            }
         }
 
         struct Media: Decodable {
@@ -187,6 +230,18 @@ enum BilibiliStreamResolver {
             let backupUrl: [String]?
             let backup_url: [String]?
             let id: Int?
+
+            private enum CodingKeys: String, CodingKey { case url, baseUrl, base_url, backupUrl, backup_url, id }
+            init(from decoder: Decoder) {
+                let c = try? decoder.container(keyedBy: CodingKeys.self)
+                url = try? c?.decode(String.self, forKey: .url)
+                baseUrl = try? c?.decode(String.self, forKey: .baseUrl)
+                base_url = try? c?.decode(String.self, forKey: .base_url)
+                backupUrl = (try? c?.decode([String?].self, forKey: .backupUrl))?.compactMap { $0 }
+                backup_url = (try? c?.decode([String?].self, forKey: .backup_url))?.compactMap { $0 }
+                id = (try? c?.decode(Int.self, forKey: .id))
+                    ?? (try? c?.decode(String.self, forKey: .id)).flatMap { Int($0) }
+            }
         }
     }
 }

@@ -75,7 +75,7 @@ extension MusicService {
         if stream.isMuxed { return progressiveSource(stream) }
         if !video, let primary = stream.audioURL {
             // Mount immediately so the player's buffering deadline also covers track discovery.
-            return PlaybackSource(item: mediaItem(for: primary), stream: stream, backups: stream.audioBackups)
+            return PlaybackSource(item: mediaItem(for: primary, dashAudio: true), stream: stream, backups: stream.audioBackups)
         }
         if let item = await makeVideoItem(from: stream) {
             return PlaybackSource(item: item, stream: stream, backups: [])
@@ -97,12 +97,12 @@ extension MusicService {
                               backups: stream.videoBackups.filter { $0 != url })
     }
 
-    func mediaItem(for remote: URL) -> AVPlayerItem {
-        AVPlayerItem(asset: mediaAsset(for: remote))
+    func mediaItem(for remote: URL, dashAudio: Bool = false) -> AVPlayerItem {
+        AVPlayerItem(asset: mediaAsset(for: remote, dashAudio: dashAudio))
     }
 
-    private func mediaAsset(for remote: URL) -> AVURLAsset {
-        if let local = StreamProxyServer.shared.proxyURL(for: remote) { return AVURLAsset(url: local) }
+    private func mediaAsset(for remote: URL, dashAudio: Bool = false) -> AVURLAsset {
+        if let local = StreamProxyServer.shared.proxyURL(for: remote, dashAudio: dashAudio) { return AVURLAsset(url: local) }
         let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": StreamProxyServer.injectedHeaders]
         return AVURLAsset(url: remote, options: options)
     }
@@ -110,7 +110,7 @@ extension MusicService {
     private func loadTrack(_ type: AVMediaType, urls: [URL]) async -> (AVURLAsset, AVAssetTrack)? {
         for url in urls {
             guard !Task.isCancelled else { return nil }
-            let asset = mediaAsset(for: url)
+            let asset = mediaAsset(for: url, dashAudio: type == .audio)
             if let track = try? await asset.loadTracks(withMediaType: type).first { return (asset, track) }
         }
         return nil

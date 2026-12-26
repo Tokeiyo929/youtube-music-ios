@@ -1612,7 +1612,8 @@ final class BiliDirectClient {
                 guard !Task.isCancelled else { return nil }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if status == 200,
-                   let stream = BilibiliStreamResolver.resolve(data, preferredVideoID: videoQuality, preferredAudioID: audioQuality),
+                   let stream = BilibiliStreamResolver.resolve(data, preferredVideoID: videoQuality, preferredAudioID: audioQuality,
+                                                              permits: StreamProxyServer.permits),
                    stream.audioURL != nil, !video || stream.videoURL != nil, !progressive || stream.isMuxed {
                     note("playurl " + format + " ready")
                     return stream

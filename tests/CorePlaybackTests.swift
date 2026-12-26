@@ -7125,20 +7125,45 @@ struct CorePlaybackTests {
         defer { session.invalidateAndCancel() }
         let client = BiliDirectClient(session: session)
         var attempts: [String] = []
-        for (id, expected) in [("BVFallback", 2), ("BVTransient", 3), ("BVDropped", 2), ("BVOffline", 1), ("BVLimited", 1)] {
+        for (id, expected) in [("BVFallback", 2), ("BVBadHost", 2), ("BVTransient", 3), ("BVDropped", 2), ("BVOffline", 1), ("BVLimited", 1)] {
             attempts.removeAll()
             let result = await client.playbackStream(bvid: id, cid: 1, video: false,
                                                      videoQuality: nil, audioQuality: nil, progressiveFirst: false) {
                 attempts.append($0)
             }
             precondition(attempts.count == expected && attempts.first?.contains("DASH") == true)
-            if id == "BVFallback" || id == "BVDropped" {
+            if id == "BVFallback" || id == "BVBadHost" || id == "BVDropped" {
                 precondition(result?.isMuxed == true && attempts.last?.contains("MP4") == true)
             } else { precondition(result == nil) }
         }
     }
 
     static func streamResolverChecks() {
+        var tally = PlaybackStartStats()
+        tally.begin()
+        tally.cancel()
+        tally.finish(playing: false)
+        precondition(tally.failed == 0 && tally.started == 0)
+        tally.begin()
+        tally.begin()
+        tally.finish(playing: true)
+        tally.finish(playing: false)
+        precondition(tally.started == 1 && tally.failed == 0)
+        tally.begin()
+        tally.finish(playing: false)
+        precondition(tally.failed == 1 && tally.summary.contains("50.00%"))
+
+        // A malformed video track or missing backup must not discard the audio.
+        let mixed = """
+        {"code":0,"data":{"dash":{"video":"bad","audio":[null,{"id":"30280",
+        "baseUrl":"https://ip.mcdn.bilivideo.cn/v1/resource",
+        "backupUrl":["https://bad.invalid/a",null,"https://edge.bilivideo.net/a?os=mcdn",
+        "https://mirror.bilivideo.com/a?token=a%2Bb","https://mirror.bilivideo.com/a?token=a%2Bb"]}]}}}
+        """
+        let ranked = BilibiliStreamResolver.resolve(Data(mixed.utf8), permits: StreamProxyServer.permits)
+        precondition(ranked?.audioQualityID == 30280)
+        precondition(ranked?.audioURL?.absoluteString == "https://mirror.bilivideo.com/a?token=a%2Bb")
+        precondition(ranked?.audioBackups.compactMap(\.host) == ["ip.mcdn.bilivideo.cn", "edge.bilivideo.net"])
         // fnval=16 DASH payload: audio and video resolve to the first CDN URLs.
         let dash = #"{"code":0,"message":"OK","data":{"dash":{"audio":[{"baseUrl":"https://upos.example/audio.m4s","base_url":"https://upos.example/audio-fallback.m4s"}],"video":[{"base_url":"https://upos.example/video.m4s"}]}}}"#
         let stream = BilibiliStreamResolver.resolve(Data(dash.utf8))
@@ -7256,14 +7281,32 @@ struct CorePlaybackTests {
         precondition(via?.query?.hasPrefix("target=http") == true, "proxy URL should wrap the target")
 
         var request = URLRequest(url: via!)
-        request.setValue("bytes=1024-", forHTTPHeaderField: "Range")
+        request.setValue("bytes=6-9", forHTTPHeaderField: "Range")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { preconditionFailure("non-HTTP proxy response") }
-        precondition(http.statusCode == 200, "expected 200, got \(http.statusCode)")
-        precondition(String(decoding: data, as: UTF8.self) == "HELLO-DASH-SEGMENT", "body mismatch")
+        precondition(http.statusCode == 206)
+        precondition(http.value(forHTTPHeaderField: "Content-Range") == "bytes 6-9/18")
+        precondition(http.value(forHTTPHeaderField: "Content-Length") == "4")
+        precondition(String(decoding: data, as: UTF8.self) == "DASH")
         precondition(http.value(forHTTPHeaderField: "X-Echo-Referer") == "https://www.bilibili.com/", "Referer not injected")
         precondition(http.value(forHTTPHeaderField: "X-Echo-User-Agent")?.hasPrefix("Mozilla/5.0 (iPhone") == true, "browser User-Agent not injected")
-        precondition(http.value(forHTTPHeaderField: "X-Echo-Range") == "bytes=1024-", "Range not forwarded")
+        precondition(http.value(forHTTPHeaderField: "X-Echo-Range") == "bytes=6-9", "Range not forwarded")
+        precondition(StreamProxyServer.byteSlice("bytes=-3", length: 18) == 15..<18)
+        precondition(StreamProxyServer.byteSlice("bytes=0-99", length: 18) == 0..<18)
+        precondition(StreamProxyServer.byteSlice("bytes=5-", length: 18) == 5..<18)
+        precondition(StreamProxyServer.byteSlice("bytes=2-1", length: 18) == nil)
+        precondition(StreamProxyServer.byteSlice("bytes=0-1,4-5", length: 18) == nil)
+        let hinted = StreamProxyServer.shared.proxyURL(for: target, dashAudio: true)!
+        precondition(hinted.pathExtension == "m4a")
+        var probe = URLRequest(url: hinted)
+        probe.setValue("bytes=0-1", forHTTPHeaderField: "Range")
+        let (prefix, prefixResponse) = try await URLSession.shared.data(for: probe)
+        precondition(prefix == Data("HE".utf8) && prefixResponse.mimeType == "audio/mp4")
+        probe.setValue("bytes=1024-", forHTTPHeaderField: "Range")
+        let (beyond, unsatisfied) = try await URLSession.shared.data(for: probe)
+        precondition(beyond.isEmpty && (unsatisfied as? HTTPURLResponse)?.statusCode == 416)
+        let (full, fullResponse) = try await URLSession.shared.data(from: hinted)
+        precondition(full == Data("HELLO-DASH-SEGMENT".utf8) && (fullResponse as? HTTPURLResponse)?.statusCode == 200)
         precondition(http.value(forHTTPHeaderField: "Accept-Ranges") == "bytes")
 
         var head = URLRequest(url: via!)
@@ -8661,11 +8704,13 @@ private final class PlaybackFixture: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(code))
             return
         }
-        let playable = (query.contains("BVFallback") || query.contains("BVDropped")) && query.contains("fnval=0")
-        let status = playable ? 200 : (query.contains("BVLimited") ? 429 : 503)
+        let badHost = query.contains("BVBadHost") && query.contains("fnval=16")
+        let playable = (query.contains("BVFallback") || query.contains("BVDropped") || query.contains("BVBadHost")) && query.contains("fnval=0")
+        let status = playable || badHost ? 200 : (query.contains("BVLimited") ? 429 : 503)
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        let body = playable ? #"{"code":0,"data":{"durl":[{"url":"https://test.bilivideo.cn/a.mp4"}]}}"# : "{}"
+        let body = badHost ? #"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://unexpected.invalid/file"}]}}}"#
+            : playable ? #"{"code":0,"data":{"durl":[{"url":"https://test.bilivideo.cn/a.mp4"}]}}"# : "{}"
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }

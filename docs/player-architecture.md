@@ -17,7 +17,9 @@
 - [MusicService.swift](../ios/App/App/MusicService.swift) 按当前模式准备播放源，负责解析地址、组装音视频轨和提供备用地址。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和自动接续共用响应解码，缺少 cid 时才查询视频详情。
 - [PlaybackClock.swift](../ios/App/App/PlaybackClock.swift) 通过 AVPlayer 的周期和边界回调更新进度、歌词行及 A-B 循环。停播或更换媒体时释放观察者。[PlaybackActivityPublisher.swift](../ios/App/App/PlaybackActivityPublisher.swift) 负责实时活动更新。
 - 取播放地址时沿用 B 站登录会话，跳过过期的接口缓存。每次取址的空闲超时为 5 秒，DASH 和 MP4 均未成功且出现暂时性网络或服务故障时，最多补试一次。离线或收到限流回应时停止本轮取址。媒体请求由本机代理转发，不附带登录凭据。
-- 在线媒体加载出错或连续缓冲 8 秒时，尝试备用线路。所有线路失败且仍在线播放时，刷新一次地址并优先尝试另一种格式。换线沿用原队列、播放进度和计数。暂停、换曲和退出账号会取消缓冲计时。
+- 同一首歌切换模式时，音质一致且音轨已就绪就复用媒体资源，两个播放器各自持有独立播放项。音频模式关闭画面轨。独立音轨通过带有 m4a 扩展名的本地地址挂载，代理只向允许的域名转发，保留原始签名和查询参数。若上游忽略单段 Range 且返回完整长度，代理按请求范围转成 206，超出文件末尾则返回 416。
+- 「播放诊断」按音频和视频分别统计本次运行的在线起播。以播放器进入播放状态为成功，最终放弃本次起播为失败，自动换线不增加分母。缓存命中、用户中途暂停和换曲取消不计入。样本随播放器会话重置，未上传诊断数据。线上失败率需要真机网络样本验证。
+- 在线媒体加载出错或连续缓冲 8 秒时，尝试备用线路。首次加载有备用地址且无需定位时，等待 4 秒就换线。所有线路失败且仍在线播放时，刷新一次地址并优先尝试另一种格式。换线沿用原队列、播放进度和计数。暂停、换曲和退出账号会取消缓冲计时。
 - 切换音质时保留原播放源，等新媒体就绪后再释放。加载失败和播放途中失败都按当前媒体对象处理，先尝试备用地址，切换失败时可退回原播放源。已经暂停或离线时，在线源失败不会触发自动切歌。 播放状态只记录本次自动暂停的原因。耳机回连、网络恢复和音频中断结束各自只能恢复一次。手动暂停、睡眠定时器到期、重新播放和切歌都会清除该状态。
 - 视频在进入 Video 模式时挂载。视频播放使用渐进式 MP4，DASH 源将视频轨和音频轨装入同一个 AVPlayerItem。手动切换模式时继承进度和播放状态。省流或关闭自动播放视频时，点顶部「视频」可临时切换本曲，不改动全局设置和该曲的播放偏好。换曲、切回音频或进入蜂窝网络时重新应用设置。新模式加载失败时，若原播放器仍就绪且当前网络策略允许，就切回原模式。进度条和全屏横滑在拖动期间只预览，松手才跳转。换曲或切换播放模式会取消旧手势。点击歌词、链接定位或切换音视频时，保留目标秒数，等当前媒体就绪后先定位再按原状态播放。连续定位只接受最后一次回调。[InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt)
 - 缓冲范围由当前媒体的 `loadedTimeRanges` 变化驱动，暂停时仍会更新。进度条只显示从预览位置或播放头开始的连续区间，诊断页按实际播放位置计算剩余缓冲秒数。
@@ -89,6 +91,8 @@
 本机播放历史按日期分组，并按曲名、艺人或视频 ID 搜索。播放全部和随机播放只取筛选后可播放的曲目，使用历史行对应的分 P。没有可播放结果时两个操作均禁用。点正在播放的歌曲可暂停或继续，更多菜单和侧滑提供移除操作。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
 ## 开源源码参考
+
+- [PiliPlus 的 CDN 选择](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/main/lib/utils/video_utils.dart) 区分普通镜像与 MCDN。本项目只对响应中给出的地址排序，保留备用地址。[AndroidX Media3 的 HTTP 数据源](https://github.com/androidx/media/blob/release/libraries/datasource/src/main/java/androidx/media3/datasource/DefaultHttpDataSource.java) 处理服务器忽略 Range 的情况，本地代理据此在返回整份数据时跳过偏移并限制输出长度。
 
 - 横屏的画面和控制区布局参考 [InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt)。下载状态按媒体身份匹配，参考 [DownloadUtil.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/DownloadUtil.kt)。
 - 统计数据的组织参考 [StatsViewModel.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/viewmodels/StatsViewModel.kt)。InnerTune 的 [DatabaseDao.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/db/DatabaseDao.kt) 按播放事件汇总时长，本项目沿用设备上的视频计数与最近播放记录。

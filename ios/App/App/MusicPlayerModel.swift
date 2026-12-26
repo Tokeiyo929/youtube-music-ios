@@ -387,6 +387,13 @@ final class MusicPlayerModel {
         lines.append(String(format: "缓冲 %.1fs", health))
         let statusName = isBuffering ? "缓冲中" : Self.controlStatusName(activePlayer.timeControlStatus)
         lines.append("状态 \(statusName)")
+        if let stream = currentStream {
+            lines.append("格式 \(stream.isMuxed ? "MP4" : "DASH") · 剩余备用线路 \(mountedStreams[mode]?.backups.count ?? 0)")
+        }
+        lines.append("本次运行 · 在线起播")
+        lines.append("音频 \((startStats[.audio] ?? PlaybackStartStats()).summary)")
+        lines.append("视频 \((startStats[.video] ?? PlaybackStartStats()).summary)")
+        if let lastStreamError { lines.append("最近失败 \(lastStreamError)") }
         lines.append("视频 \(isVideoPlaybackOn ? "开" : "关") · 数据节省 \(isDataSaverOn ? "开" : "关")")
         lines.append(String(format: "位置 %.0f/%.0f 秒", now, playbackState.duration))
         return lines
@@ -441,6 +448,9 @@ final class MusicPlayerModel {
     private var manualVideoSelection = false
     @ObservationIgnored private var previousSources: [PlaybackMode: (asset: AVAsset, stream: MountedStream?)] = [:]
     private var mountedStreams: [PlaybackMode: MountedStream] = [:]
+    private var startStats: [PlaybackMode: PlaybackStartStats] = [:]
+    private var lastStreamError: String?
+    private var streamDetail: String?
     private(set) var trackSelection = UUID()
     @ObservationIgnored private var pendingRadioAdvance: UUID?
     @ObservationIgnored private(set) var playbackCommand = 0
@@ -764,6 +774,12 @@ final class MusicPlayerModel {
                   status == item.status else { return }
             self.note("\(label) status=\(Self.itemStatusName(status)) err=\(item.error?.localizedDescription ?? "none")")
             if status == .readyToPlay {
+                // An MP4 or a reused composition can contain both tracks.
+                if slot == .audio {
+                    for track in item.tracks where track.assetTrack?.mediaType == .video {
+                        track.isEnabled = false
+                    }
+                }
                 self.previousSources[slot] = nil
                 guard player === self.activePlayer else { return }
                 self.activateReadyItem()
@@ -802,13 +818,19 @@ final class MusicPlayerModel {
         let player = slot == .audio ? audioPlayer : videoPlayer
         // Status and failed-to-end can both fire, including after a retry.
         guard profileActive, item === player.currentItem else { return }
-        if slot == mode { capturePlaybackPosition() }
+        if slot == mode {
+            capturePlaybackPosition()
+            let http = item.errorLog()?.events.last?.errorStatusCode
+            let code = item.error.map { ($0 as NSError).code } ?? http
+            streamDetail = code.map { "播放器 \($0)" } ?? "媒体缓冲超时或中断"
+        }
         if slot == .audio, recoverCachedAudio(item) { return }
         let exhausted = mountedStreams[slot]
         if let next = mountedStreams[slot]?.backups.first {
             mountedStreams[slot]?.backups.removeFirst()
             note("switching to backup CDN")
-            replaceItem(musicService.mediaItem(for: next), for: slot)
+            let dashAudio = slot == .audio && exhausted?.stream.isMuxed == false
+            replaceItem(musicService.mediaItem(for: next, dashAudio: dashAudio), for: slot)
             return
         }
         if let previous = previousSources.removeValue(forKey: slot) {
@@ -849,6 +871,11 @@ final class MusicPlayerModel {
     }
 
     private func failPlayback() {
+        if isPlaying {
+            startStats[mode, default: PlaybackStartStats()].finish(playing: false)
+            let kind = mode == .audio ? "音频" : "视频"
+            lastStreamError = kind + " · " + (streamDetail ?? "无可用播放地址")
+        }
         if restorePreviousMode() { return }
         queueEnded = false
         let shouldAdvance = isPlaying && pathIsAvailable && sleepTimer != .afterTrack
@@ -914,6 +941,8 @@ final class MusicPlayerModel {
     }
 
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
+        startStats[mode]?.cancel()
+        streamDetail = nil
         trackFade = fadeIn && crossfadeSeconds > 0 ? .rising : .steady
         trackSelection = UUID()
         manualVideoSelection = false
@@ -979,8 +1008,10 @@ final class MusicPlayerModel {
         bufferingDeadline = nil
         guard isBuffering, let item = activePlayer.currentItem, mountedStreams[mode] != nil else { return }
         let slot = mode
+        let hasBackup = mountedStreams[slot]?.backups.isEmpty == false
+        let fastFailover = hasBackup && item.status != .readyToPlay && seekRequest == nil
         bufferingDeadline = Task { [weak self, weak item] in
-            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            do { try await Task.sleep(for: .seconds(fastFailover ? 4 : 8)) } catch { return }
             guard let self, let item, self.profileActive, self.isPlaying, self.mode == slot,
                   item === self.activePlayer.currentItem, self.activePlayer.timeControlStatus != .playing else { return }
             self.note("stream buffering timeout")
@@ -1004,7 +1035,14 @@ final class MusicPlayerModel {
     @discardableResult
     private func requestStreams(force: Bool = false, replacingMuxed: Bool? = nil) -> Task<Void, Never>? {
         guard profileActive else { return nil }
-        suppressVideoIfNeeded()
+        if mode == .video { suppressVideoIfNeeded() }
+        // A manual video override expires on return to audio. Let the audio
+        // player take a ready asset before releasing the hidden video item.
+        defer {
+            if mode == .audio, !canSelectVideo, videoPlayer.currentItem != nil {
+                replaceItem(nil, for: .video)
+            }
+        }
         let audioQuality = streamAudioQuality
         let intent = StreamIntent(selection: trackSelection, mode: mode,
                                   videoQuality: mode == .video ? preferredVideoQuality : nil, audioQuality: audioQuality)
@@ -1013,6 +1051,13 @@ final class MusicPlayerModel {
         cancelStreamLoad()
         let changed = mountedStreams[mode].map { $0.intent != intent } ?? false
         guard force || needsStream || changed else { return nil }
+        if needsStream, isPlaying, replacingMuxed == nil {
+            startStats[mode, default: PlaybackStartStats()].begin()
+            streamDetail = nil
+        }
+        // Reuse the ready asset for this exact selection. AVPlayerItem itself
+        // belongs to one player, so each mode gets a separate item and clock.
+        if !force, needsStream, reuseReadySource(intent) { return nil }
         guard track.cid != 0 else {
             if needsStream { failPlayback() }
             return nil
@@ -1035,12 +1080,30 @@ final class MusicPlayerModel {
         return task
     }
 
+    private func reuseReadySource(_ intent: StreamIntent) -> Bool {
+        let other: PlaybackMode = intent.mode == .audio ? .video : .audio
+        let player = other == .audio ? audioPlayer : videoPlayer
+        guard let source = mountedStreams[other], source.intent.selection == intent.selection,
+              source.intent.audioQuality == intent.audioQuality,
+              let item = player.currentItem, item.status == .readyToPlay else { return false }
+        // A separate DASH audio asset cannot supply a picture.
+        if intent.mode == .video && (!source.stream.isMuxed || intent.videoQuality != nil) { return false }
+        let backups = source.stream.isMuxed ? source.backups : source.stream.audioBackups
+        mountedStreams[intent.mode] = MountedStream(intent: intent, stream: source.stream,
+                                                    backups: backups, refreshed: false)
+        isResolveFailed = false
+        replaceItem(AVPlayerItem(asset: item.asset), for: intent.mode)
+        updateNowPlaying()
+        return true
+    }
+
     private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID, replacingMuxed: Bool?) async {
         let source = await musicService.preparePlayback(
             for: target, video: intent.mode == .video, videoQuality: intent.videoQuality,
             audioQuality: intent.audioQuality, replacingMuxed: replacingMuxed
         ) { [weak self] message in
             guard self?.streamLoad?.id == id else { return }
+            self?.streamDetail = message.hasSuffix(" ready") ? "媒体轨道加载失败" : message
             self?.note(message)
         }
         guard !Task.isCancelled, streamLoad?.id == id, trackSelection == intent.selection,
@@ -1111,6 +1174,7 @@ final class MusicPlayerModel {
     }
 
     private func pausePlayback(atEnd: Bool = false, resumeOn trigger: PlaybackState.ResumeTrigger? = nil) {
+        startStats[mode]?.cancel()
         audioPlayer.pause()
         videoPlayer.pause()
         if atEnd {
@@ -3084,6 +3148,7 @@ final class MusicPlayerModel {
 
     private func recordAudiblePlay() {
         guard profileActive, isPlaying, activePlayer.currentItem != nil else { return }
+        startStats[mode]?.finish(playing: true)
         if consecutiveResolveFailures != 0 { consecutiveResolveFailures = 0 }
         guard countedSelection != trackSelection else { return }
         countedSelection = trackSelection
@@ -3301,6 +3366,8 @@ final class MusicPlayerModel {
     }
 
     private func switchMode(to target: PlaybackMode, allowFallback: Bool = false) {
+        startStats[mode]?.cancel()
+        streamDetail = nil
         let outgoing = activePlayer
         modeFallback = allowFallback && outgoing.currentItem?.status == .readyToPlay ? mode : nil
         playbackClock.stop()
@@ -7055,12 +7122,24 @@ extension MusicPlayerModel {
                 && abs(self.videoPlayer.currentTime().seconds - 1) < 0.05
         }
         let retainedSetting = !isVideoPlaybackOn && !isPlaying
+        // Exercise the production video → audio path without an existing
+        // audio item. cid=0 prevents any network rescue from masking a miss.
+        let readyAsset = videoPlayer.currentItem?.asset
+        let videoIntent = StreamIntent(selection: selection, mode: .video,
+                                       videoQuality: nil, audioQuality: streamAudioQuality)
+        mountedStreams[.video] = MountedStream(intent: videoIntent,
+            stream: BilibiliStream(audioURL: url, videoURL: url), backups: [], refreshed: false)
+        replaceItem(nil, for: .audio)
         setPlaybackMode(.audio)
         let switchedToAudio = await waitForPlaybackCheck {
             self.mode == .audio && self.activePlayer === self.audioPlayer && self.seekRequest == nil
                 && abs(self.audioPlayer.currentTime().seconds - 1) < 0.05
         }
-        let overrideCleared = !canSelectVideo
+        let overrideCleared = !canSelectVideo && videoPlayer.currentItem == nil
+        guard let readyAsset, audioPlayer.currentItem?.asset === readyAsset else {
+            print("AUTOTEST video asset not reused for audio")
+            return false
+        }
         setVideoPlayback(videoSetting)
         guard switchedToVideo, switchedToAudio, retainedSetting, overrideCleared,
               trackSelection == selection, !isPlaying else {
