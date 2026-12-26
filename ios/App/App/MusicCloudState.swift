@@ -24,13 +24,14 @@ enum MusicCloudState {
         "network_resume_auto_play", "haptics_on", "download_notify_on",
         "historyBucket", "collapsedPlaylistGroups",
         "playlistGroupOrder", "playlistPageOrder", "playlistViewModeIsGrid",
-        "subtitle_cc_on", "video_gravity",
+        "subtitle_cc_on",
         "local_loudness_lufs", "local_silence_windows", "local_lyrics_text", "local_lyrics_payload"
     ]
     static let fields = keys.union(["library", "cover_images"])
-    // 兼容旧版快照，合并和恢复时忽略已删除的订阅和搜索筛选设置。
+    // 兼容旧版快照，合并和恢复时忽略已删除的设置。
     private static let readableFields = fields.union([
-        "local_fav_subscriptions", "favsync_auto_on", "local_search_face_duration", "local_search_face_kind"
+        "local_fav_subscriptions", "favsync_auto_on", "local_search_face_duration", "local_search_face_kind",
+        "video_gravity"
     ])
     enum Failure: Error { case invalid, stale, identity, unavailable, size, unauthorized }
 

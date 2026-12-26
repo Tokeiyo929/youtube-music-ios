@@ -964,8 +964,6 @@ final class MusicPlayerModel {
         beginPlaybackCommand()
         cancelStreamLoad()
         seekRequest = nil
-        abLoopStart = nil
-        abLoopEnd = nil
         playbackClock.stop()
         audioPlayer.pause()
         videoPlayer.pause()
@@ -1225,9 +1223,8 @@ final class MusicPlayerModel {
 
     private func observePlaybackClock() {
         guard isPlaying, !needsStream else { return }
-        let boundary = abLoopStart == nil ? nil : abLoopEnd.map { $0 * duration }
         let followsLyrics = presentedSheet?.id == PlayerSheet.lyrics.id
-        playbackClock.observe(activePlayer, loopEnd: boundary, lyrics: followsLyrics ? lyricsFace : []) { [weak self] in
+        playbackClock.observe(activePlayer, lyrics: followsLyrics ? lyricsFace : []) { [weak self] in
             self?.syncFromPlayer()
         }
     }
@@ -2668,58 +2665,6 @@ final class MusicPlayerModel {
         }
     }
 
-    /// feat 49 画面比例: the fullscreen controls' gravity chip writes
-    /// through here — the same setter a harness probe drives — so the
-    /// mode lands in UserDefaults and the video layer re-derives its
-    /// AVPlayerLayer.gravity on the next updateUIView pass.
-    func setVideoGravity(_ value: String) {
-        let sanitized = PlaybackState.sanitizedVideoGravity(value)
-        guard sanitized != videoGravity else { return }
-        videoGravity = sanitized
-        UserDefaults.standard.set(sanitized, forKey: "video_gravity")
-        note("video gravity \(PlaybackState.videoGravityLabel(for: sanitized))")
-    }
-
-    func cycleABLoop() {
-        if abLoopEnd != nil {
-            clearABLoop()
-            return
-        }
-        guard duration > 0 else { return }
-        let point = min(livePlaybackSeconds / duration, 1)
-        guard let start = abLoopStart, (point - start) * duration >= 1.0 / 600 else {
-            setABLoop(start: point, end: nil)
-            return
-        }
-        setABLoop(start: start, end: point)
-        seek(to: start * duration)
-    }
-
-    func setABLoop(start: Double?, end: Double?) {
-        let pair = PlaybackState.sanitizedABLoop(start: start, end: end)
-        guard pair.0 != abLoopStart || pair.1 != abLoopEnd else { return }
-        abLoopStart = pair.0
-        abLoopEnd = pair.1
-        if abLoopEnd != nil, trackFade != .steady {
-            trackFade = .steady
-            syncPlayerVolume()
-        }
-        observePlaybackClock()
-        note("a-b loop \(PlaybackState.abLoopLabel(start: abLoopStart, end: abLoopEnd))")
-    }
-
-    func clearABLoop() {
-        setABLoop(start: nil, end: nil)
-    }
-
-    private func rewindLoopIfNeeded(at position: Double) -> Bool {
-        guard duration > 0, let start = PlaybackState.abLoopEndpoint(
-            current: position, start: abLoopStart, end: abLoopEnd
-        ) else { return false }
-        setPlaybackPosition(start * duration)
-        return true
-    }
-
     struct QueueUndo {
         let message: String
         fileprivate let queue: PlaybackQueue
@@ -2960,18 +2905,6 @@ final class MusicPlayerModel {
     /// SwiftUI observes changes; the detail page's sort menu reads the
     /// per-name key and falls back to .custom when the name is absent.
     private(set) var playlistSortKeys: [String: String] = [:]
-    /// feat 49 画面比例: the fullscreen controls' gravity chip ("适应全屏" /
-    /// "裁切填充"). Seeds sanitize whatever UserDefaults holds, so a
-    /// mangled stored value opens at the fit default.
-    private(set) var videoGravity = PlaybackState.sanitizedVideoGravity(
-        UserDefaults.standard.string(forKey: "video_gravity") ?? "")
-    /// feat 51 A-B 段落循环: the loop window in playhead ratios. Session
-    /// state on purpose — not persisted like the gravity knob, because a
-    /// loop window only makes sense against one track's clock,
-    /// and a fresh track instance opens unarmed. Either point may hold
-    /// alone (the armed-A waiting state); the setter sanitizes the pair.
-    private(set) var abLoopStart: Double?
-    private(set) var abLoopEnd: Double?
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
     func toggleLike() { toggleLike(bvid: track.bvid, item: track) }
@@ -3229,7 +3162,6 @@ final class MusicPlayerModel {
     }
 
     private func handleTrackEnd() {
-        if rewindLoopIfNeeded(at: 1) { return }
         let fadeIn = trackFade == .falling
         pausePlayback(atEnd: true)
         countedSelection = nil
@@ -4904,9 +4836,8 @@ final class MusicPlayerModel {
         let seconds = activePlayer.currentTime().seconds
         guard seconds.isFinite else { return }
         playbackState.sync(seconds: seconds)
-        if rewindLoopIfNeeded(at: progress) { return }
         if skipSilenceGateTick(at: seconds) { return }
-        if abLoopEnd == nil { applyCrossfadeRamp(elapsed: seconds) }
+        applyCrossfadeRamp(elapsed: seconds)
     }
 
     private func applyCrossfadeRamp(elapsed: Double) {
@@ -5012,7 +4943,6 @@ final class MusicPlayerModel {
                   atSeconds: seconds,
                   in: audioCache.silenceWindows(for: track.mediaID)),
               target < duration else { return false }
-        if let end = abLoopEnd, abLoopStart != nil, target >= end * duration { return false }
         note("skip silence at \(Int(seconds))s")
         setPlaybackPosition(target)
         return true

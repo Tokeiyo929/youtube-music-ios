@@ -81,9 +81,7 @@ struct CorePlaybackTests {
         pictureChecks()
         credentialVerdictChecks()
         queueSortChecks()
-        videoGravityChecks()
         backdropChecks()
-        abLoopChecks()
         bufferedChecks()
         clearPlayedChecks()
         nerdStatsChecks()
@@ -505,9 +503,12 @@ struct CorePlaybackTests {
         legacy["local_fav_subscriptions"] = ["42": ["name": "A"]]
         legacy["favsync_auto_on"] = true
         legacy["local_search_face_kind"] = "users"
+        legacy["video_gravity"] = "fill"
         legacy["local_search_face_duration"] = 2
         try MusicCloudState.restore(legacy, defaults: defaults)
         precondition(defaults.object(forKey: "local_fav_subscriptions") == nil)
+        precondition(defaults.object(forKey: "video_gravity") == nil)
+        precondition(!MusicCloudState.fields.contains("video_gravity"))
         let upgraded = try MusicCloudState.merged(local: remote, remote: legacy, base: legacy)
         precondition(MusicCloudState.equal(upgraded, remote), "retired fields are ignored without changing saved music")
         try MusicCloudState.restore(remote, defaults: defaults)
@@ -2466,75 +2467,12 @@ struct CorePlaybackTests {
     }
 
 
-    /// feat 49 画面比例 (PlaybackState video gravity): the two-step cycle
-    /// alternates fit and fill, the label names each mode in Chinese, the
-    /// sanitizer admits only the cycle's own steps (foreign or empty falls
-    /// back to fit so a mangled persisted value can neither wedge the
-    /// cycle nor hold an unknown gravity), and every cycle output
-    /// re-sanitizes to itself so the persisted write re-seeds cleanly.
-    static func videoGravityChecks() {
-        precondition(PlaybackState.nextVideoGravity(after: "fit") == "fill", "the cycle steps from fit to fill")
-        precondition(PlaybackState.nextVideoGravity(after: "fill") == "fit", "the cycle wraps fill back to fit")
-        precondition(PlaybackState.nextVideoGravity(after: "stretch") == "fit", "a foreign current restarts the cycle at fit")
-
-        precondition(PlaybackState.videoGravityLabel(for: "fit") == "画面 适应全屏", "fit labels 适应全屏")
-        precondition(PlaybackState.videoGravityLabel(for: "fill") == "画面 裁切填充", "fill labels 裁切填充")
-
-        precondition(PlaybackState.sanitizedVideoGravity("fit") == "fit", "fit survives verbatim")
-        precondition(PlaybackState.sanitizedVideoGravity("fill") == "fill", "fill survives verbatim")
-        precondition(PlaybackState.sanitizedVideoGravity("stretch") == "fit", "a foreign mode falls back to fit")
-        precondition(PlaybackState.sanitizedVideoGravity("") == "fit", "an empty value falls back to fit")
-        for mode in PlaybackState.videoGravityModes {
-            precondition(PlaybackState.sanitizedVideoGravity(mode) == mode, "gravity mode \(mode) round-trips")
-        }
-    }
-
     static func backdropChecks() {
         precondition(ArtworkColor.sample([255, 0, 0, 255, 255, 0, 0, 255]) == ArtworkColor(red: 255, green: 0, blue: 0))
         precondition(ArtworkColor.sample([255, 0, 0, 255, 0, 0, 255, 255]) == ArtworkColor(red: 128, green: 0, blue: 128))
         precondition(ArtworkColor.sample([128, 128, 128, 255]) == ArtworkColor(red: 128, green: 128, blue: 128))
         precondition(ArtworkColor.sample([255, 0, 0]) == nil)
         precondition(ArtworkColor.sample([]) == nil)
-    }
-
-    /// A-B 段落循环: the tick gate rewinds a crossed armed end back to the
-    /// loop start (the `>=` crossing fires at the end point itself, so two
-    /// 0.5s ticks can't slide past it); unarmed, one-armed and inverted
-    /// pairs leave the playhead free. The pair sanitize clamps finite
-    /// ratios into [0, 1], keeps a lone point as the armed waiting state,
-    /// and collapses an inverted or degenerate pair to unarmed. Labels
-    /// mirror the three chip states.
-    static func abLoopChecks() {
-        // Tick gate: only a fully armed, in-order pair whose end the
-        // current ratio has crossed rewinds.
-        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: nil, end: nil) == nil, "an unarmed loop never rewinds")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: 0.2, end: nil) == nil, "an armed-A waiting state never rewinds")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: nil, end: 0.8) == nil, "an end without a start never rewinds")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.5, start: 0.2, end: 0.8) == nil, "play inside the window stays free")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.799999, start: 0.2, end: 0.8) == nil, "just under the end stays free")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.8, start: 0.2, end: 0.8) == 0.2, "the end point itself fires the rewind")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.95, start: 0.2, end: 0.8) == 0.2, "past the end rewinds to the start")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.9, start: 0.0, end: 0.5) == 0.0, "a zero start rewinds to the head")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.0, start: 0.0, end: 0.5) == nil, "the head itself inside the window stays free")
-        precondition(PlaybackState.abLoopEndpoint(current: 0.6, start: 0.8, end: 0.2) == nil, "an inverted pair never rewinds")
-        // Sanitize: clamping, lone points, degenerate collapse, NaN.
-        precondition(PlaybackState.sanitizedABLoop(start: nil, end: nil) == (nil, nil), "an empty pair stays unarmed")
-        precondition(PlaybackState.sanitizedABLoop(start: 0.3, end: nil) == (0.3, nil), "a lone start survives as the waiting state")
-        precondition(PlaybackState.sanitizedABLoop(start: nil, end: 0.7) == (nil, 0.7), "a lone end survives")
-        precondition(PlaybackState.sanitizedABLoop(start: -0.1, end: 0.8) == (0.0, 0.8), "a below-range start clamps to 0")
-        precondition(PlaybackState.sanitizedABLoop(start: 0.2, end: 1.7) == (0.2, 1.0), "an above-range end clamps to 1")
-        precondition(PlaybackState.sanitizedABLoop(start: 0.8, end: 0.2) == (nil, nil), "an inverted pair collapses to unarmed")
-        precondition(PlaybackState.sanitizedABLoop(start: 0.5, end: 0.5) == (nil, nil), "a zero-width pair collapses to unarmed")
-        precondition(PlaybackState.sanitizedABLoop(start: 1.2, end: 1.7) == (nil, nil), "two clamped-equal points collapse to unarmed")
-        precondition(PlaybackState.sanitizedABLoop(start: Double.nan, end: 0.8) == (nil, 0.8), "a NaN point drops out")
-        precondition(PlaybackState.sanitizedABLoop(start: 0.2, end: 0.9) == (0.2, 0.9), "a well-formed pair passes through")
-        // Labels: unarmed plain name, lone start reads the ratio, a full
-        // window reads both, rounded to whole percents.
-        precondition(PlaybackState.abLoopLabel(start: nil, end: nil) == "A-B 循环", "unarmed labels the plain name")
-        precondition(PlaybackState.abLoopLabel(start: 0.3, end: nil) == "A-B A:30%", "a lone start labels its percent")
-        precondition(PlaybackState.abLoopLabel(start: 0.256, end: nil) == "A-B A:26%", "the percent rounds")
-        precondition(PlaybackState.abLoopLabel(start: 0.3, end: 0.8) == "A-B 30-80%", "a full window labels both ends")
-        precondition(PlaybackState.abLoopLabel(start: nil, end: 0.7) == "A-B 循环", "a lone end labels the plain name")
     }
 
     static func bufferedChecks() {

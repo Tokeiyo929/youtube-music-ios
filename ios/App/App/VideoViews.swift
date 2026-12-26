@@ -5,22 +5,17 @@ import UIKit
 
 struct RemoteVideoView: UIViewRepresentable {
     let player: AVPlayer?
-    /// "fill" crops (the inline square), "fit" letterboxes (the fullscreen
-    /// cover seeds this from the model's persisted 画面比例, feat 49).
-    var gravity = "fill"
+    var fullscreen = false
     var showsPicture = true
     func makeUIView(context: Context) -> VideoPlayerView {
-        let view = VideoPlayerView()
+        let view = VideoPlayerView(fullscreen: fullscreen)
         view.showsPicture = showsPicture
         view.player = player
-        view.gravityMode = PlaybackState.sanitizedVideoGravity(gravity)
         return view
     }
     func updateUIView(_ view: VideoPlayerView, context: Context) {
         if view.player !== player { view.player = player }
         if view.showsPicture != showsPicture { view.showsPicture = showsPicture }
-        let mode = PlaybackState.sanitizedVideoGravity(gravity)
-        if view.gravityMode != mode { view.gravityMode = mode }
     }
 
     static func dismantleUIView(_ view: VideoPlayerView, coordinator: ()) {
@@ -67,8 +62,9 @@ final class VideoPlayerView: UIView {
     /// only decided after super.init (CI 47006790938).
     private var pipController: AVPictureInPictureController?
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(fullscreen: Bool) {
+        super.init(frame: .zero)
+        playerLayer.videoGravity = fullscreen ? .resizeAspect : .resizeAspectFill
         backgroundColor = .black
         alpha = 0
         layer.addSublayer(playerLayer)
@@ -85,15 +81,10 @@ final class VideoPlayerView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    /// The picture's ratio mode ("fit" letterboxes, "fill" crops); the
-    /// fullscreen cover's 画面比例 chip writes the model, which flows
-    /// back here on the next updateUIView pass.
-    var gravityMode = "fill" {
-        didSet { applyGravity() }
-    }
-    override func layoutSubviews() { super.layoutSubviews(); playerLayer.frame = bounds; applyGravity() }
-    private func applyGravity() {
-        playerLayer.videoGravity = gravityMode == "fill" ? .resizeAspectFill : .resizeAspect
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        playerLayer.frame = bounds
     }
 }
 
@@ -185,7 +176,7 @@ struct VideoFullscreenView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            RemoteVideoView(player: model.videoPlayer, gravity: model.videoGravity)
+            RemoteVideoView(player: model.videoPlayer, fullscreen: true)
                 .ignoresSafeArea()
             videoGestureSurface
             controls
@@ -321,50 +312,14 @@ struct VideoFullscreenView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 0) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    option(PlaybackState.videoGravityLabel(for: model.videoGravity)) {
-                        model.setVideoGravity(PlaybackState.nextVideoGravity(after: model.videoGravity))
-                    }
-                    .accessibilityLabel("画面比例")
-                    .accessibilityValue(PlaybackState.videoGravityLabel(for: model.videoGravity))
-
-                    let loop = PlaybackState.abLoopLabel(start: model.abLoopStart, end: model.abLoopEnd)
-                    option(loop, active: model.abLoopStart != nil, action: model.cycleABLoop)
-                        .disabled(model.duration <= 0 && model.abLoopEnd == nil)
-                        .accessibilityLabel("A-B 循环")
-                        .accessibilityValue(loop)
-                        .accessibilityHint(model.abLoopEnd != nil ? "取消循环" : model.abLoopStart != nil ? "设置终点" : "设置起点")
-
-                }
+        ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,
+                    surfacePreview: surfaceScrub?.target, onScrubbingChanged: { isTimelineScrubbing = $0 })
+            .padding(.horizontal, PlayerStyle.sidePadding)
+            .padding(.bottom, 8)
+            .background {
+                LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
             }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .fixedSize(horizontal: false, vertical: true)
-            ScrubSlider(model: model, touchHeight: 44, showsPlaybackButton: true,
-                        surfacePreview: surfaceScrub?.target, onScrubbingChanged: { isTimelineScrubbing = $0 })
-        }
-        .padding(.horizontal, PlayerStyle.sidePadding)
-        .padding(.bottom, 8)
-        .background {
-            LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea(edges: .bottom)
-                .allowsHitTesting(false)
-        }
-    }
-
-    private func option(_ title: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(active ? Color.black : .white)
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(active ? Color.white : .black.opacity(0.55), in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }

@@ -8,13 +8,9 @@ final class PlaybackClock {
     private weak var player: AVPlayer?
     private var periodic: AnyCancellable?
     private var boundary: AnyCancellable?
-    private struct Markers: Equatable {
-        let loopEnd: Double?
-        let firstLine: UUID?
-    }
-    private var markers: Markers?
+    private var firstLyricID: UUID?
 
-    func observe(_ player: AVPlayer, loopEnd: Double?, lyrics: [LyricLine],
+    func observe(_ player: AVPlayer, lyrics: [LyricLine],
                  tick: @escaping @MainActor () -> Void) {
         if self.player !== player {
             stop()
@@ -25,29 +21,21 @@ final class PlaybackClock {
             }
             periodic = AnyCancellable { player.removeTimeObserver(token) }
         }
-        let next = Markers(loopEnd: loopEnd, firstLine: lyrics.first?.id)
-        guard markers != next else { return }
-        markers = next
-        boundary = Self.observeBoundaries(on: player, at: lyrics.lazy.map(\.seconds),
-                                          endingAt: loopEnd, tick: tick)
+        guard firstLyricID != lyrics.first?.id else { return }
+        firstLyricID = lyrics.first?.id
+        boundary = Self.observeBoundaries(on: player, at: lyrics.lazy.map(\.seconds), tick: tick)
     }
 
     static func observeBoundaries(on player: AVPlayer, at seconds: some Sequence<Double>,
-                                  endingAt end: Double? = nil,
                                   tick: @escaping @MainActor () -> Void) -> AnyCancellable? {
         // Round up so a callback never samples just before a boundary.
         var times: [NSValue] = []
         var last: Int64 = 0
-        func append(_ seconds: Double) {
-            guard let time = Int64(exactly: (seconds * 60_000).rounded(.up)), time > last else { return }
+        for second in seconds {
+            guard let time = Int64(exactly: (second * 60_000).rounded(.up)), time > last else { continue }
             times.append(NSValue(time: CMTime(value: time, timescale: 60_000)))
             last = time
         }
-        for time in seconds {
-            if let end, time >= end { break }
-            append(time)
-        }
-        if let end { append(end) }
         guard !times.isEmpty else { return nil }
         let token = player.addBoundaryTimeObserver(forTimes: times, queue: .main) {
             MainActor.assumeIsolated { tick() }
@@ -58,7 +46,7 @@ final class PlaybackClock {
     func stop() {
         boundary = nil
         periodic = nil
-        markers = nil
+        firstLyricID = nil
         player = nil
     }
 }

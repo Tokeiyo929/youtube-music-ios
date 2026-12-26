@@ -180,37 +180,11 @@ extension MusicHomeView {
             // 覆盖 marker→截图→ack→撤销整段）。
             print("HARNESS queueUndoProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueUndoProbe() }
-        }, gravityProbe: {
-            // 49-video-gravity: 画面比例的净零探测——先等 38 的 ack
-            // 串行化，走 model 的持久化 setter（本特性本体）把 fill
-            // 裁切填充写进 UserDefaults + 拉起全屏 cover（截图冻结
-            // 画面 裁切填充 chip + 满铺画面，与默认 fit 的黑边成像素
-            // 对照），ack 后同 setter 回 fit 关全屏还原（本体在
-            // runVideoGravityProbe()，同悬崖契约，无网络腿）。
-            print("HARNESS videoGravityProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runVideoGravityProbe() }
         }, backdropProbe: {
-            // 50-backdrop: 封面主色渐变的净零探测——先等 49 的 ack
-            // 串行化，走 model 的持久化 setter（本特性本体）把饱和橙
-            // #ff6633 写进 UserDefaults 驱动 player column 的背景
-            // 渐变层（截图冻结整列铺满主色，与品牌栗色的默认形态成
-            // 像素对照；无演示栈改动，落在 16-18 同族的裸前景契约
-            // 上），ack 后同 setter 回空串还原种子（本体在
-            // runBackdropProbe()，同悬崖契约，无网络腿）。
             print("HARNESS backdropProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runBackdropProbe() }
-        }, abLoopProbe: {
-            // 51-abloop: A-B 段落循环的净零探测——先等 50 的 ack 串行
-            // 化，走 model 的 setter（本特性本体）按 chip 的真实两步
-            // 路径武装 A=0.25 → B=0.75，拉起全屏 cover（截图冻结武装
-            // 态的 A-B chip：白底黑字读 A-B 25-75%，与 画面 chip 并排
-            // 成像素对照；tick 门本体由 core 纯函数钉住；会话态不落
-            // 盘），ack 后 clearABLoop 关全屏还原（本体在
-            // runABLoopProbe()，同悬崖契约，无网络腿）。
-            print("HARNESS abLoopProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runABLoopProbe() }
         }, clearPlayedProbe: {
-            // 52-clear-played: 清除已播的净零探测——先等 51 的 ack 串行
+            // 52-clear-played: 清除已播的净零探测——先等 50 的 ack 串行
             // 化，快照队列预态（Any? 不重定型），种 5 行游标停 2，走
             // model 的 clearPlayed()（本特性本体）裁掉已播前缀，拉起
             // 队列 sheet（截图冻结裁后 3 行 + toolbar 新 清除已播
@@ -12525,33 +12499,10 @@ extension MusicHomeView {
         player.note("undo probe restored")
     }
 
-    func runVideoGravityProbe() async {
-        // Serialization contract: waits for 32's ack before touching the
-        // model's gravity or fullscreen state.
-        print("HARNESS videoGravityProbe probe: waiting for 32 ack"); fflush(stdout)
+    func runBackdropProbe() async {
+        print("HARNESS backdropProbe probe: waiting for 32 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("32-queue-undo") { cont.resume() }
-        }
-        print("HARNESS videoGravityProbe probe: arming gravity=fill, opening fullscreen"); fflush(stdout)
-        player.setVideoGravity("fill")
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS videoGravityProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "49-video-gravity")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("49-video-gravity") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        player.setVideoGravity("fit")
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS videoGravityProbe probe: restored gravity=\(UserDefaults.standard.string(forKey: "video_gravity") ?? "") expected=fit"); fflush(stdout)
-        player.note("video gravity probe restored")
-    }
-
-    func runBackdropProbe() async {
-        print("HARNESS backdropProbe probe: waiting for 49 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("49-video-gravity") { cont.resume() }
         }
         print("HARNESS backdropProbe probe: arming backdrop=#ff6633"); fflush(stdout)
         let previous = player.artworkColor
@@ -12568,40 +12519,7 @@ extension MusicHomeView {
         player.note("dominant backdrop probe restored")
     }
 
-    func runABLoopProbe() async {
-        // Same serialization contract as 50: the +3s dispatch fires while
-        // 50 still holds its ack, so the probe waits before touching the
-        // model's loop window. The arming walks the chip's real two-step
-        // path (A first, then B) through the same setter the chip drives,
-        // then the fullscreen cover freezes the armed chip — filled white
-        // reading A-B 25-75% next to the 画面 chip — while the tick gate
-        // underneath is core-pinned. The restore clears the window and
-        // closes the cover: session state only, nothing persisted.
-        print("HARNESS abLoopProbe probe: waiting for 50 ack"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("50-backdrop") { cont.resume() }
-        }
-        print("HARNESS abLoopProbe probe: arming A=0.25"); fflush(stdout)
-        player.setABLoop(start: 0.25, end: nil)
-        print("HARNESS abLoopProbe probe: arming B=0.75"); fflush(stdout)
-        player.setABLoop(start: 0.25, end: 0.75)
-        isVideoFullscreen = true
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        print("HARNESS abLoopProbe probe: writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "51-abloop")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("51-abloop") { cont.resume() }
-        }
-        isVideoFullscreen = false
-        player.clearABLoop()
-        try? await Task.sleep(nanoseconds: 800_000_000)
-        print("HARNESS abLoopProbe probe: restored a=\(String(describing: player.abLoopStart)) b=\(String(describing: player.abLoopEnd)) expected=nil nil"); fflush(stdout)
-        player.note("a-b loop probe restored")
-    }
-
     func runClearPlayedProbe() async {
-        // Same serialization contract as 51: the +3s dispatch fires while 51
-        // still holds its ack, so the probe waits before touching the queue.
         // The trim walks the feature's own path: snapshot the pre-state
         // queue, seed five rows with the cursor parked on row 2, run the
         // model's clearPlayed() (removing the two played rows), and the
@@ -12610,9 +12528,9 @@ extension MusicHomeView {
         // button (disabled at index 0) beside its tail-clear sibling. The
         // restore writes the captured Any? pre-state back untouched; the
         // trim math itself is core-pinned.
-        print("HARNESS clearPlayedProbe probe: waiting for 51 ack"); fflush(stdout)
+        print("HARNESS clearPlayedProbe probe: waiting for 50 ack"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("51-abloop") { cont.resume() }
+            TestHarness.waitForAck("50-backdrop") { cont.resume() }
         }
         let snap = player.harnessSnapshotQueue()
         print("HARNESS clearPlayedProbe probe: pre-state index=\(snap.index) rowsCaptured=\(snap.rows != nil)"); fflush(stdout)

@@ -15,7 +15,7 @@
 - App 入口在 [YouTubeMusicApp.swift](../ios/App/App/YouTubeMusicApp.swift)，负责注入播放器、启动曲库加载、接收快捷动作和系统搜索。
 - [MusicPlayerModel.swift](../ios/App/App/MusicPlayerModel.swift) 负责播放队列、音频和视频切换、系统媒体控制。当前 AVPlayerItem 的结束通知交给同一个队列入口处理，排队顺序、循环和播完本曲都在这里裁决。[PlaybackState.swift](../ios/App/App/PlaybackState.swift) 提供纯 Swift 的进度、歌词索引及队列规则。
 - [MusicService.swift](../ios/App/App/MusicService.swift) 按当前模式准备播放源，负责解析地址、组装音视频轨和提供备用地址。[BiliDirect.swift](../ios/App/App/BiliDirect.swift) 处理 B 站直连接口。相关推荐和自动接续共用响应解码，缺少 cid 时才查询视频详情。
-- [PlaybackClock.swift](../ios/App/App/PlaybackClock.swift) 通过 AVPlayer 的周期和边界回调更新进度、歌词行及 A-B 循环。停播或更换媒体时释放观察者。[PlaybackActivityPublisher.swift](../ios/App/App/PlaybackActivityPublisher.swift) 负责实时活动更新。
+- [PlaybackClock.swift](../ios/App/App/PlaybackClock.swift) 通过 AVPlayer 的周期和边界回调更新进度和歌词行。停播或更换媒体时释放观察者。[PlaybackActivityPublisher.swift](../ios/App/App/PlaybackActivityPublisher.swift) 负责实时活动更新。
 - 取播放地址时沿用 B 站登录会话，跳过过期的接口缓存。每次取址的空闲超时为 5 秒，DASH 和 MP4 均未成功且出现暂时性网络或服务故障时，最多补试一次。离线或收到限流回应时停止本轮取址。媒体请求由本机代理转发，不附带登录凭据。
 - 在前台展开播放器并稳定播放在线音频后，允许自动视频且使用非计费、未受限的 Wi-Fi 时，每次选曲最多预加载一次对应视频。低电量模式和省流模式下跳过。预加载播放器保持暂停，按当前进度预缓冲，前台退出或收起播放器时取消未使用的预加载。点击视频可接管正在准备的请求，画面层能显示首帧后再淡入。播放诊断记录从点击到播放器进入播放状态的毫秒数，暂停切换则量到画面轨道就绪。
 - 音频切视频时保留当前音频，后台准备视频并按实时进度定位。首次尝试最多 5 秒，备用格式最多 7 秒。先复用就绪的画面和同一首歌的播放地址，视频轨道就绪后再切换播放器。点音频、换歌或切换账号会取消准备。视频切回音频时，音质一致且音轨已就绪就复用媒体资源，两个播放器各自持有独立播放项。音频模式关闭画面轨。独立音轨通过带有 m4a 扩展名的本地地址挂载，代理只向允许的域名转发，保留原始签名和查询参数。若上游忽略单段 Range 且返回完整长度，代理按请求范围转成 206，超出文件末尾则返回 416。
@@ -37,7 +37,7 @@
 
 页面布局和交互统一参考 [Lily-ios 的 SwiftUI 源码](https://github.com/Visxoz/Lily-ios/tree/84a902f74099f7bf4cf62984932fa5fab4ce8fd6/App/Sources)，沿用本项目的播放模型、B 站接入和数据结构。下文涉及其他项目的链接记录已有的媒体处理和存储实现。
 
-[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 默认进入曲库。手机底栏与平板侧栏共用曲库和搜索两个入口。点按或上滑迷你播放器打开播放页，从顶部或音频封面下拉回到原页面。顶部切换音视频，点击歌名查看详情。横屏时左侧显示画面，右侧显示播放控制。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。
+[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 默认进入曲库。手机底栏与平板侧栏共用曲库和搜索两个入口。点按或上滑迷你播放器打开播放页，从顶部或音频封面下拉回到原页面。顶部切换音视频，点击歌名查看详情。横屏时左侧显示画面，右侧显示播放控制。全屏视频按原比例完整显示，底部保留播放控制和进度条。全屏期间，内嵌画面释放播放器，关闭全屏后恢复。
 
 手机从封面或底部操作区上滑进入第二页，点队列或歌词图标也能直接进入。两者共用一个紧凑播放器，下拉顶部或点封面返回主控。列表滚动和进度拖动各自处理，视频画面的纵向滑动继续调节亮度和音量。宽屏 iPad 将同一面板固定在右侧。所有入口只使用一个 [QueueView](../ios/App/App/QueueView.swift)。
 
@@ -73,7 +73,7 @@
 
 各页面通过 [VideoLookup](../ios/App/App/VideoActions.swift) 管理点播时的分 P 查询。离开页面时取消查询，已经发起的入队、插播和下载继续执行。识曲历史和快捷指令直接播放多 P 结果时从第一 P 开始播放整张列表。指定 cid 时只点播该曲。
 
-播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。A-B 循环、单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
+播放器按指令顺序处理点播。暂停、手动定位、切歌、定时停止、音频中断和拔出耳机都会让先前的点播失效。迟到的链接解析仍可显示结果，不能自动开播。单曲循环和跳过静音的自动定位沿用当前指令。[Metrolist PlayerConnection.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/playback/PlayerConnection.kt)
 
 歌单、队列和缓存采用 [TrackMenuActions](../ios/App/App/PlayerComponents.swift)。搜索和收藏夹使用 [VideoMenuActions](../ios/App/App/VideoActions.swift)。两者共用点赞、收藏和下载操作。分享菜单和单曲改名已移除。
 
