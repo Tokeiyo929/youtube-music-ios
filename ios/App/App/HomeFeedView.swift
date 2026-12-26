@@ -2,54 +2,12 @@ import SwiftUI
 
 struct HomeFeedView: View {
     @Environment(MusicPlayerModel.self) private var player
-    @State private var daily: [DemoTrack] = []
-    @State private var supermix: [DemoTrack] = []
-    @State private var discoveries: [DemoTrack] = []
-    @State private var randomLibrary: [DemoTrack] = []
-    @State private var loading = false
-    @State private var loadedSeed: String?
-    @State private var loadedDay: Int?
-    @State private var requestID = UUID()
-
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
-                    if !daily.isEmpty {
-                        HomeShelf(title: "每日混合", tracks: daily, compact: true) {
-                            player.reshuffleDailyMix()
-                        }
-                    }
-                    if supermix.count > 1 {
-                        HomeShelf(title: "超级混合", tracks: supermix) {
-                            player.rerollSupermix()
-                        }
-                    }
-                    if daily.count < 4 && discoveries.isEmpty {
-                        if loading {
-                            ProgressView("正在加载推荐…").padding(.horizontal)
-                        } else {
-                            Button { Task { await loadRecommendations(force: true) } } label: {
-                                Label("重新加载推荐", systemImage: "arrow.clockwise")
-                                    .frame(minHeight: 44)
-                            }
-                            .padding(.horizontal)
-                        }
-                    }
-                    let hot = songs(player.hotChartBvids)
-                    if hot.count > 1 {
-                        HomeShelf(title: "热门歌曲", tracks: hot, compact: true)
-                    }
-                    if randomLibrary.count > 1 {
-                        HomeShelf(title: "曲库随机", tracks: randomLibrary) {
-                            randomLibrary.shuffle()
-                        }
-                    }
-                    let forgotten = forgottenTracks
-                    if !forgotten.isEmpty {
-                        HomeShelf(title: "久未听的点赞", tracks: forgotten)
-                    }
-                    if !player.playlists.isEmpty { playlistShelf.padding(.horizontal, 16) }
+                    HomeShelf(title: "曲库随机", tracks: player.homeLibrary, ranked: false)
+                    HomeShelf(title: "网络热门", tracks: player.homeTrending, ranked: true)
                 }
                 .padding(.bottom, 24)
             }
@@ -67,118 +25,9 @@ struct HomeFeedView: View {
                         .accessibilityLabel("搜索")
                 }
             }
-            .task { await loadRecommendations(force: false) }
-            .refreshable {
-                player.refreshHomeFeed()
-                await loadRecommendations(force: true)
-            }
-            .onChange(of: player.mixReshuffles) { _, _ in rebuildDaily() }
-            .onChange(of: player.supermixRolls) { _, _ in rebuildSupermix() }
+            .task { await player.loadHomeFeed() }
+            .refreshable { await player.loadHomeFeed(refresh: true) }
         }
-    }
-
-    private func songs(_ ids: [String]) -> [DemoTrack] {
-        ids.compactMap { player.libraryTrack(bvid: $0) }.filter(\.hasPlaybackSource)
-    }
-
-    private func rebuildDaily() {
-        let step = discoveries.count > 3 ? 3 : 1
-        let offset = (player.mixReshuffles * step) % max(1, discoveries.count)
-        let rotated = Array(discoveries.dropFirst(offset)) + Array(discoveries.prefix(offset))
-        daily = HomeMix.tracks(personal: songs(player.dailyMixBvids), discoveries: rotated,
-                               fallback: player.mixReshuffles == 0 ? player.libraryTracks : randomLibrary, limit: 25)
-    }
-
-    private func rebuildSupermix() {
-        let picks = HomeMix.tracks(personal: songs(player.supermixBvids), discoveries: discoveries,
-                                   fallback: randomLibrary, limit: 30)
-        let order = PlaybackState.libraryShuffleOrder(indices: Array(picks.indices),
-                                                       seed: UInt64(player.supermixRolls) &+ 1)
-        let firstPage = Set(daily.prefix(3).map(\.bvid))
-        let shuffled = order.map { picks[$0] }
-        var rows = shuffled.filter { !firstPage.contains($0.bvid) }
-        rows += shuffled.filter { firstPage.contains($0.bvid) }
-        if rows.count > 1, rows.first?.bvid == supermix.first?.bvid {
-            let first = rows.removeFirst()
-            rows.append(first)
-        }
-        supermix = rows
-    }
-
-    private func loadRecommendations(force: Bool) async {
-        let seed = player.orderedLikedBvids.first ?? player.recentBvids.first ?? player.track.bvid
-        let day = Int(Date().timeIntervalSince1970 / 86_400)
-        if !force, loadedSeed == seed, loadedDay == day, !discoveries.isEmpty,
-           randomLibrary.count == player.libraryTracks.count { return }
-        randomLibrary = player.libraryTracks.filter(\.hasPlaybackSource).shuffled()
-        let id = UUID()
-        requestID = id
-        loading = true
-        defer { if requestID == id { loading = false } }
-        rebuildDaily()
-        rebuildSupermix()
-        let rows = await player.homeRecommendations(seed: seed)
-        guard !Task.isCancelled, requestID == id, !rows.isEmpty else { return }
-        loadedSeed = seed
-        loadedDay = day
-        discoveries = rows
-        rebuildDaily()
-        rebuildSupermix()
-    }
-
-    private var forgottenTracks: [DemoTrack] {
-        let bvids = ForgottenFavoritesPlan.forgottenBvids(
-            liked: player.likedBvids,
-            lastPlayed: player.lastPlayedTable,
-            now: Date().timeIntervalSince1970)
-        return Array(bvids.lazy.compactMap { player.historyTrack(bvid: $0) }.prefix(12))
-    }
-
-    // MARK: - 我的歌单 shelf
-
-    private var playlistShelf: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("我的歌单")
-                .font(.title3.weight(.bold))
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
-                    ForEach(player.playlists, id: \.name) { playlist in
-                        NavigationLink {
-                            PlaylistDetailView(name: playlist.name)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                CachedArtwork(url: player.playlistCoverURL(for: playlist.name)) { image in
-                                    image.resizable().scaledToFill()
-                                } placeholder: {
-                                    ZStack {
-                                        LinearGradient(colors: [Color(red: 0.29, green: 0.36, blue: 0.85),
-                                                                Color(red: 0.55, green: 0.28, blue: 0.78)],
-                                                       startPoint: .topLeading,
-                                                       endPoint: .bottomTrailing)
-                                        Image(systemName: "music.note.list")
-                                            .font(.system(size: 26))
-                                            .foregroundStyle(.white.opacity(0.85))
-                                    }
-                                }
-                                .frame(width: 132, height: 132)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                Text(playlist.name)
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(Color.primary)
-                                    .lineLimit(1)
-                                Text("\(PlaylistTrackReference.videoKeys(playlist.bvids).count) 首")
-                                    .font(.caption)
-                                    .foregroundStyle(Color.secondary)
-                            }
-                            .frame(width: 132)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("我的歌单")
     }
 }
 
@@ -186,65 +35,76 @@ private struct HomeShelf: View {
     @Environment(MusicPlayerModel.self) private var player
     let title: String
     let tracks: [DemoTrack]
-    var compact = false
-    var refresh: (() -> Void)? = nil
+    let ranked: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if tracks.count > 1, let refresh {
-                    Button(action: refresh) {
+                if !ranked && tracks.count > 1 {
+                    Button { player.reshuffleHomeLibrary() } label: {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.subheadline.weight(.semibold))
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("换一批\(title)")
+                    .accessibilityLabel("曲库换一批")
                 }
-                Button {
-                    Task { await player.playTracks(tracks, keepCurrentItem: true, origin: title) }
-                } label: {
-                    Label("播放全部", systemImage: "play.fill")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(.primary.opacity(0.09), in: Capsule())
-                        .frame(minHeight: 44)
+                if !tracks.isEmpty {
+                    Button {
+                        Task { await player.playTracks(tracks, keepCurrentItem: true, origin: title) }
+                    } label: {
+                        Label("播放全部", systemImage: "play.fill")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .background(.primary.opacity(0.09), in: Capsule())
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityLabel("播放全部\(title)")
                 }
-                .accessibilityLabel("播放全部\(title)")
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 16)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: compact ? 20 : 12) {
-                    if compact {
-                        ForEach(0..<((tracks.count + 2) / 3), id: \.self) { group in
-                            VStack(spacing: 12) {
-                                ForEach(group * 3..<min(group * 3 + 3, tracks.count), id: \.self) { index in
-                                    song(index)
-                                }
-                            }
-                            .containerRelativeFrame(.horizontal) { width, _ in
-                                min(width - (tracks.count > 3 ? 52 : 32), 360)
-                            }
-                        }
-                    } else {
+            if ranked {
+                if player.homeTrendingFailed {
+                    HStack {
+                        Text(tracks.isEmpty ? "暂时无法加载热门歌曲" : "更新失败，已保留上次结果")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("重试") { Task { await player.reloadHomeTrending() } }
+                            .frame(minHeight: 44)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 16)
+                } else if tracks.isEmpty {
+                    ProgressView("正在加载热门歌曲…").frame(maxWidth: .infinity)
+                }
+                ForEach(tracks.indices, id: \.self) { index in
+                    song(index).padding(.horizontal, 16)
+                }
+            } else if tracks.isEmpty {
+                Text("曲库里还没有可播放的歌曲")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(tracks.indices, id: \.self) { index in
                             song(index)
                         }
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
+                .contentMargins(.horizontal, 16, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned)
+                .id(tracks.first?.bvid)
             }
-            .contentMargins(.horizontal, 16, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
-            .id(tracks.first?.bvid)
         }
     }
 
@@ -254,8 +114,12 @@ private struct HomeShelf: View {
         return Button {
             Task { await player.selectListRow(at: index, in: tracks, origin: title) }
         } label: {
-            if compact {
+            if ranked {
                 HStack(spacing: 12) {
+                    Text(String(index + 1))
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(index < 3 ? Color.pink : Color.secondary)
+                        .frame(width: 24)
                     artwork(track, current: current, size: 56)
                     description(track, current: current)
                     Spacer(minLength: 0)
@@ -277,9 +141,9 @@ private struct HomeShelf: View {
     private func description(_ track: DemoTrack, current: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(track.title)
-                .font(compact ? .body.weight(.medium) : .subheadline.weight(.medium))
+                .font(ranked ? .body.weight(.medium) : .subheadline.weight(.medium))
                 .foregroundStyle(current ? Color.pink : Color.primary)
-                .lineLimit(compact ? 1 : 2)
+                .lineLimit(ranked ? 1 : 2)
             if !track.artist.isEmpty {
                 Text(track.artist)
                     .font(.footnote)
@@ -304,15 +168,15 @@ private struct HomeShelf: View {
                 }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: compact ? 7 : 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ranked ? 7 : 10, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
-            if !compact || current {
+            if !ranked || current {
                 Image(systemName: current && player.isPlaying ? "waveform" : "play.fill")
                     .font(.caption.bold())
                     .foregroundStyle(.white)
                     .frame(width: 30, height: 30)
                     .background(.black.opacity(0.6), in: Circle())
-                    .padding(compact ? 3 : 8)
+                    .padding(ranked ? 3 : 8)
             }
         }
         .accessibilityHidden(true)

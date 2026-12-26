@@ -4006,20 +4006,24 @@ extension MusicHomeView {
         TestHarness.writeMarker(mode: "smoke", name: "98-dedup-restored")
     }
 
-    /// 截图验证首页混合列表，再从搜索页通过迷你播放器返回播放页。
+    /// 验证曲库随机、网络热门和迷你播放器返回路径。
     func runHomeFeedProbe() async {
         print("HARNESS homeFeedProbe: waiting for 98 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("98-dedup-restored", retries: 7200) { cont.resume() }
         }
+        player.harnessSeedHomeLibrary()
         player.selectedTab = .home
         player.isPlayerPresented = false
+        await player.loadHomeFeed(refresh: true)
+        precondition(player.homeLibrary.count == 4 && player.homeTrending.first?.bvid == "BVhome0")
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         print("HARNESS homeFeedProbe: feed up tab=\(player.selectedTab), writing marker"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "99-homefeed")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("99-homefeed") { cont.resume() }
         }
+        player.harnessRestoreLibraryLetters()
         // Leg B — the mini-bar round trip: search-tab hop (mini bar stays
         // visible off-home, 511a07a's per-tab inset), then the bar's tap
         // contract (home + present) back to the player column.
@@ -7795,17 +7799,7 @@ extension MusicHomeView {
     }
 
 
-    /// 253-mixrefresh (feat 253 换一批): 主屏两张混播卡 (每日混合/超级混合)
-    /// 的换一批按钮把两条死模型路径 reshuffleDailyMix/rerollSupermix 接上
-    /// UI, 附带 youtubemusic.open 快捷动作路由补面。等 252 的 restored
-    /// marker (双门深锚), 种子复用 25 窗 supermix 法 (点赞+计数两镜像,
-    /// 曲库 fixture 供 catalogBvids), 拍前/拍后双池计数与 roll 计数器
-    /// 1/1 bump——序变是数据依存概率面, note 只报事实不 precondition。
-    /// 拍1 关 player cover 回 home tab 冻结两卡换一批按钮就位; 拍2
-    /// QuickActionRoute.route("youtubemusic.open") 前台化正在播放 cover。
-    /// 还原净零: open 旗归 false、tally store 回快照、镜像走
-    /// harnessRestoreSupermix (双 roll 计数器归零, 内存态跨 launch 自灭)。
-    /// 链尾: finishSmoke 由 252 移交入本 probe。
+    /// 253 换一批只更新曲库推荐，保持网络排名和队列。
     func runMixRefreshProbe() async {
         print("HARNESS mixRefreshProbe: waiting for 252 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -7816,22 +7810,14 @@ extension MusicHomeView {
             try? await Task.sleep(nanoseconds: 800_000_000)
         }
         let preTab = player.selectedTab
-        let likedBvid = player.queue.first?.bvid ?? player.libraryTracks.first?.bvid ?? ""
-        guard !likedBvid.isEmpty else {
-            print("HARNESS mixRefreshProbe: no seed bvid in queue/library, aborting"); fflush(stdout)
-            return
-        }
-        let wasLiked = player.likedBvids.contains(likedBvid)
-        let oldTally = UserDefaults.standard.object(forKey: LocalPlayCounter.storageKey)
-        let oldCounts = player.playCounts
-        player.harnessSeedSupermix(likedBvid: likedBvid, tallyBvid: likedBvid, tallyCount: 7)
-        let preDaily = player.dailyMixBvids
-        let preSuper = player.supermixBvids
-        player.reshuffleDailyMix()
-        player.rerollSupermix()
-        let postDaily = player.dailyMixBvids
-        let postSuper = player.supermixBvids
-        player.note("mix refresh probe seeded daily=\(preDaily.count) super=\(preSuper.count) after=\(postDaily.count)/\(postSuper.count) rolls=\(player.mixReshuffles)/\(player.supermixRolls) dailyMoved=\(preDaily != postDaily) superMoved=\(preSuper != postSuper) expected=1/1 nonempty")
+        player.harnessSeedHomeLibrary()
+        await player.loadHomeFeed()
+        let first = player.homeLibrary.first?.bvid
+        let ranked = player.homeTrending.map(\.mediaID)
+        let queue = player.queue.map(\.mediaID)
+        player.reshuffleHomeLibrary()
+        precondition(first != player.homeLibrary.first?.bvid)
+        precondition(ranked == player.homeTrending.map(\.mediaID) && queue == player.queue.map(\.mediaID))
         player.selectedTab = .home
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         print("HARNESS mixRefreshProbe: feed up tab=\(player.selectedTab), writing marker"); fflush(stdout)
@@ -7849,20 +7835,11 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("253-mixrefresh-2") { cont.resume() }
         }
-        // 还原净零: open 旗归 false → tally store 先回快照 (store 层),
-        // 点赞/计数镜像走 model harness 方法 (双 roll 计数器归零), tab 回
-        // 拍前形状。
         player.isPlayerPresented = false
         try? await Task.sleep(nanoseconds: 800_000_000)
-        if let oldTally {
-            UserDefaults.standard.set(oldTally, forKey: LocalPlayCounter.storageKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: LocalPlayCounter.storageKey)
-        }
-        player.harnessRestoreSupermix(likedBvid: likedBvid, wasLiked: wasLiked, mirrorCounts: oldCounts)
+        player.harnessRestoreLibraryLetters()
         player.selectedTab = preTab
         try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS mixRefreshProbe: restored rolls=\(player.mixReshuffles)/\(player.supermixRolls) tab=\(player.selectedTab) presented=\(player.isPlayerPresented)"); fflush(stdout)
         player.note("mix refresh probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "253-mixrefresh-restored")
         // 链尾 finishSmoke 移交 254 (单点兜底铁律: 全链只留链尾一处)。
@@ -8791,48 +8768,40 @@ extension MusicHomeView {
         // 链尾 finishSmoke 已移交 274-home-refresh (摘调用不是写注释)。
     }
 
-    /// 274-home-refresh (feat 274 首页下拉刷新) 尾窗: 273 承接链尾,
-    /// finishSmoke 单点兜底随本窗完成路径。纯接线零网络窗: 探针直驱
-    /// refreshHomeFeed (与 refreshable 手势同一入口, 253 瓦片级换一批
-    /// 是定点刷新, 本窗是整页语义), 判据走 note 面——拍1: 双种子
-    /// (mixReshuffles/supermixRolls) 各 +1 且 note 顶含「home feed
-    /// refreshed」; 拍2: 同手势再拍再 +1 (刷新是幂等重复拍面, 重复下拉
-    /// 不被否决, 故无字节对比诉求——与 272/273 的消费型拍2 不同)。
-    /// 还原: 计数器回拍前原值 (内存态覆盖赋值, 幂等, 非字典种子面)。
+    /// 274 连续两次下拉刷新，保持队列和网络榜单顺序。
     func runHomeFeedRefreshProbe() async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("273-network-resume-restored", retries: 7200) { cont.resume() }
         }
-        let preMix = player.mixReshuffles
-        let preRolls = player.supermixRolls
+        player.harnessSeedHomeLibrary()
         player.showTab(.home)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.refreshHomeFeed()
+        let queue = player.queue.map(\.mediaID)
+        let first = player.homeLibrary.first?.bvid
+        await player.loadHomeFeed(refresh: true)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let ok1 = player.diagnostics.contains("home feed refreshed")
-            && player.mixReshuffles == preMix + 1
-            && player.supermixRolls == preRolls + 1
+        let second = player.homeLibrary.first?.bvid
+        let ok1 = first != second && player.homeTrending.first?.bvid == "BVhome0"
+            && player.queue.map(\.mediaID) == queue
+        precondition(ok1)
         print("HARNESS homeFeedRefreshProbe probe: refreshed=\(ok1), writing marker"); fflush(stdout)
         player.note("home feed refresh probe refreshed=" + String(ok1))
         TestHarness.writeMarker(mode: "smoke", name: "274-home-refresh")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("274-home-refresh") { cont.resume() }
         }
-        // 拍2: 同一手势再拍, 计数器再 +1。
-        player.refreshHomeFeed()
+        await player.loadHomeFeed(refresh: true)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let ok2 = player.mixReshuffles == preMix + 2 && player.supermixRolls == preRolls + 2
+        let ok2 = player.homeLibrary.first?.bvid != second && player.homeTrending.first?.bvid == "BVhome0"
+            && player.queue.map(\.mediaID) == queue
+        precondition(ok2)
         print("HARNESS homeFeedRefreshProbe probe: repeatBumped=\(ok2), writing marker"); fflush(stdout)
         player.note("home feed refresh probe repeat=" + String(ok2))
         TestHarness.writeMarker(mode: "smoke", name: "274-home-refresh-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("274-home-refresh-2") { cont.resume() }
         }
-        // 还原净零: 计数器回拍前原值。
-        player.mixReshuffles = preMix
-        player.supermixRolls = preRolls
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        print("HARNESS homeFeedRefreshProbe probe: restored mix=\(player.mixReshuffles) expected=\(preMix) rolls=\(player.supermixRolls) expected=\(preRolls)"); fflush(stdout)
+        player.harnessRestoreLibraryLetters()
         player.note("home feed refresh probe restored")
         TestHarness.writeMarker(mode: "smoke", name: "274-home-refresh-restored")
     }
@@ -12207,22 +12176,7 @@ extension MusicHomeView {
         // 342 链尾移交: finishSmoke 随 342 首页 shelf 卡片菜单窗单点兜底。
     }
 
-    /// 342-homefeed-card-menu (feat 342 首页 shelf 卡片菜单八项) 尾窗: 341
-    /// 承接链尾, finishSmoke 单点兜底随本窗 (339/341 混合样板镜像窗)。双门
-    /// 等 341 restored marker; 种子走 339 同款曲库字母锚行 BV1FT30HLetterA0
-    /// (libraryTrack 免网络命中) + toggleLike 种 liked + 26 契约
-    /// harnessSeedHistoryPage 旧时间戳种久未听门槛 (now-90d >= 30d 必进,
-    /// ForgottenFavoritesPlan 纯函数复核种子形状), 久未听/最近播放两 shelf
-    /// 由同一锚行双面命中 (recentBvids 镜像随 seed 刷新)。拍1 直呼菜单
-    /// label 同款动作证接线形状 (HomeFeedView trackCardMenu 342 新增面):
-    /// presentPlaylistPicker (.toggle(item:) DemoTrack 直锚——卡片本体即
-    /// track 免 searchTrack 合成, 342 补挂 HomeFeed 死接线门族第九处)、
-    /// appendToQueue next 双向 (「下一首播放/加入队列」原生队列 API 逐字
-    /// 同款)、点赞 toggleLike 逐字同款 on/off; favToBilibili 写腿不直呼
-    /// (170 安全门); downloadTracks 不直呼 (免网络契约)。
-    /// Menu 无程序化展开 CI 盲 (113 降级面判例同族)。拍2 冻结面 (picker 无
-    /// +队列 +2+未点赞); 还原净零 (history 存储快照回写+点赞清+shuffle/
-    /// origin 复位+队列快照回写+曲库种子还原)。本体无网络腿。
+    /// 342 使用网络热门首行验证菜单的歌单、队列和点赞动作。
     private func runHomeFeedCardMenuProbe() async {
         print("HARNESS homeFeedCardMenuProbe: waiting for 341 restored marker"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -12241,56 +12195,13 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let preState = player.harnessSnapshotQueue()
         let baseQueueCount = (preState.rows as? [DemoTrack])?.count ?? 0
-        let preHistory = UserDefaults.standard.object(forKey: LocalPlayHistory.storageKey)
         let preRecent = player.recentBvids
         player.harnessClearLikes()
-        // 曲库种子: 339 同款字母种子, 锚行 A0 命中零网络。
-        player.harnessSeedLibraryLetters()
-        guard let anchorTrack = player.libraryTrack(bvid: "BV1FT30HLetterA0", cid: 0) else {
-            player.note("homefeed card menu probe seed short")
-            print("HARNESS homeFeedCardMenuProbe: seed short, parking chain"); fflush(stdout)
-            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("342-homefeed-card-menu") { cont.resume() }
-            }
-            player.harnessClearLikes()
-            player.harnessSeedQueueOrigin(origin: preOrigin)
-            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
-            player.harnessRestoreLibraryLetters()
-            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-restored")
-            return
+        await player.loadHomeFeed()
+        guard let anchorTrack = player.homeTrending.first else {
+            preconditionFailure("Home ranking fixture missing")
         }
-        // 久未听门槛种子: toggleLike 种 liked (菜单点赞动作同款直呼) + 26
-        // 契约 harnessSeedHistoryPage 旧时间戳; recentParts 走空表 =
-        // historyTrack 落 libraryFirstIndex 兜底命中 (2783 判例)。形状
-        // 复核走 ForgottenFavoritesPlan 纯函数 (298 面同源)。
-        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
-        player.harnessSeedHistoryPage(
-            entries: ["BV1FT30HLetterA0": Date().timeIntervalSince1970 - 90 * 86_400],
-            parts: [:])
-        let planOK = ForgottenFavoritesPlan.forgottenBvids(
-            liked: player.likedBvids, lastPlayed: player.lastPlayedTable,
-            now: Date().timeIntervalSince1970).contains("BV1FT30HLetterA0")
-            && player.historyTrack(bvid: "BV1FT30HLetterA0") != nil
-        guard planOK else {
-            player.note("homefeed card menu probe plan short")
-            print("HARNESS homeFeedCardMenuProbe: plan short, parking chain"); fflush(stdout)
-            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu")
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                TestHarness.waitForAck("342-homefeed-card-menu") { cont.resume() }
-            }
-            player.harnessClearLikes()
-            player.harnessRestoreHistoryPage(storedHistory: preHistory, mirrorRecent: preRecent)
-            player.harnessSeedQueueOrigin(origin: preOrigin)
-            player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
-            player.harnessRestoreLibraryLetters()
-            TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-restored")
-            return
-        }
-        // 拍1: 菜单 label 同款动作接线面——picker 旗面 (DemoTrack 直锚
-        // 同款)、appendToQueue next 双向 (「下一首播放/加入队列」逐字同款)、
-        // 点赞 toggleLike(bvid:item:) 与菜单逐字同款。卡片 isCurrent 门挂
-        // 「下一首播放」: 锚行 A0 非在播 bvid, 面上恒显示, next 直呼合法。
+        player.toggleLike(bvid: anchorTrack.bvid, item: anchorTrack)
         probePicker.present(.toggle(item: anchorTrack))
         try? await Task.sleep(nanoseconds: 500_000_000)
         let pickerOK = probePicker.request != nil
@@ -12301,13 +12212,13 @@ extension MusicHomeView {
         player.appendToQueue([anchorTrack], next: true)
         try? await Task.sleep(nanoseconds: 500_000_000)
         let nextOK = player.queue.count == queueBeforeNext + 1
-            && player.queue.contains { $0.bvid == "BV1FT30HLetterA0" }
+            && player.queue.contains { $0.bvid == anchorTrack.bvid }
         let queueBeforeAppend = player.queue.count
         player.appendToQueue([anchorTrack])
         try? await Task.sleep(nanoseconds: 500_000_000)
         let appendOK = player.queue.count == queueBeforeAppend + 1
-        player.toggleLike(bvid: "BV1FT30HLetterA0", item: anchorTrack)
-        let likeOffOK = !player.likedBvids.contains("BV1FT30HLetterA0")
+        player.toggleLike(bvid: anchorTrack.bvid, item: anchorTrack)
+        let likeOffOK = !player.likedBvids.contains(anchorTrack.bvid)
         let actionsOK = pickerOK && pickerResetOK && nextOK && appendOK && likeOffOK
         player.note("homefeed card menu probe picker=\(pickerOK) reset=\(pickerResetOK) next=\(nextOK) append=\(appendOK) likeOff=\(likeOffOK)")
         print("HARNESS homeFeedCardMenuProbe: actions=\(actionsOK) picker=\(pickerOK) reset=\(pickerResetOK) next=\(nextOK) append=\(appendOK) likeOff=\(likeOffOK)"); fflush(stdout)
@@ -12319,22 +12230,18 @@ extension MusicHomeView {
         // (种子 like 已在拍1 收尾 toggleLike 归零, 菜单动作直呼净零)。
         let frozenOK = probePicker.request == nil
             && player.queue.count == baseQueueCount + 2
-            && !player.likedBvids.contains("BV1FT30HLetterA0")
+            && !player.likedBvids.contains(anchorTrack.bvid)
         player.note("homefeed card menu probe frozen frozenOK=\(frozenOK) expected frozenOK=true")
         TestHarness.writeMarker(mode: "smoke", name: "342-homefeed-card-menu-2")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("342-homefeed-card-menu-2") { cont.resume() }
         }
-        // 还原净零 (52 契约): history 存储快照回写 (26 契约, absent 清空)
-        // → 点赞清 → shuffle/origin 复位 → 队列快照回写 → 曲库种子还原。
-        player.harnessRestoreHistoryPage(storedHistory: preHistory, mirrorRecent: preRecent)
         if player.isShuffle != preShuffle { player.toggleShuffle() }
         player.harnessClearLikes()
         player.harnessSeedQueueOrigin(origin: preOrigin)
         player.harnessRestoreQueue(storedRows: preState.rows, storedIndex: preState.index, storedTrack: preState.track)
-        player.harnessRestoreLibraryLetters()
         try? await Task.sleep(nanoseconds: 500_000_000)
-        let restored = !player.likedBvids.contains("BV1FT30HLetterA0")
+        let restored = !player.likedBvids.contains(anchorTrack.bvid)
             && player.queue.count == baseQueueCount
             && player.recentBvids == preRecent
         print("HARNESS homeFeedCardMenuProbe: restored ok=\(restored) expected=true"); fflush(stdout)

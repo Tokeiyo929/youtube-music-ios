@@ -176,7 +176,7 @@ struct CorePlaybackTests {
         versionFilterChecks()
         queueStoreChecks()
         dailyMixChecks()
-        homeMixChecks()
+        homeFeedChecks()
         supermixChecks()
         m3uChecks()
         m3uImportChecks()
@@ -6314,24 +6314,37 @@ struct CorePlaybackTests {
         precondition(PlaybackState.dailyMix(counts: counts, liked: liked, recent: recent, catalogBvids: [], daySeed: 5, limit: 25) == [], "an empty catalog maps nothing")
     }
 
-    static func homeMixChecks() {
+    static func homeFeedChecks() {
         func song(_ id: String, _ cid: UInt64 = 1) -> DemoTrack {
             let sample = DemoTrack.bilibiliSample
             return DemoTrack(title: id, artist: "", artworkURL: sample.artworkURL, lyrics: [],
                              bilibiliURL: sample.bilibiliURL, bvid: id, cid: cid, duration: 60,
                              version: "", lyricsTranslation: [])
         }
-        let mix = HomeMix.tracks(personal: [song("a"), song("b"), song("c")],
-                                 discoveries: [song("d"), song("b", 2), song("e")],
-                                 fallback: [song("f")], limit: 5)
-        precondition(mix.map(\.bvid) == ["a", "b", "d", "c", "e"])
-        precondition(mix.allSatisfy { $0.continuesVideo == true })
-        let offline = HomeMix.tracks(personal: [], discoveries: [],
-                                     fallback: [song("x", 0), song("y"), song("y", 2)], limit: 12)
-        precondition(offline.map(\.bvid) == ["y"])
-        let fresh = HomeMix.tracks(personal: [], discoveries: [song("z")], fallback: [], limit: 3)
-        precondition(fresh.map(\.bvid) == ["z"])
-        precondition(HomeMix.tracks(personal: mix, discoveries: [], fallback: [], limit: 0).isEmpty)
+        var library = MusicLibrary()
+        precondition(library.randomSongs(avoidingFirst: nil).isEmpty)
+        library.remember([song("a"), song("a", 2), song("broken", 0)], recent: [:])
+        precondition(library.randomSongs(avoidingFirst: "a").map(\.bvid) == ["a"])
+        library.remember([song("b"), song("c")], recent: [:])
+        let picks = library.randomSongs(avoidingFirst: "a")
+        precondition(picks.count == 3 && picks.first?.bvid != "a")
+        precondition(Set(picks.map(\.bvid)) == ["a", "b", "c"])
+        precondition(picks.allSatisfy { $0.continuesVideo == true })
+        precondition(library.randomSongs(avoidingFirst: nil, limit: 1).count == 1)
+        let ranking = """
+        {"code":0,"data":{"list":[
+          {"bvid":"BV2","title":"Live","duration":30,"cid":"42","owner":{"name":"Singer"}},
+          {"bvid":"BV2","title":"Duplicate","duration":50,"cid":8},
+          null,{"duration":"bad"},{"bvid":"BV3","title":"No CID","duration":60},
+          {"bvid":"BV4","title":" ","duration":60,"cid":4},
+          {"bvid":"BV1","title":"Cover","duration":60,"cid":3,"stat":{"view":999}}
+        ]}}
+        """
+        let rows = BiliRelated.decodeMusicRanking(Data(ranking.utf8)) ?? []
+        precondition(rows.map { $0.item.bvid } == ["BV2", "BV1"])
+        precondition(rows.map(\.cid) == [42, 3] && rows.first?.item.author == "Singer")
+        precondition(BiliRelated.decodeMusicRanking(Data(#"{"code":-412,"data":{"list":[]}}"#.utf8)) == nil)
+        precondition(BiliRelated.decodeMusicRanking(Data(#"{"code":0,"data":{}}"#.utf8)) == nil)
     }
 
     /// Supermix (PlaybackState.supermix): the pool is liked ∪ counted ∪

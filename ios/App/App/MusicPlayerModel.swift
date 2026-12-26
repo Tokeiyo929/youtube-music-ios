@@ -2409,8 +2409,41 @@ final class MusicPlayerModel {
     var harnessQueueSearchHits: [BiliSearchItem]?
     #endif
 
-    /// 只取推荐元数据。点播放前不改曲库和当前队列。
-    func homeRecommendations(seed: String) async -> [DemoTrack] {
+    private(set) var homeLibrary: [DemoTrack] = []
+    private(set) var homeTrending: [DemoTrack] = []
+    private(set) var homeTrendingFailed = false
+    private var homeLibrarySize = -1
+    private var trendingLoadedAt: Date?
+    private var trendingRequest = UUID()
+
+    func reshuffleHomeLibrary() {
+        homeLibrary = library.randomSongs(avoidingFirst: homeLibrary.first?.bvid)
+        homeLibrarySize = libraryTracks.count
+    }
+
+    func loadHomeFeed(refresh: Bool = false) async {
+        if refresh || homeLibrarySize != libraryTracks.count || homeLibrary.isEmpty {
+            reshuffleHomeLibrary()
+        }
+        if !refresh, let date = trendingLoadedAt, Date().timeIntervalSince(date) < 3600 { return }
+        await reloadHomeTrending()
+    }
+
+    func reloadHomeTrending() async {
+        let id = UUID()
+        trendingRequest = id
+        homeTrendingFailed = false
+        let rows = await fetchHomeTrending()
+        guard profileActive, !Task.isCancelled, trendingRequest == id else { return }
+        guard !rows.isEmpty else {
+            homeTrendingFailed = true
+            return
+        }
+        homeTrending = rows
+        trendingLoadedAt = Date()
+    }
+
+    private func fetchHomeTrending() async -> [DemoTrack] {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-autoSmoke") {
             let titles = ["沿海公路", "晚风电台", "落日以前", "轻雨", "夏末来信", "山间漫步", "蓝色清晨", "城市夜航"]
@@ -2418,45 +2451,13 @@ final class MusicPlayerModel {
                 let item = BiliSearchItem(bvid: "BVhome\(index)", title: title,
                                           author: "测试歌手 \(index + 1)", durationSeconds: 210,
                                           pic: URL(fileURLWithPath: "/fixture/home-\(index)"), play: 0)
-                return Self.searchTrack(item, cid: UInt64(index + 1))
+                return Self.searchTrack(item, cid: UInt64(index + 1)).asVideo
             }
         }
         if ProcessInfo.processInfo.arguments.contains("-autoTest") { return [] }
         #endif
-        let rows: [BiliRelatedRow]
-        if let cached = relatedResult, cached.bvid == seed, !cached.rows.isEmpty {
-            rows = cached.rows
-        } else {
-            rows = (try? await BiliDirectClient.shared.relatedVideos(bvid: seed)) ?? []
-        }
-        guard profileActive, !Task.isCancelled else { return [] }
-        return rows.compactMap { row in
-            guard row.item.bvid != seed, !row.item.title.isEmpty, row.cid > 0 else { return nil }
-            return libraryTrack(bvid: row.item.bvid) ?? Self.searchTrack(row.item, cid: row.cid)
-        }
-    }
-
-    var mixReshuffles = 0
-
-    var dailyMixBvids: [String] {
-        PlaybackState.dailyMix(
-            counts: playCounts, liked: likedBvids, recent: recentBvids,
-            catalogBvids: libraryTracks.map(\.bvid),
-            daySeed: Int(Date().timeIntervalSince1970 / 86400) + mixReshuffles, limit: 25
-        )
-    }
-
-    /// 换一批's action: bump the rotation seed; the recomputed mix lands in
-    /// a different order on the next observation.
-    func reshuffleDailyMix() {
-        mixReshuffles += 1
-        note("mix reshuffle \(mixReshuffles)")
-    }
-
-    func refreshHomeFeed() {
-        mixReshuffles += 1
-        supermixRolls += 1
-        note("home feed refreshed")
+        let rows = (try? await BiliDirectClient.shared.musicRanking()) ?? []
+        return rows.map { Self.searchTrack($0.item, cid: $0.cid).asVideo }
     }
 
     var supermixRolls = 0
@@ -2499,11 +2500,6 @@ final class MusicPlayerModel {
         await playTracks(tracks, shuffle: true, keepCurrentItem: true)
     }
 
-    /// 热门 50's rows: the pure chart over this queue's play counts.
-    var hotChartBvids: [String] {
-        PlaybackState.hotChart(counts: playCounts, catalogBvids: libraryTracks.map(\.bvid), limit: 50)
-    }
-
     /// Mirrors LocalPlayHistory so the queue sheet observes changes; the
     /// store stays the source of truth across launches. The inline default
     /// keeps init's early self-calls legal before the load line.
@@ -2529,6 +2525,7 @@ final class MusicPlayerModel {
     private func setLibrary(_ rows: [DemoTrack], persist: Bool = true) {
         library = MusicLibrary()
         library.remember(rows, recent: recentParts)
+        reshuffleHomeLibrary()
         if persist { persistLibrary() }
     }
 
@@ -4879,6 +4876,17 @@ final class MusicPlayerModel {
 
     private var libraryBeforeFixture: [DemoTrack]?
 
+    func harnessSeedHomeLibrary() {
+        if libraryBeforeFixture == nil { libraryBeforeFixture = library.parts }
+        let rows = ["山海之间", "橘色天空", "旧唱片", "夜班车"].enumerated().map { index, title in
+            let item = BiliSearchItem(bvid: "BVlocal\(index)", title: title,
+                                      author: "本地歌手 \(index + 1)", durationSeconds: 180,
+                                      pic: URL(fileURLWithPath: "/fixture/local-\(index)"), play: 0)
+            return Self.searchTrack(item, cid: UInt64(index + 11))
+        }
+        setLibrary(rows, persist: false)
+    }
+
     func smokePauseForResume(_ trigger: PlaybackState.ResumeTrigger) {
         playbackState.play()
         playbackState.pause(resumeOn: trigger)
@@ -5912,15 +5920,13 @@ final class MusicPlayerModel {
     /// error, the same class as 7ef11eb), so the model owns the revert.
     /// The caller passes the captured pre-state: the like un-toggles only
     /// if the seed added it (a like is its own inverse), both count
-    /// mirrors reinstate the saved snapshot, and both roll counters return
-    /// to zero (supermixRolls and 253's mixReshuffles are in-memory).
+    /// mirrors reinstate the saved snapshot, and the roll counter resets.
     func harnessRestoreSupermix(likedBvid: String, wasLiked: Bool,
                                 mirrorCounts: [String: Int]) {
         if !wasLiked && likedBvids.contains(likedBvid) { LocalLikeStore.toggle(likedBvid) }
         likedBvids = LocalLikeStore.liked()
         playCounts = mirrorCounts
         supermixRolls = 0
-        mixReshuffles = 0
     }
 
 

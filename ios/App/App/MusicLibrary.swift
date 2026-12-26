@@ -54,6 +54,16 @@ struct MusicLibrary {
         songs[index] = part.asVideo
     }
 
+    func randomSongs(avoidingFirst previous: String?, limit: Int = 30) -> [DemoTrack] {
+        guard limit > 0 else { return [] }
+        var rows = songs.filter { $0.hasPlaybackSource && !$0.bvid.isEmpty }
+        rows.shuffle()
+        if rows.count > 1, rows.first?.bvid == previous {
+            rows.swapAt(0, 1)
+        }
+        return Array(rows.prefix(limit))
+    }
+
     func downloadedSong(_ bvid: String, cached: Set<UInt64>) -> DemoTrack? {
         if let song = track(bvid), cached.contains(song.cid) { return song }
         for cid in cached.sorted() {
@@ -75,33 +85,5 @@ extension DemoTrack {
         row.continuesVideo = true
         if let name = videoTitle, !name.isEmpty { row.title = name }
         return row
-    }
-}
-
-/// Keep a displayed mix intact until the user refreshes it. A video may
-/// arrive from several sources or parts, but gets one position per mix.
-enum HomeMix {
-    static func tracks(personal: [DemoTrack], discoveries: [DemoTrack],
-                       fallback: [DemoTrack], limit: Int) -> [DemoTrack] {
-        guard limit > 0 else { return [] }
-        var seen = Set<String>()
-        var result: [DemoTrack] = []
-        func add(_ track: DemoTrack) {
-            guard track.hasPlaybackSource, !track.bvid.isEmpty,
-                  seen.insert(track.bvid).inserted else { return }
-            result.append(track.asVideo)
-        }
-        var fresh = discoveries.makeIterator()
-        for (i, track) in personal.enumerated() {
-            add(track)
-            if i % 2 == 1, let song = fresh.next() { add(song) }
-            if result.count >= limit { break }
-        }
-        while result.count < limit, let song = fresh.next() { add(song) }
-        for track in fallback {
-            if result.count >= limit { break }
-            add(track)
-        }
-        return Array(result.prefix(limit))
     }
 }
