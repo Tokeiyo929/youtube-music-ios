@@ -346,36 +346,6 @@ struct MusicHomeView: View {
         .presentationDragIndicator(.visible)
     }
 
-    private var volumeRow: some View {
-        // The body-level @Bindable doesn't reach computed subviews; this one
-        // owns its own (run 46999354882, "cannot find '$player' in scope").
-        @Bindable var player = player
-        return HStack(spacing: 12) {
-            // feat 265 静音 toggle: 左图标从被动指示升级为音量钮 (YouTube
-            // Music 音量钮对应物)——字形走 volumeGlyph 纯函数 (slash 优
-            // 先), 点击 toggleMute 真路径; 时态图标无色彩逻辑, 不落 tint
-            // 解析陷阱 (264 shuffle 同款)。
-            Button {
-                player.toggleMute()
-            } label: {
-                Image(systemName: PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
-                    .font(.footnote)
-                    .foregroundStyle(PlayerStyle.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(player.isMuted ? "取消静音" : "静音")
-            Slider(value: $player.volume, in: 0...1)
-                .tint(.white)
-                .accessibilityLabel("音量")
-            Image(systemName: "speaker.wave.3.fill")
-                .font(.footnote)
-                .foregroundStyle(PlayerStyle.muted)
-        }
-        .padding(.horizontal, PlayerStyle.sidePadding)
-    }
-
     /// The tier chip above the track info line. With several DASH tiers offered
     /// it opens the quality menu (YouTube Music's quality selector) with a
     /// checkmark on the loaded tier and a default escape hatch; otherwise it
@@ -694,7 +664,6 @@ struct MusicHomeView: View {
             }
             playbackControls(compact: compact)
                 .padding(.top, compact ? 0 : 10)
-            if !compact { volumeRow }
             playerOptions(docked: docked)
         }
         .frame(maxWidth: 540)
@@ -1055,6 +1024,10 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("播放诊断")
             Spacer(minLength: 4)
+            Button { player.toggleMute() } label: {
+                optionIcon(PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
+            }
+            .accessibilityLabel(player.isMuted ? "取消静音" : "静音")
             RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
             Button { player.presentedSheet = .comments(player.track.bvid) } label: { optionIcon("bubble.left") }
                 .accessibilityLabel("评论")
