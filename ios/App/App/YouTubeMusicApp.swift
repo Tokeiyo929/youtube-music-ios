@@ -5,13 +5,10 @@ import UserNotifications
 import UniformTypeIdentifiers
 import CoreSpotlight
 
-/// Rotation gate for the whole app: only the video mode may turn sideways,
-/// matching YouTube Music where the player page rotates freely and every
-/// other page stays portrait. supportedInterfaceOrientationsFor is
-/// consulted on every rotation attempt, so flipping the static flag in
-/// updateNowPlaying is all it takes to lock or free the screen.
+/// Fullscreen video requests landscape only in the window that presents it.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var isLandscapeAllowed = false
+    static weak var fullscreenVideoWindow: UIWindow?
     // 封面缓存的地基: URLCache.shared 默认内存 512KB/磁盘 10MB, 和全部
     // app 流量挤一个池子, 封面被换出→每次打开都重拉。B站封面 CDN 回
     // max-age=1y 且 URL 稳定, 完全可缓——给 AsyncImage 一块专属大池子,
@@ -24,7 +21,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         )
     }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        AppDelegate.isLandscapeAllowed ? .allButUpsideDown : .portrait
+        if let window, window === Self.fullscreenVideoWindow { return .landscape }
+        return Self.isLandscapeAllowed ? .allButUpsideDown : .portrait
     }
     // 主屏快捷动作的投递壳: 只换 delegateClass, WindowGroup 的窗口
     // 仍由 SwiftUI 自己管 (见 QuickActions.swift)。冷启动快捷动作

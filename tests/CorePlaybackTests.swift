@@ -164,6 +164,7 @@ struct CorePlaybackTests {
         likedPageChecks()
         songMatchHistoryChecks()
         historyRewriteChecks()
+        queueSwipeChecks()
         brightnessDragChecks()
         volumeDragChecks()
         videoZoomChecks()
@@ -5974,6 +5975,22 @@ struct CorePlaybackTests {
 
         SongMatchHistoryStore.clearAll(defaults: defaults)
         precondition(SongMatchHistoryStore.ordered(defaults: defaults).isEmpty, "clearAll empties the table")
+    }
+
+    static func queueSwipeChecks() {
+        for opening in [true, false] {
+            let d = opening ? -1.0 : 1.0
+            func commit(_ x: Double, _ distance: Double, _ speed: Double) -> Bool {
+                PlaybackState.queueSwipeCommits(opening: opening, x: x, y: d * distance, velocityY: d * speed)
+            }
+            precondition(commit(2, 72, 0))
+            precondition(commit(5, 20, 340))
+            precondition(!commit(4, 48, 0))
+            precondition(!commit(0, 8, 1000))
+            precondition(!commit(160, 110, 500))
+            precondition(!commit(0, -140, -500))
+            precondition(!commit(0, 180, -300))
+        }
     }
 
     /// 86's brightness drag (Bilibili's 左半纵向滑动): the gate needs the

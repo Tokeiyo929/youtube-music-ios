@@ -37,6 +37,8 @@
 
 [MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 将播放器放在根导航之上，默认进入曲库。iPhone 底栏和 iPad 侧栏共用曲库、搜索两个入口，收起播放器后回到原标签页。根视图统一呈现歌词、队列、缓存和曲库子页，避免多个窗口争用同一个入口。竖屏时进度、播放控件、队列和歌词入口固定在底部。手机横屏空间足够时，左侧显示封面或视频以及队列和歌词入口，右侧独立滚动详情，进度与播放控件固定。宽屏平板可在右侧常驻队列。迷你播放器、主播放器和全屏视频共用播放按钮，失败时可直接重新连接。放大封面和全屏视频共用一个呈现入口。全屏视频显示期间，内嵌画面释放播放器，关闭全屏后恢复。视频不再显示字幕。播放菜单保留当前会话的操作，播放设置保留播放、网络与账号。下载偏好在曲库的缓存页调整，历史和统计由曲库独立管理。
 
+手机播放器底栏和展开队列的标题区域分别接收上拉、下拉手势。手指移动时展示同一份 [QueueView](../ios/App/App/QueueView.swift)，松手时根据距离、速度和方向决定是否切换。列表内部保留滚动、移除和排序。收起播放器或使用 iPad 分栏时，快捷入口沿用系统弹窗。两种呈现共用播放器的队列状态。
+
 队列浏览时，当前播放行位于列表顶部。滚出视野后可点“回到当前”，切歌时自动回到顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。[PlaybackQueue.swift](../ios/App/App/PlaybackQueue.swift) 管理曲目、队列行 ID 和播放顺序。随机播放下拖动只改变播放顺序，去重时优先保留当前行，其余曲目保留播放顺序中第一次出现的分 P。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。长按非当前行进入多选，批量操作按队列行 ID 取出实际播放顺序中的曲目。从搜索进入多选时保留搜索词、筛选条件和结果，退出多选时保持键盘收起。[InnerTune HistoryScreen.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/screens/HistoryScreen.kt)
 
 队列自然播完后，播放键按当前顺序从第一首重播。点当前曲目行只控制这一首。失败跳过与自然结束分开处理，只有正常到达队尾才等待自动接续。[InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt) · [MiniPlayer.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/MiniPlayer.kt)
@@ -99,6 +101,7 @@
 
 - [PiliPlus 的 CDN 选择](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/main/lib/utils/video_utils.dart) 区分普通镜像与 MCDN。本项目只对响应中给出的地址排序，保留备用地址。[AndroidX Media3 的 HTTP 数据源](https://github.com/androidx/media/blob/release/libraries/datasource/src/main/java/androidx/media3/datasource/DefaultHttpDataSource.java) 处理服务器忽略 Range 的情况，本地代理据此在返回整份数据时跳过偏移并限制输出长度。
 
+- 全屏视频在窗口就绪后向当前 [UIWindowScene](https://developer.apple.com/documentation/uikit/uiwindowscene/requestgeometryupdate(_:errorhandler:)) 请求横屏。退出时恢复原方向，回到音频时恢复竖屏。系统限制旋转时继续用当前窗口尺寸播放。
 - 横屏的画面和控制区布局参考 [InnerTune Player.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/ui/player/Player.kt)。下载状态按媒体身份匹配，参考 [DownloadUtil.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/playback/DownloadUtil.kt)。
 - 统计数据的组织参考 [StatsViewModel.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/viewmodels/StatsViewModel.kt)。InnerTune 的 [DatabaseDao.kt](https://github.com/z-huang/InnerTune/blob/bfba5ecb16795cfc93ecce73d94ca583bcec917c/app/src/main/java/com/zionhuang/music/db/DatabaseDao.kt) 按播放事件汇总时长，本项目沿用设备上的视频计数与最近播放记录。
 

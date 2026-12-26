@@ -34,6 +34,21 @@ struct MusicHomeView: View {
     @GestureState(resetTransaction: Transaction(animation: .snappy))
     private var panelDrag: PanelDrag? = nil
 
+    @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.28)))
+    private var queueDrag: PanelDrag? = nil
+
+    var showsPlayerQueue: Bool {
+        player.isPlayerPresented && !usesSidebar && player.presentedSheet?.id == PlayerSheet.queue.id
+    }
+
+    // Keep one queue route for taps, shortcuts and gestures. The collapsed
+    // player and the iPad split layout still use the system sheet.
+    private var modalSheet: Binding<PlayerSheet?> {
+        Binding(get: { showsPlayerQueue ? nil : player.presentedSheet }, set: { sheet in
+            if !showsPlayerQueue { player.presentedSheet = sheet }
+        })
+    }
+
     private var usesSidebar: Bool {
         horizontalSizeClass == .regular && verticalSizeClass != .compact
     }
@@ -131,7 +146,7 @@ struct MusicHomeView: View {
         #if DEBUG
         .playlistPickerHost(mainPicker)
         #endif
-        .sheet(item: $player.presentedSheet, onDismiss: {
+        .sheet(item: modalSheet, onDismiss: {
             #if DEBUG
             sheetPicker.request = nil
             #endif
@@ -248,6 +263,12 @@ struct MusicHomeView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(PlayerStyle.background.ignoresSafeArea())
+                .accessibilityHidden(showsPlayerQueue)
+                .overlay {
+                    if !usesSidebar && expanded {
+                        queueOverlay(in: proxy)
+                    }
+                }
                 .offset(y: expanded ? max(0, offset) : proxy.size.height + proxy.safeAreaInsets.bottom + offset)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom))
             }
@@ -833,45 +854,131 @@ struct MusicHomeView: View {
             if !showsQueuePeek { Spacer(minLength: 0) }
         }
         .padding(.horizontal, PlayerStyle.sidePadding)
+        .padding(.top, showsQueuePeek ? 9 : 0)
+        .overlay(alignment: .top) {
+            if showsQueuePeek {
+                Capsule().fill(PlayerStyle.muted.opacity(0.6))
+                    .frame(width: 36, height: 4).padding(.top, 6)
+            }
+        }
+        .background {
+            if showsQueuePeek {
+                UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
+                    .fill(Color.white.opacity(0.09))
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(queueSwipe(opening: true), including: showsQueuePeek ? .all : .subviews)
     }
 
     private var upNextStrip: some View {
         Button {
-            player.presentedSheet = .queue
+            setQueueOpen(true)
         } label: {
-            VStack(spacing: 5) {
-                Capsule()
-                    .fill(PlayerStyle.muted.opacity(0.5))
-                    .frame(width: 34, height: 4)
-                HStack(spacing: 6) {
-                    Text("播放队列").fontWeight(.semibold)
-                    if let next = player.upcomingIndex, next != player.queueIndex,
-                       player.queue.indices.contains(next) {
-                        let item = player.queue[next]
-                        Text("·")
-                        Text(item.title)
-                            .lineLimit(1)
-                    } else if player.relatedSeed != nil {
-                        Text("·")
-                        Text(player.playerRelatedRows?.first?.item.title ?? "自动续播相关歌曲")
-                            .lineLimit(1)
-                    }
-                    SleepTimerLabel(timer: player.sleepTimer)
+            HStack(spacing: 6) {
+                Image(systemName: "list.bullet")
+                Text("播放队列").fontWeight(.semibold).foregroundStyle(.white).layoutPriority(1)
+                if let next = player.upcomingIndex, next != player.queueIndex,
+                   player.queue.indices.contains(next) {
+                    let item = player.queue[next]
+                    Text("·")
+                    Text(item.title)
+                        .lineLimit(1)
+                } else if player.relatedSeed != nil {
+                    Text("·")
+                    Text(player.playerRelatedRows?.first?.item.title ?? "自动续播相关歌曲")
+                        .lineLimit(1)
                 }
-                .font(.footnote)
-                .foregroundStyle(PlayerStyle.muted)
+                SleepTimerLabel(timer: player.sleepTimer)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .font(.footnote)
+            .foregroundStyle(PlayerStyle.muted)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24).onEnded { value in
-                guard -value.translation.height > abs(value.translation.width),
-                      value.translation.height < -36 else { return }
-                player.presentedSheet = .queue
+        .accessibilityHint("点按或向上滑动展开播放队列")
+    }
+
+    private func setQueueOpen(_ open: Bool) {
+        guard open ? player.presentedSheet == nil : showsPlayerQueue else { return }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.28)) {
+            player.presentedSheet = open ? .queue : nil
+        }
+    }
+
+    private func queueSwipe(opening: Bool, headerBottom: CGFloat = .infinity) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($queueDrag) { value, drag, transaction in
+                if case .ignored = drag { return }
+                let delta = value.translation
+                if drag == nil && (value.startLocation.y > headerBottom ||
+                    abs(delta.width) >= abs(delta.height) || (delta.height < 0) != opening) {
+                    drag = .ignored
+                    return
+                }
+                transaction.animation = nil
+                drag = .vertical(opening ? min(0, delta.height) : max(0, delta.height))
             }
-        )
+            .onEnded { value in
+                guard case .vertical = queueDrag,
+                      PlaybackState.queueSwipeCommits(opening: opening,
+                          x: value.translation.width, y: value.translation.height,
+                          velocityY: value.velocity.height) else { return }
+                setQueueOpen(opening)
+            }
+    }
+
+    @ViewBuilder
+    private func queueOverlay(in proxy: GeometryProxy) -> some View {
+        let height = proxy.size.height + proxy.safeAreaInsets.bottom
+        let open = showsPlayerQueue
+        let distance = queueDragDistance
+        let travel = max(1, height - 12)
+        let offset = min(travel, max(0, (open ? 0 : travel) + distance))
+        ZStack(alignment: .bottom) {
+            if open || (distance < 0 && player.presentedSheet == nil) {
+                Color.black.opacity(0.4 * (1 - offset / travel))
+                    .ignoresSafeArea()
+                    .onTapGesture { setQueueOpen(false) }
+                    .accessibilityHidden(true)
+                VStack(spacing: 0) {
+                    Capsule()
+                        .fill(.secondary.opacity(0.5))
+                        .frame(width: 38, height: 5)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 32)
+                        .contentShape(Rectangle())
+                        .onTapGesture { setQueueOpen(false) }
+                        .accessibilityHidden(true)
+                    QueueView(onClose: { setQueueOpen(false) })
+                        .overlay(alignment: .bottom) {
+                            if player.queueUndoOffer == nil { PlayerToast().padding(.bottom, 12) }
+                        }
+                }
+                .background {
+                    UnevenRoundedRectangle(topLeadingRadius: 22, topTrailingRadius: 22)
+                        .fill(Color(uiColor: .systemBackground))
+                        .ignoresSafeArea(edges: .bottom)
+                }
+                // The handle and navigation bar own the pull. Leave list scrolling,
+                // row reordering, and swipe actions to the queue.
+                .simultaneousGesture(queueSwipe(opening: false, headerBottom: proxy.frame(in: .global).minY + 88))
+                .padding(.top, 12)
+                .offset(y: offset)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) { setQueueOpen(false) }
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+            }
+        }
+        .allowsHitTesting(open)
+    }
+
+    private var queueDragDistance: CGFloat {
+        guard !reduceMotion, case .vertical(let distance) = queueDrag else { return 0 }
+        return distance
     }
 
     private var videoDetailCard: some View {

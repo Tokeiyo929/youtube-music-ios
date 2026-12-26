@@ -107,6 +107,15 @@ struct PlaybackBuffer: Equatable {
 }
 
 struct PlaybackState {
+    /// A quick flick can commit a short drag. A reversal cancels even a long pull.
+    static func queueSwipeCommits(opening: Bool, x: Double, y: Double, velocityY: Double) -> Bool {
+        let direction = opening ? -1.0 : 1.0
+        let distance = direction * y
+        let speed = direction * velocityY
+        guard distance > abs(x), speed > -240 else { return false }
+        return distance >= 72 || (distance >= 16 && speed >= 280)
+    }
+
     static func keepsScreenAwake(foreground: Bool, lyricsVisible: Bool, videoPlaying: Bool) -> Bool {
         foreground && (lyricsVisible || videoPlaying)
     }

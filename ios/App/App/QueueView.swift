@@ -32,6 +32,8 @@ struct QueueView: View {
     @Environment(MusicPlayerModel.self) private var player
     @Environment(SearchHistory.self) private var searchHistory
     @Environment(\.dismiss) private var dismiss
+    var onClose: (() -> Void)?
+
     @FocusState private var searchFocused: Bool
     @State private var mode = Mode.browse
     @State private var query = ""
@@ -357,7 +359,7 @@ struct QueueView: View {
                 .padding(.horizontal, 16)
             MiniPlayerBar {
                 player.isPlayerPresented = true
-                dismiss()
+                closeQueue()
             }
         }
         .padding(.top, 8)
@@ -469,9 +471,13 @@ struct QueueView: View {
         }
     }
 
+    private func closeQueue() {
+        if let onClose { onClose() } else { dismiss() }
+    }
+
     private func closeOrFinish() {
         guard mode != .browse else {
-            dismiss()
+            closeQueue()
             return
         }
         if isSelecting {

@@ -5,7 +5,7 @@ import AVKit
 
 extension MusicHomeView {
     private var probePicker: PlaylistPicker {
-        player.presentedSheet == nil ? mainPicker : sheetPicker
+        player.presentedSheet == nil || showsPlayerQueue ? mainPicker : sheetPicker
     }
 
     func startSmokeHarness(model: MusicPlayerModel) {

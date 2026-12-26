@@ -97,6 +97,56 @@ final class VideoPlayerView: UIView {
     }
 }
 
+/// Use the actual presenting scene. A connected scene chosen by enumeration
+/// may belong to a different window, and onAppear can precede attachment.
+private struct FullscreenRotation: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        private weak var videoWindow: UIWindow?
+        private var previous: UIInterfaceOrientation = .unknown
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard videoWindow == nil, let window = view.window, let scene = window.windowScene else { return }
+            videoWindow = window
+            previous = scene.interfaceOrientation
+            AppDelegate.fullscreenVideoWindow = window
+            rotate(window, to: .landscape)
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            guard let window = videoWindow, window === AppDelegate.fullscreenVideoWindow else { return }
+            videoWindow = nil
+            AppDelegate.fullscreenVideoWindow = nil
+            let target: UIInterfaceOrientationMask
+            switch previous {
+            case .landscapeLeft: target = .landscapeLeft
+            case .landscapeRight: target = .landscapeRight
+            default: target = .portrait
+            }
+            rotate(window, to: AppDelegate.isLandscapeAllowed ? target : .portrait)
+        }
+
+        private func rotate(_ window: UIWindow, to mask: UIInterfaceOrientationMask) {
+            guard let scene = window.windowScene else { return }
+            var top = window.rootViewController
+            top?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            while let next = top?.presentedViewController {
+                top = next
+                next.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+                // Split View and managed windows may disallow this rotation.
+                // Keep the same player and controls usable at the available size.
+                print("[fullscreen] rotation unavailable: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
 struct VideoFullscreenView: View {
     let model: MusicPlayerModel
     @Environment(\.dismiss) private var dismiss
@@ -148,6 +198,7 @@ struct VideoFullscreenView: View {
                     .allowsHitTesting(false)
             }
         }
+        .background { FullscreenRotation().allowsHitTesting(false) }
         .task(id: hideControlsRequest) {
             guard let request = hideControlsRequest else { return }
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
