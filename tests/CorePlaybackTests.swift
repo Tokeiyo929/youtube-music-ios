@@ -5148,14 +5148,28 @@ struct CorePlaybackTests {
     static func lyricScaleChecks() {
         precondition(LyricScale.steps == [1.0, 1.25, 1.5], "three fixed steps")
         precondition(LyricScale.steps.map { LyricScale.label(for: $0) } == ["标准", "大", "特大"])
-        precondition(LyricScale.activeSize(for: 1.0) == 31.9, "the immersive lift reads at standard")
-        precondition(LyricScale.activeSize(for: 1.25) == 39.875, "the lift is multiplicative on the scaled size")
-        precondition(LyricScale.restSize(for: 1.0) == 29.0)
-        precondition(LyricScale.opacity(distance: 0) == 1.0, "the active line is full")
-        precondition(LyricScale.opacity(distance: 1) == 0.7, "the first neighbor steps down")
-        precondition(LyricScale.opacity(distance: 2) == 0.45, "the second neighbor steps further")
-        precondition(LyricScale.opacity(distance: 9) == 0.25, "far lines rest at the floor")
-        precondition(LyricScale.opacity(distance: -3) == 0.25, "negative distance clamps to the floor")
+        precondition(LyricScale.fontSize(for: 1.0) == 27)
+        precondition(LyricScale.fontSize(for: 1.25) == 33.75)
+        precondition(LyricScale.translationSize(for: 1.5) == 24)
+        precondition(LyricScale.opacity(distance: 0) == 1.0)
+        precondition(LyricScale.opacity(distance: 1) == 0.58)
+        precondition(LyricScale.opacity(distance: 2) == 0.46)
+        precondition(LyricScale.opacity(distance: 9) == 0.38)
+
+        let cue = LyricLine(time: "00:02.50", text: "  ♪ ♫️ 示例♪文字！ ♬🎵 ")
+        precondition(LyricLine.displayText(cue.text) == "示例♪文字！")
+        precondition(cue.seconds == 2.5 && cue.text.hasPrefix("  ♪"), "preserve the source and seek time")
+        precondition(LyricLine.displayText("🎵第一行🎶\n♩\n🎼 第二行 ♫") == "第一行\n第二行")
+        precondition(LyricLine.displayText(" ♪️ 🎶 ") == "")
+        precondition(LyricLine.displayText("《示例》…") == "《示例》…")
+
+        precondition(PlaybackState.keepsScreenAwake(foreground: true, lyricsVisible: true, videoPlaying: false),
+                     "reading paused lyrics keeps the display awake")
+        precondition(!PlaybackState.keepsScreenAwake(foreground: true, lyricsVisible: false, videoPlaying: false),
+                     "leaving lyrics restores normal audio auto-lock")
+        precondition(PlaybackState.keepsScreenAwake(foreground: true, lyricsVisible: false, videoPlaying: true))
+        precondition(!PlaybackState.keepsScreenAwake(foreground: false, lyricsVisible: true, videoPlaying: true))
+        precondition(!PlaybackState.keepsScreenAwake(foreground: false, lyricsVisible: true, videoPlaying: false))
 
         let suite = "coretest.lyricscale.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {

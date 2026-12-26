@@ -16,6 +16,22 @@ struct LyricLine: Identifiable {
         self.seconds = seconds
     }
 
+    // Clean only the displayed edges. Keep cue IDs, timing, cached source and interior text intact.
+    static func displayText(_ raw: String) -> String {
+        func decoration(_ c: Character) -> Bool {
+            if c.isWhitespace { return true }
+            switch c.unicodeScalars.first?.value {
+            case 0x2669, 0x266A, 0x266B, 0x266C, 0x1F3B5, 0x1F3B6, 0x1F3BC: return true
+            default: return false
+            }
+        }
+        return raw.split(whereSeparator: \.isNewline).compactMap { row -> String? in
+            var content = row.drop(while: decoration)
+            while let last = content.last, decoration(last) { content.removeLast() }
+            return content.isEmpty ? nil : String(content)
+        }.joined(separator: "\n")
+    }
+
     private static func timestamp(_ time: Substring) -> Double? {
         let parts = time.split(omittingEmptySubsequences: false) { $0 == ":" || $0 == "." }
         guard (2...3).contains(parts.count),
@@ -111,8 +127,9 @@ extension LyricLine: Codable {
 enum LyricScale {
     static let steps: [Double] = [1.0, 1.25, 1.5]
 
-    static func activeSize(for scale: Double) -> Double { 31.9 * scale }
-    static func restSize(for scale: Double) -> Double { 29 * scale }
+    // A change of active line must not change wrapping or move the rows around it.
+    static func fontSize(for scale: Double) -> Double { 27 * scale }
+    static func translationSize(for scale: Double) -> Double { 16 * scale }
 
     static func label(for scale: Double) -> String {
         switch scale {
@@ -125,9 +142,9 @@ enum LyricScale {
     static func opacity(distance: Int) -> Double {
         switch distance {
         case 0: return 1.0
-        case 1: return 0.7
-        case 2: return 0.45
-        default: return 0.25
+        case 1: return 0.58
+        case 2: return 0.46
+        default: return 0.38
         }
     }
 }

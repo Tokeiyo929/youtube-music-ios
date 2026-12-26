@@ -107,6 +107,10 @@ struct PlaybackBuffer: Equatable {
 }
 
 struct PlaybackState {
+    static func keepsScreenAwake(foreground: Bool, lyricsVisible: Bool, videoPlaying: Bool) -> Bool {
+        foreground && (lyricsVisible || videoPlaying)
+    }
+
     private(set) var progress: Double = 0
     private(set) var lyricIndex = 0
     enum ResumeTrigger { case device, network, interruption }

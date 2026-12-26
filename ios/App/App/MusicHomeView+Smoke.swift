@@ -1630,7 +1630,7 @@ extension MusicHomeView {
         print("HARNESS lyricsImmersiveProbe probe: reset head track=\(player.track.title) lyrics=\(player.track.lyrics.count)"); fflush(stdout)
         player.harnessPresentLyrics()
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        print("HARNESS lyricsImmersiveProbe probe: sheet settle elapsed"); fflush(stdout)
+        print("HARNESS lyricsImmersiveProbe: awake=\(UIApplication.shared.isIdleTimerDisabled) playing=\(player.isPlaying)"); fflush(stdout)
         TestHarness.writeMarker(mode: "smoke", name: "22-lyrics-immersive")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("22-lyrics-immersive") { cont.resume() }
@@ -1638,7 +1638,8 @@ extension MusicHomeView {
         // 收起歌词 sheet，把呈现面还给播放器：23 的回顾 sheet 从这里
         // 之后约 15-18s 才呈现，dismissal 动画早已结束，无呈现竞态。
         player.isLyricsPresented = false
-        print("HARNESS lyricsImmersiveProbe probe: restored"); fflush(stdout)
+        try? await Task.sleep(for: .milliseconds(600))
+        print("HARNESS lyricsImmersiveProbe restored: awake=\(UIApplication.shared.isIdleTimerDisabled) videoPlaying=\(player.mode == .video && player.isPlaying)"); fflush(stdout)
         player.note("lyrics immersive probe restored")
     }
 

@@ -14,47 +14,52 @@ private struct LyricLineRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let text = LyricLine.displayText(line.text)
+        let translation = translated.map(LyricLine.displayText) ?? ""
         Button(action: seek) {
-            content
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 6) {
+                lineText(text)
+                    .font(.system(size: LyricScale.fontSize(for: scale) * fontScale, weight: .semibold))
+                    .lineSpacing(4)
+                if !translation.isEmpty {
+                    Text(translation)
+                        .font(.system(size: LyricScale.translationSize(for: scale) * fontScale, weight: .medium))
+                        .lineSpacing(3)
+                        .foregroundStyle(.white.opacity(isActive ? 0.8 : LyricScale.opacity(distance: distance)))
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityHint("跳到这一句")
         .contextMenu {
-            Button("复制歌词", systemImage: "doc.on.doc") { UIPasteboard.general.string = line.text }
-        }
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            lineText(size: isActive ? LyricScale.activeSize(for: scale) : LyricScale.restSize(for: scale))
-            if let translated {
-                Text(translated)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.55))
+            if !text.isEmpty {
+                Button("复制歌词", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
             }
         }
     }
 
     @ViewBuilder
-    private func lineText(size: Double) -> some View {
-        let font = Font.system(size: CGFloat(size * fontScale), weight: isActive ? .bold : .medium)
-        if let sweepEnd, !reduceMotion {
-            let length = line.text.count
-            TimelineView(.animation(minimumInterval: 0.05, paused: !player.isPlaying || player.isBuffering)) { _ in
+    private func lineText(_ text: String) -> some View {
+        if text.isEmpty {
+            Text("•••")
+                .tracking(5)
+                .foregroundStyle(.white.opacity(LyricScale.opacity(distance: distance)))
+                .accessibilityLabel("间奏")
+        } else if let sweepEnd, !reduceMotion, player.isPlaying, !player.isBuffering {
+            let length = text.count
+            TimelineView(.animation(minimumInterval: 0.05)) { _ in
                 let count = KaraokeSweep.highlightedCount(length: length, start: line.seconds,
                                                          end: sweepEnd, now: player.liveLyricSeconds)
-                SweptLyric(text: line.text, count: count)
-                    .equatable()
-                    .font(font)
+                SweptLyric(text: text, count: count).equatable()
             }
         } else {
-            Text(line.text)
-                .font(font)
-                .foregroundStyle(.white)
-                .opacity(LyricScale.opacity(distance: distance))
+            Text(text)
+                .foregroundStyle(.white.opacity(LyricScale.opacity(distance: distance)))
         }
     }
 }
@@ -66,7 +71,7 @@ private struct SweptLyric: View, Equatable {
 
     var body: some View {
         Text(highlighted)
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(.white.opacity(0.74))
     }
 
     private var highlighted: AttributedString {
@@ -82,16 +87,20 @@ struct LyricsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(LyricsTranslationPreference.storageKey) private var translationOn = true
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
     private var translationToggle: some View {
         Button {
             translationOn.toggle()
         } label: {
-            Label("翻译", systemImage: translationOn ? "character.book.closed.fill" : "character.book.closed")
-                .font(.caption.weight(.semibold))
+            Text("译")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(translationOn ? player.themeColor : .white)
+                .frame(width: 30, height: 30)
+                .background(translationOn ? Color.white : PlayerStyle.surface, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .tint(translationOn ? .white : Color.white.opacity(0.42))
         .accessibilityLabel(translationOn ? "关闭歌词翻译" : "开启歌词翻译")
     }
 
@@ -115,9 +124,24 @@ struct LyricsView: View {
                     .id(player.trackSelection)
                     .subtitleTranslation(player, enabled: translationOn)
             }
+            if verticalSizeClass != .compact {
+                ScrubSlider(model: player, showsPlaybackButton: true)
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 8)
+            }
         }
         .foregroundStyle(.white)
-        .background(player.themeColor.ignoresSafeArea())
+        .background {
+            LinearGradient(colors: [player.themeColor, Color(white: 0.055)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(alignment: .top) {
+                    if let color = player.artworkColor {
+                        LinearGradient(colors: [color.color.opacity(0.22), .clear],
+                                       startPoint: .top, endPoint: .center)
+                    }
+                }
+                .ignoresSafeArea()
+        }
         #if DEBUG
         .onAppear {
             player.note("lyrics view appeared")
@@ -152,8 +176,25 @@ struct LyricsView: View {
     }
 
     private var lyricToolbar: some View {
-        HStack(spacing: 8) {
-            Spacer()
+        HStack(spacing: 4) {
+            CachedArtwork(url: player.track.artworkURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                PlayerStyle.surface.overlay { Image(systemName: "waveform") }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(player.track.title)
+                    .font(.subheadline.weight(.semibold))
+                Text(player.track.artist)
+                    .font(.caption)
+                    .foregroundStyle(PlayerStyle.muted)
+            }
+            .lineLimit(1)
+            .padding(.leading, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if !player.lyricsFace.isEmpty,
                (!player.track.lyricsTranslation.isEmpty || player.subtitleDualAvailable) {
                 translationToggle
@@ -161,14 +202,17 @@ struct LyricsView: View {
             Button {
                 dismiss()
             } label: {
-                Image(systemName: "xmark")
+                Image(systemName: "chevron.down")
+                    .font(.headline)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("关闭歌词")
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .buttonStyle(.plain)
+        .padding(.leading, 28)
+        .padding(.trailing, 16)
+        .padding(.vertical, 16)
     }
 }
 
@@ -188,7 +232,7 @@ private struct LyricsTimeline: View {
     let translations: [Double: String]
 
     var body: some View {
-        let activeIndex = player.currentLyricIndex
+        let activeIndex = max(0, player.currentLyricIndex)
         GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
@@ -201,7 +245,17 @@ private struct LyricsTimeline: View {
                     .padding(.horizontal, 28)
                 }
                 .scrollPosition(id: $centeredLine, anchor: .center)
-                .contentMargins(.vertical, geometry.size.height * 0.42, for: .scrollContent)
+                .scrollIndicators(.hidden)
+                .contentMargins(.top, geometry.size.height * 0.10, for: .scrollContent)
+                .contentMargins(.bottom, geometry.size.height * 0.60, for: .scrollContent)
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.07),
+                        .init(color: .black, location: 0.88),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 8)
                         .updating($isDragging) { value, dragging, _ in
@@ -273,7 +327,7 @@ private struct LyricsTimeline: View {
         let index = max(0, player.currentLyricIndex)
         guard lines.indices.contains(index) else { return }
         withAnimation(animated && !reduceMotion ? .easeInOut(duration: 0.25) : nil) {
-            proxy.scrollTo(index, anchor: .center)
+            proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.38))
         }
     }
 }

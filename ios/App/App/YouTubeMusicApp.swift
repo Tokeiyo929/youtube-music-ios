@@ -136,6 +136,12 @@ struct YouTubeMusicApp: App {
     @State private var searchHistory = SearchHistory()
     @Environment(\.scenePhase) private var scenePhase
 
+    private var keepScreenAwake: Bool {
+        PlaybackState.keepsScreenAwake(foreground: scenePhase == .active,
+                                       lyricsVisible: player.isLyricsPresented,
+                                       videoPlaying: player.mode == .video && player.isPlaying)
+    }
+
     // feat 182: BGAppRefresh 处理器注册必须赶在 finish launching 之前,
     // App.init 是 SwiftUI 侧最早的锚(系统后台拉起时晚注册=进程被杀)。
     init() {
@@ -153,6 +159,9 @@ struct YouTubeMusicApp: App {
                 .environment(cloud)
                 .environment(searchHistory)
                 .id(ObjectIdentifier(player))
+                .onChange(of: keepScreenAwake, initial: true) { _, awake in
+                    UIApplication.shared.isIdleTimerDisabled = awake
+                }
                 .onChange(of: cloud.generation) { _, _ in
                     let previous = player
                     player = MusicPlayerModel()

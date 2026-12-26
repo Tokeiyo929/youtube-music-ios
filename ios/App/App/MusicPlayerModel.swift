@@ -110,6 +110,11 @@ final class MusicPlayerModel {
         else if presentedSheet?.id == sheet.id { presentedSheet = nil }
     }
 
+    var isLyricsPresented: Bool {
+        get { presentedSheet?.id == PlayerSheet.lyrics.id }
+        set { setSheet(.lyrics, isPresented: newValue) }
+    }
+
     /// feat 112 (账号页): same model-side sheet contract as the other
     /// page sheets so the smoke probe can present the account page
     /// directly (播放设置入口用同一个旗)。
@@ -3295,7 +3300,6 @@ final class MusicPlayerModel {
             command.removeTarget(nil)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        UIApplication.shared.isIdleTimerDisabled = false
         AppDelegate.isLandscapeAllowed = false
     }
 
@@ -7169,12 +7173,6 @@ extension MusicPlayerModel {
         // 的全事件覆盖（播/停/seek/切歌/模式翻转）让快照永远跟走播放态。
         LocalNowPlayingInfo.save(title: track.title, artist: track.artist, isPlaying: isPlaying)
         syncFeedbackActive()
-        // Screen stays awake while video is sounding (every player app's
-        // contract): a playing video with a locked screen is a black window.
-        // updateNowPlaying fires on every play/pause and mode flip, so the
-        // flag never outlives the state that wants it. Audio mode locks
-        // freely — the lock screen is a control surface there.
-        UIApplication.shared.isIdleTimerDisabled = mode == .video && isPlaying
         // Landscape rides on the same contract: the video page rotates,
         // everything else snaps back to portrait the moment the mode flips
         // (toggleMode calls updateNowPlaying, so the flag never goes stale).
@@ -7636,11 +7634,6 @@ extension MusicPlayerModel {
 
 #if DEBUG
 extension MusicPlayerModel {
-    var isLyricsPresented: Bool {
-        get { presentedSheet?.id == PlayerSheet.lyrics.id }
-        set { setSheet(.lyrics, isPresented: newValue) }
-    }
-
     var isQueuePresented: Bool {
         get { presentedSheet?.id == PlayerSheet.queue.id }
         set { setSheet(.queue, isPresented: newValue) }
