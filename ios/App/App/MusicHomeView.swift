@@ -285,20 +285,10 @@ struct MusicHomeView: View {
             modePicker
             Spacer()
             Menu {
-                Section {
-                    Button("曲目信息", systemImage: "info.circle") { player.presentedSheet = .trackInfo }
-                    TrackFeedbackActions(bvid: player.track.bvid, track: player.track)
-                    TrackDownloadButton(track: player.track) { player.downloadTracks([player.track]) }
-                }
-                Section {
-                    SleepTimerMenu()
-                    Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
-                    Button("播放诊断", systemImage: "waveform") { player.presentedSheet = .diagnostics }
-                }
-                Section {
-                    Button("曲库", systemImage: "books.vertical") { player.showTab(.library) }
-                    Button("搜索", systemImage: "magnifyingglass") { player.showTab(.search) }
-                }
+                TrackDownloadButton(track: player.track) { player.downloadTracks([player.track]) }
+                SleepTimerMenu()
+                Button("播放设置", systemImage: "gearshape") { player.presentedSheet = .preferences }
+                Button("播放诊断", systemImage: "waveform") { player.presentedSheet = .diagnostics }
             } label: {
                 Image(systemName: "ellipsis").font(.headline)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -1006,25 +996,20 @@ struct MusicHomeView: View {
 
     private func playerOptions(docked: Bool) -> some View {
         HStack(spacing: 0) {
-            Button { player.presentedSheet = .diagnostics } label: {
-                Text(player.qualityLabel ?? (player.mode == .video ? "视频" : "音频"))
-                    .font(.caption.bold()).lineLimit(1)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(PlayerStyle.surface, in: Capsule())
-                    .frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("播放诊断")
-            Spacer(minLength: 4)
             Button { player.toggleMute() } label: {
                 optionIcon(PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
             }
             .accessibilityLabel(player.isMuted ? "取消静音" : "静音")
+            Spacer(minLength: 0)
             RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
+            Spacer(minLength: 0)
             Button { player.presentedSheet = .comments(player.track.bvid) } label: { optionIcon("bubble.left") }
                 .accessibilityLabel("评论")
             if !docked {
+                Spacer(minLength: 0)
                 Button { setPlayerPanel(.lyrics) } label: { optionIcon("text.quote") }
                     .accessibilityLabel("歌词")
+                Spacer(minLength: 0)
                 Button { setPlayerPanel(.queue) } label: { optionIcon("list.bullet") }
                     .accessibilityLabel("播放队列")
                     .accessibilityHint("点按或向上滑动展开播放队列")
