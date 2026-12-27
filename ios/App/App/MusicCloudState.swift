@@ -18,22 +18,30 @@ enum MusicCloudState {
         "local_lyric_scale", "local_track_video_modes", "local_color_scheme",
         "local_queue_snapshot", "local_queue_cursor", "local_queue_origin",
         "local_play_history", "local_play_history_parts", "local_play_history_titles",
-        "local_play_history_pics", "local_search_history", "local_radio_on",
+        "local_play_history_pics", "local_search_history",
         "local_radio_seed_title", "local_lyrics_translation_on", "loudness_normalization_on",
         "loudness_target_lufs", "skip_silence_on", "route_resume_auto_play",
         "network_resume_auto_play", "haptics_on", "download_notify_on",
         "historyBucket", "collapsedPlaylistGroups",
         "playlistGroupOrder", "playlistPageOrder", "playlistViewModeIsGrid",
-        "subtitle_cc_on",
         "local_loudness_lufs", "local_silence_windows", "local_lyrics_text", "local_lyrics_payload"
     ]
     static let fields = keys.union(["library", "cover_images"])
     // 兼容旧版快照，合并和恢复时忽略已删除的设置。
-    private static let readableFields = fields.union([
+    static let retired: Set<String> = [
         "local_fav_subscriptions", "favsync_auto_on", "local_search_face_duration", "local_search_face_kind",
-        "video_gravity"
-    ])
-    enum Failure: Error { case invalid, stale, identity, unavailable, size, unauthorized }
+        "video_gravity", "local_radio_on", "subtitle_cc_on"
+    ]
+    private static let readableFields = fields.union(retired)
+
+    static func cleanUp(defaults: UserDefaults = .standard) {
+        for key in retired.union(["music.accountSync", "sync_device_play_counts", "music.confirmedQR", "music.activeUID"])
+            where defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
+    enum Failure: Error { case invalid, stale, keychain, unavailable, size, unauthorized }
 
     static func data(_ value: Any) throws -> Data {
         guard JSONSerialization.isValidJSONObject(value) else { throw Failure.invalid }
@@ -116,6 +124,7 @@ enum MusicCloudState {
         }
         let saved = values.filter { keys.contains($0.key) }
         guard PropertyListSerialization.propertyList(saved, isValidFor: .binary) else { throw Failure.invalid }
+        cleanUp(defaults: defaults)
         for key in keys {
             if let value = saved[key] { defaults.set(value, forKey: key) }
             else { defaults.removeObject(forKey: key) }
@@ -141,7 +150,8 @@ enum MusicCloudState {
                 let here = try tracks(in: local), there = try tracks(in: remote)
                 let joined = DemoTrack.mergingCatalog(there, into: here, addingNewTracks: true)
                 result[key] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(joined))
-            } else if let x = a as? Object, let y = b as? Object, key != LocalQueueStore.snapshotKey {
+            } else if let x = a as? Object, let y = b as? Object, key != LocalQueueStore.snapshotKey,
+                      key != LocalQueueStore.cursorKey {
                 let previous = old as? Object ?? [:]
                 var combined = Object()
                 for id in Set(x.keys).union(y.keys) {

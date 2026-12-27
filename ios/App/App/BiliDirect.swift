@@ -2034,7 +2034,6 @@ final class BiliDirectClient {
         try Task.checkCancellation()
         BiliSessdataKey.save(sessdata)
         BiliJctKey.save(jct)
-        UserDefaults.standard.set(true, forKey: "music.confirmedQR")
         return state
     }
 

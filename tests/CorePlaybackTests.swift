@@ -168,7 +168,6 @@ struct CorePlaybackTests {
         videoZoomChecks()
         seekScrubChecks()
         playlistBackupChecks()
-        cloudBackupChecks()
         biliNavDecodeChecks()
         biliQRLoginChecks()
         searchScopeChecks()
@@ -484,6 +483,15 @@ struct CorePlaybackTests {
         defaults.set("private", forKey: BiliSessdataKey.storageKey)
         defaults.set("private", forKey: BiliJctKey.storageKey)
         defaults.set("private", forKey: "playlist_cloud_backup_token")
+        defaults.set(false, forKey: "music.accountSync")
+        defaults.set(false, forKey: "sync_device_play_counts")
+        for key in MusicCloudState.retired { defaults.set(true, forKey: key) }
+        MusicCloudState.cleanUp(defaults: defaults)
+        for key in MusicCloudState.retired.union(["music.accountSync", "sync_device_play_counts"]) {
+            precondition(defaults.object(forKey: key) == nil)
+        }
+        LocalBiliFavStore.insert(video, defaults: defaults)
+        _ = LocalLikeStore.toggle(video, defaults: defaults)
         defaults.set([video: 3], forKey: LocalPlayCounter.storageKey)
         defaults.set(["A": [video]], forKey: LocalPlaylistStore.storageKey)
         LocalPlayHistory.record(bvid: video, cid: song.cid, defaults: defaults)
@@ -504,11 +512,15 @@ struct CorePlaybackTests {
         legacy["favsync_auto_on"] = true
         legacy["local_search_face_kind"] = "users"
         legacy["video_gravity"] = "fill"
+        legacy["local_radio_on"] = false
+        legacy["subtitle_cc_on"] = true
         legacy["local_search_face_duration"] = 2
         try MusicCloudState.restore(legacy, defaults: defaults)
         precondition(defaults.object(forKey: "local_fav_subscriptions") == nil)
         precondition(defaults.object(forKey: "video_gravity") == nil)
-        precondition(!MusicCloudState.fields.contains("video_gravity"))
+        precondition(MusicCloudState.fields.isDisjoint(with: MusicCloudState.retired))
+        precondition(LocalBiliFavStore.isFavoured(video, defaults: defaults))
+        precondition(LocalLikeStore.isLiked(video, defaults: defaults))
         let upgraded = try MusicCloudState.merged(local: remote, remote: legacy, base: legacy)
         precondition(MusicCloudState.equal(upgraded, remote), "retired fields are ignored without changing saved music")
         try MusicCloudState.restore(remote, defaults: defaults)
@@ -6120,25 +6132,6 @@ struct CorePlaybackTests {
         precondition(imported?.tracksAdded == 2)
         precondition(LocalPlaylistStore.playlists(defaults: defaults).first { $0.name == "Old" }?.bvids == [firstPart, "BV456"])
         precondition(PlaylistBackup.importJSON(legacy, defaults: defaults)?.tracksAdded == 0)
-    }
-
-    /// Existing device opt-outs are respected on upgrade.
-    static func cloudBackupChecks() {
-        let suite = "coretest.cloudbackup.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else {
-            preconditionFailure("isolated defaults suite missing")
-        }
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        // 设备播放次数同步默认开 (记录播放是这个 app 的第一目的):
-        // 未写键 = 开; 只有显式写过 false 才关; 显式 true 也读真。
-        precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "an unset sync flag defaults to ON")
-        defaults.set(false, forKey: CloudBackupKey.devicePlaySyncKey)
-        precondition(!CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "an explicit opt-out stays off")
-        defaults.set(true, forKey: CloudBackupKey.devicePlaySyncKey)
-        precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "an explicit opt-in reads true")
-        defaults.removeObject(forKey: CloudBackupKey.devicePlaySyncKey)
-        precondition(CloudBackupKey.isDevicePlaySyncEnabled(defaults: defaults), "removing the key returns to the ON default")
     }
 
     /// Bilibili nav wire decode (BiliNavAccount): the logged-in shape

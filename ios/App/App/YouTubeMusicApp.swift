@@ -164,7 +164,7 @@ struct YouTubeMusicApp: App {
                 .onChange(of: cloud.generation) { _, _ in
                     let previous = player
                     player = MusicPlayerModel()
-                    if cloud.sameAccount { player.resumeAfterSync(from: previous) }
+                    player.resumeAfterSync(from: previous)
                     searchHistory = SearchHistory()
                     cloud.player = player
                     player.refreshSpotlightCatalog()
@@ -180,6 +180,7 @@ struct YouTubeMusicApp: App {
                     if ProcessInfo.processInfo.arguments.contains("-autoTest") { return }
                     #endif
                     cloud.player = player
+                    MusicCloudState.cleanUp()
                     cloud.sync()
                     // feat 119 曲库全库索引: refresh at cold start — the
                     // persisted library, playlists and lists are the

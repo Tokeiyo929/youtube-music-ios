@@ -1648,20 +1648,6 @@ enum PlaylistBackup {
     }
 }
 
-/// Preserve an explicit opt-out from the old device-only sync.
-enum CloudBackupKey {
-    static let devicePlaySyncKey = "sync_device_play_counts"
-    static var isDevicePlaySyncEnabled: Bool { isDevicePlaySyncEnabled() }
-
-    /// 记录播放数据是这个 app 存在的第一目的, 同步必须是默认态:
-    /// 键从未写过 = 开; 只有用户在云备份页显式关过 (键 = false) 才停。
-    /// 显式关机依然被尊重, 新装机/老用户未碰过开关的则直接开始上云。
-    static func isDevicePlaySyncEnabled(defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: devicePlaySyncKey) == nil ? true : defaults.bool(forKey: devicePlaySyncKey)
-    }
-
-}
-
 /// feat 100 (B站 CC 字幕登录墙): the user's SESSDATA cookie value, obtained
 /// via 扫码登录 (账号页). The player/CC subtitle list
 /// (player/wbi/v2) returns `data.need_login_subtitle=true` and an empty
@@ -1780,7 +1766,6 @@ enum BiliCredentialsSignOut {
             || defaults.string(forKey: BiliJctKey.storageKey) != nil
         defaults.removeObject(forKey: BiliSessdataKey.storageKey)
         defaults.removeObject(forKey: BiliJctKey.storageKey)
-        defaults.removeObject(forKey: "music.confirmedQR")
         defaults.set(true, forKey: flagKey)
         return hadAny
     }

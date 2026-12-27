@@ -10,8 +10,10 @@ GitHub Actions runs the core playback tests, builds an unsigned IPA and a simula
 
 Open ios/App/App.xcodeproj in Xcode. See [player architecture](docs/player-architecture.md) for the app and test entry points. The [feature ledger](docs/FEATURE_LEDGER.md) records removed features and the interactions that remain.
 
-## Account sync
+## Automatic Neon sync
 
-Deploy the updated Worker with its Neon DATABASE_URL before distributing this version. In 播放设置 → 账号, scan the Bilibili QR code once, including when upgrading. Sync is on by default and respects a previous opt-out. The first verified account merges this device's existing library with its cloud data. Signing out saves a separate local profile and opens a guest library.
+Opening the app and changing saved data trigger synchronization. Bilibili login and logout do not switch the library. The app creates a random key in the iOS Keychain. Devices with the same signing identity, bundle ID and synchronized iCloud Keychain can share that key. A different key creates a separate library. Keep the signing identity and keychain when updating. No database credentials or common access key are embedded in the IPA.
 
-The Worker verifies SESSDATA over HTTPS and scopes reads and writes to the verified Bilibili UID. Neon stores the library, playlists and covers, likes, favorite markers, history, counts, queue, lyrics, analysis and preferences. Login cookies, device identifiers and downloaded media stay out of the snapshot. The upload limit is 8 MiB. Open the account page to check the result or retry. Legacy global counts have no owner and are never assigned to a new account.
+The music API stores only a digest of the key. Neon holds the library, playlists and covers, likes, favorite markers, playback and search history, counts, queue, lyrics, analysis and preferences. Login cookies, device identifiers and downloaded media stay out of the snapshot. The upload limit is 8 MiB. 播放设置 → 账号 shows the last sync result. Network failures retry automatically and conflicts trigger a fresh read and merge.
+
+The Worker initializes the music_libraries table and the songs and playlists views. Run [database/music.sql](database/music.sql) in a transaction after the Worker upgrade to retire empty legacy account tables and add the activity, queue and fields views in pgAdmin. The legacy global count table remains separate for older clients.
