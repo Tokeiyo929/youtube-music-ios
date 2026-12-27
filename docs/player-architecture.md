@@ -43,6 +43,8 @@
 | PlayMusicViewController.swift 的 expandingAnimationQuick、expandingAnimationSlow、playStackView | PlayMusicLayout 把屏幕坐标换算到安全区。标准竖屏的封面从 y=129 开始，左右各留 29 点。标题 30 点，作者 16 点，时间 14 点。五个主控等宽，主控行高 85 点。进度条使用 UISlider 和 circle.fill，保留已有的拖动预览与松手定位。 |
 | MusicHeader.swift、MenuCell.swift、MusicCell.swift | 曲库标题 26 点，菜单图标 24 点，菜单名 18 点。歌曲行封面 60 点，标题与作者均为 16 点。 |
 
+曲库、搜索和播放页复用 [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 的 MusicPageHeader 与 MusicPageBackdrop。页眉高 44 点，左右留 14 点。页面沿用 MainViewController 的顶部渐变结构，三页统一使用当前封面的取色，缺图时回退深灰色。曲库入口和识曲历史复用 MusicEntryLabel。搜索排序、音视频切换、歌词与队列标签复用选中下划线。
+
 适配现有功能时，长标题最多缩小 20%，按钮保留至少 44 点的点击区域。小屏、横屏和 iPad 分栏根据实际可用高度调整封面与主控，视频保留 16:9 画面。曲库收藏和点赞保留 120 点封面，菜单保留统计数字。
 
 源码中的首页、探索和点踩不在本应用功能范围内。保留星标收藏、音视频切换、底部操作、播放队列、歌词、全屏和 iPad 分栏。

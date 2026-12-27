@@ -7,12 +7,10 @@ struct LibraryView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 header
-                    .padding(.horizontal)
+                    .frame(maxWidth: 600)
+                    .frame(maxWidth: .infinity)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("曲库").font(PlayerStyle.heading)
-                            .accessibilityAddTraits(.isHeader)
-                            .padding(.vertical)
                         HStack(alignment: .top, spacing: 14) {
                             collection("收藏", sleeve: "FavoriteSleeve", detail: "B 站收藏夹",
                                        ids: player.bilibiliFavBvids, sheet: .favorites)
@@ -30,7 +28,8 @@ struct LibraryView: View {
                                   sheet: .cache)
                         }
                     }
-                    .padding(.horizontal)
+                    .padding(.horizontal, PlayerStyle.margin)
+                    .padding(.top, PlayerStyle.margin)
                     .padding(.bottom, 24)
                     .frame(maxWidth: 600, alignment: .leading)
                     .frame(maxWidth: .infinity)
@@ -44,22 +43,17 @@ struct LibraryView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 0) {
-            Image(systemName: "play.circle")
-                .font(.system(size: 18))
-                .frame(width: 22, height: 22)
-                .background(.red, in: Circle())
-                .accessibilityHidden(true)
-            Text("Music").font(.system(size: 22, weight: .heavy)).padding(.leading, 3)
-            Spacer(minLength: 0)
+        MusicPageHeader {
+            Text("曲库").font(PlayerStyle.heading).accessibilityAddTraits(.isHeader)
+        } actions: {
             RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
             Button { player.selectedTab = .search } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 17))
+                Image(systemName: "magnifyingglass")
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("搜索")
             Button { player.isAccountPresented = true } label: {
-                Image(systemName: "person.crop.circle.fill").font(.system(size: 24))
+                Image(systemName: "person.crop.circle.fill").font(.system(size: 20))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("账号")
@@ -98,34 +92,19 @@ struct LibraryView: View {
     private func entry(_ title: String, icon: String, detail: String, sheet: PlayerSheet,
                        cover: URL? = nil) -> some View {
         Button { player.presentedSheet = sheet } label: {
-            HStack(spacing: 0) {
+            MusicEntryLabel(title: title, detail: detail) {
                 CachedArtwork(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Image(systemName: icon).resizable().scaledToFit()
                 }
-                .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .accessibilityHidden(true)
-                Text(title).font(.system(size: 18, weight: .semibold))
-                    .padding(.leading, 29)
-                Spacer(minLength: 8)
-                Text(detail).font(.subheadline).foregroundStyle(Color(uiColor: .lightGray))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                    .padding(.trailing, 10)
-                Image(systemName: "chevron.right").font(.body)
-                    .accessibilityHidden(true)
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// 排序 pills 的单颗胶囊 (feat 248/249 两页同型): nil 候选显示「默认」,
-/// 选中态 accent 实底白字。抽 struct 把 label 修饰链整体移出使用点 body
-/// 的推断预算——49830373977 两处残崖 (拆 var+锚点常量仍超) 的终局解。
+/// Library sorting shares the selection treatment with search and playback.
 struct LibrarySortPill: View {
     let candidate: PlaybackState.LibrarySort?
     let isSelected: Bool

@@ -275,13 +275,13 @@ struct MusicHomeView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 0) {
+        MusicPageHeader {
             Button(action: closePlayer) {
                 Image(systemName: "chevron.down").font(.system(size: 17))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("收起播放器")
-            Spacer()
+        } actions: {
             RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
             Menu {
                 TrackDownloadButton(track: player.track) { player.downloadTracks([player.track]) }
@@ -294,14 +294,9 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("更多操作")
         }
-        .padding(.leading, -4.5)
-        .padding(.trailing, -8.5)
-        .frame(height: 44)
         .overlay { modePicker }
         .contentShape(Rectangle())
         .simultaneousGesture(panelSwipe(expanding: false))
-        .buttonStyle(.plain)
-        .foregroundStyle(.white)
     }
 
     private var trackInfoSheet: some View {
@@ -369,16 +364,12 @@ struct MusicHomeView: View {
                             ProgressView().controlSize(.small).tint(.white)
                         } else {
                             Text(mode == .audio ? "音频" : "视频")
-                                .font(.system(size: 15, weight: selected ? .bold : .regular))
                         }
                     }
-                    .frame(width: 50, height: 34)
-                    .foregroundStyle(.white.opacity(selected ? 1 : 0.64))
-                    .overlay(alignment: .bottom) {
-                        if selected { Capsule().fill(.white).frame(width: 22, height: 2) }
-                    }
-                    .frame(height: 44).contentShape(Rectangle())
+                    .musicFilter(selected: selected)
+                    .frame(width: 50)
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(pending ? "正在加载视频" : (mode == .audio ? "音频模式" : "视频模式"))
                 .accessibilityHint(player.isPreparingVideo && mode == .audio ? "取消视频加载" : "")
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -566,7 +557,7 @@ struct MusicHomeView: View {
                         .frame(height: full ? 38 : nil)
                     Text(player.track.artist)
                         .font(.system(size: layout.artistSize))
-                        .foregroundStyle(Color(uiColor: .lightGray))
+                        .foregroundStyle(PlayerStyle.muted)
                         .frame(height: full ? 22 : nil)
                 }
                 .lineLimit(1)
@@ -606,7 +597,7 @@ struct MusicHomeView: View {
     private func feedbackIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 17))
-            .foregroundStyle(Color(uiColor: .lightGray))
+            .foregroundStyle(PlayerStyle.muted)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
@@ -669,6 +660,7 @@ struct MusicHomeView: View {
         let bvid = player.track.bvid
         return VStack(spacing: 0) {
             topBar
+                .padding(.horizontal, -layout.margin)
                 .frame(height: expanded ? 44 : 0)
                 .opacity(expanded ? 1 : 0)
                 .scaleEffect(expanded ? 1 : 0)
@@ -820,19 +812,7 @@ struct MusicHomeView: View {
 
     private var trackBackdrop: some View {
         PlayerStyle.bar
-            .overlay {
-                GeometryReader { proxy in
-                    CachedArtwork(url: player.track.artworkURL) { image in
-                        image.resizable()
-                            .frame(width: proxy.size.width, height: proxy.size.height)
-                            .clipped()
-                            .blur(radius: 34)
-                    } placeholder: {
-                        player.themeColor
-                    }
-                }
-                .opacity(expanded ? 0.29 : 0)
-            }
+            .overlay { MusicPageBackdrop().opacity(expanded ? 1 : 0) }
             .ignoresSafeArea()
             .allowsHitTesting(false)
     }
@@ -893,13 +873,7 @@ struct MusicHomeView: View {
 
     private func panelTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? Color.white : PlayerStyle.muted)
-                .padding(.horizontal, 12).frame(height: 44)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(selected ? Color.white : Color.clear).frame(height: 2)
-                }
-                .contentShape(Rectangle())
+            Text(title).musicFilter(selected: selected)
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

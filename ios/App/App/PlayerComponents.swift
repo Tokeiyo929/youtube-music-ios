@@ -24,34 +24,106 @@ enum PlayerStyle {
     }
 }
 
+/// The three primary screens share the color already sampled by the player.
+/// Changing tabs never starts a second artwork download.
+struct MusicPageBackdrop: View {
+    @Environment(MusicPlayerModel.self) private var player
+
+    var body: some View {
+        let tint = player.artworkColor == nil ? PlayerStyle.bar : player.themeColor
+        PlayerStyle.background
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [tint, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 414)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+    }
+}
+
+/// A single 44pt rail with page-specific actions. Center overlays (the
+/// audio/video selector) are independent of the two groups' widths.
+struct MusicPageHeader<Leading: View, Actions: View>: View {
+    let leading: Leading
+    let actions: Actions
+
+    init(@ViewBuilder leading: () -> Leading, @ViewBuilder actions: () -> Actions) {
+        self.leading = leading()
+        self.actions = actions()
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            leading
+            Spacer(minLength: 0)
+            actions
+        }
+        .font(.system(size: 17))
+        .frame(height: 44)
+        .padding(.horizontal, PlayerStyle.margin)
+        .foregroundStyle(.white)
+        .buttonStyle(.plain)
+    }
+}
+
+struct MusicEntryLabel<Icon: View>: View {
+    let title: String
+    let detail: String?
+    let icon: Icon
+
+    init(title: String, detail: String? = nil, @ViewBuilder icon: () -> Icon) {
+        self.title = title
+        self.detail = detail
+        self.icon = icon()
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            icon
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .accessibilityHidden(true)
+            Text(title).font(.system(size: 18, weight: .semibold))
+                .padding(.leading, 29)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail).font(.subheadline).foregroundStyle(PlayerStyle.muted)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.trailing, 10)
+            }
+            Image(systemName: "chevron.right").font(.body).accessibilityHidden(true)
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
 extension View {
     func musicPageBackground() -> some View {
-        background(alignment: .top) {
-            LinearGradient(colors: [.red, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 214)
-                .ignoresSafeArea(edges: .top)
-                .opacity(0.7)
-        }
-        .background(PlayerStyle.background.ignoresSafeArea())
+        background { MusicPageBackdrop() }
+            .environment(\.colorScheme, .dark)
     }
 
     func musicFilter(selected: Bool) -> some View {
-        self.font(.system(size: 16, weight: selected ? .semibold : .regular))
-            .foregroundStyle(Color.primary)
-            .padding(.horizontal, 16)
-            .frame(height: 34)
-            .background(Color.primary.opacity(selected ? 0.26 : 0.12), in: RoundedRectangle(cornerRadius: 7))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(Color.primary.opacity(selected ? 0.72 : 0.28), lineWidth: 1)
+        self.font(.system(size: 15, weight: selected ? .semibold : .regular))
+            .lineLimit(1)
+            .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.65))
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    Capsule().fill(Color.primary).frame(width: 22, height: 2)
+                        .padding(.bottom, 4)
+                }
             }
+            .contentShape(Rectangle())
     }
 
-    func musicList() -> some View {
+    func musicList(onPage: Bool = false) -> some View {
         listStyle(.plain)
             .environment(\.defaultMinListRowHeight, PlayerStyle.rowHeight)
             .scrollContentBackground(.hidden)
-            .background(Color(uiColor: .systemBackground))
+            .background(onPage ? Color.clear : Color(uiColor: .systemBackground))
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.bottom, 24, for: .scrollContent)
             .listSectionSpacing(.compact)
