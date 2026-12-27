@@ -13,9 +13,9 @@ enum PlayerStyle {
     static let rowHeight: CGFloat = 60
     static let art: CGFloat = 64
     static let rowGap: CGFloat = 14
-    static let songTitle = Font.system(size: 19, weight: .semibold)
-    static let songSubtitle = Font.system(size: 17)
-    static let heading = Font.system(size: 28, weight: .heavy)
+    static let songTitle = Font.system(size: 20, weight: .semibold)
+    static let songSubtitle = Font.system(size: 18)
+    static let heading = Font.title.weight(.heavy)
 
     static func thematicBackground(from sample: ArtworkColor) -> Color {
         Color(red: 0.04 + 0.28 * Double(sample.red) / 255,
@@ -25,6 +25,16 @@ enum PlayerStyle {
 }
 
 extension View {
+    func musicPageBackground() -> some View {
+        background(alignment: .top) {
+            LinearGradient(colors: [.red, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 214)
+                .ignoresSafeArea(edges: .top)
+                .opacity(0.7)
+        }
+        .background(PlayerStyle.background.ignoresSafeArea())
+    }
+
     func musicFilter(selected: Bool) -> some View {
         self.font(.system(size: 16, weight: selected ? .semibold : .regular))
             .foregroundStyle(Color.primary)
@@ -115,6 +125,27 @@ struct CurrentTrackIndicator: View {
     }
 }
 
+/// The native slider renders both states of PlayMusicView. Keep the
+/// existing gesture as the sole seek owner so cancelled drags never play.
+private struct MusicSliderTrack: UIViewRepresentable {
+    let value: Double
+    let folded: Bool
+
+    func makeUIView(context: Context) -> UISlider {
+        let slider = UISlider()
+        slider.isUserInteractionEnabled = false
+        slider.minimumTrackTintColor = .white
+        slider.maximumTrackTintColor = .clear
+        slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return slider
+    }
+
+    func updateUIView(_ slider: UISlider, context: Context) {
+        slider.thumbTintColor = folded ? .clear : .white
+        slider.setValue(Float(value), animated: false)
+    }
+}
+
 /// Previews the drag locally and seeks on release.
 struct ScrubSlider: View {
     private struct ScrubContext: Hashable {
@@ -124,6 +155,8 @@ struct ScrubSlider: View {
 
     let model: MusicPlayerModel
     var touchHeight: CGFloat = 32
+    var folded = false
+    var nativeTrack = false
     var showsPlaybackButton = false
     var surfacePreview: Double?
     var onScrubbingChanged: ((Bool) -> Void)?
@@ -164,6 +197,11 @@ struct ScrubSlider: View {
                     PlaybackToggleButton(model: model, size: 44, iconSize: 18, tint: .white)
                 }
             }
+            .frame(height: folded ? 0 : nil)
+            .scaleEffect(folded ? 0 : 1)
+            .opacity(folded ? 0 : 1)
+            .accessibilityHidden(folded)
+            .allowsHitTesting(!folded)
         }
         .onChange(of: preview != nil) { _, scrubbing in onScrubbingChanged?(scrubbing) }
         .onDisappear { onScrubbingChanged?(false) }
@@ -176,14 +214,21 @@ struct ScrubSlider: View {
             let context = ScrubContext(selection: model.trackSelection, mode: model.mode)
             ZStack(alignment: .leading) {
                 let thickness: CGFloat = preview == nil ? 3 : 5
-                Capsule().fill(.white.opacity(0.18)).frame(height: thickness)
+                Capsule().fill(nativeTrack ? Color(uiColor: .darkGray) : Color.white.opacity(0.18))
+                    .frame(height: thickness)
                 Capsule().fill(.white.opacity(0.3)).frame(width: buffered * width, height: thickness)
-                Capsule().fill(.white).frame(width: fraction * width, height: thickness)
-                let thumb: CGFloat = showsPlaybackButton ? 12 : (preview == nil ? 24 : 28)
-                Circle().fill(.white).frame(width: thumb, height: thumb)
-                    .offset(x: max(0, width - thumb) * fraction)
+                if nativeTrack {
+                    MusicSliderTrack(value: fraction, folded: folded)
+                        .frame(width: width, height: 32)
+                        .allowsHitTesting(false)
+                } else {
+                    Capsule().fill(.white).frame(width: fraction * width, height: thickness)
+                    let thumb: CGFloat = showsPlaybackButton ? 12 : (preview == nil ? 24 : 28)
+                    Circle().fill(.white).frame(width: thumb, height: thumb)
+                        .offset(x: max(0, width - thumb) * fraction)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(width: width, height: geo.size.height, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -199,12 +244,15 @@ struct ScrubSlider: View {
                     }
             )
             .id(context)
-            .disabled(model.duration == 0)
+            .disabled(model.duration == 0 || folded)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("播放进度")
             .accessibilityValue(PlaybackState.clockText(fraction * model.duration))
         }
-        .frame(height: touchHeight)
+        .frame(height: folded ? 4 : touchHeight)
+        .clipped()
+        .allowsHitTesting(!folded)
+        .accessibilityHidden(folded)
     }
 }
 
@@ -286,11 +334,9 @@ struct PlayerToast: View {
     }
 }
 
-/// The app bar and the expanded panel use the same transport and progress.
-struct CompactPlayerBar: View {
+/// The queue and lyrics keep their existing previous-track action.
+struct PanelTransportBar: View {
     @Environment(MusicPlayerModel.self) private var player
-    let panel: Bool
-    var coverSpace: Namespace.ID? = nil
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     let openPlayer: () -> Void
 
@@ -298,21 +344,10 @@ struct CompactPlayerBar: View {
         HStack(spacing: 0) {
             Button(action: openPlayer) {
                 HStack(spacing: PlayerStyle.rowGap) {
-                    Group {
-                        if let coverSpace {
-                            if player.isPlayerPresented {
-                                Color.clear
-                            } else {
-                                thumbnail.matchedGeometryEffect(id: "cover", in: coverSpace)
-                            }
-                        } else {
-                            thumbnail
-                        }
-                    }
-                    .frame(width: panel ? 48 : 60, height: panel ? 48 : 60)
+                    SongThumbnail(url: player.track.artworkURL)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(player.track.title).font(.system(size: panel ? 18 : 22, weight: .semibold))
-                        Text(player.track.artist).font(.system(size: panel ? 16 : 18)).foregroundStyle(PlayerStyle.muted)
+                        Text(player.track.title).font(PlayerStyle.songTitle)
+                        Text(player.track.artist).font(PlayerStyle.songSubtitle).foregroundStyle(PlayerStyle.muted)
                     }
                     .lineLimit(1)
                     .multilineTextAlignment(.leading)
@@ -320,14 +355,12 @@ struct CompactPlayerBar: View {
                 }
                 .contentShape(Rectangle())
             }
-            .accessibilityHint(panel ? "返回播放页" : "打开播放器")
-            if panel {
-                Button { player.skipBackward() } label: {
-                    Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("上一首")
+            .accessibilityHint("返回播放页")
+            Button { player.skipBackward() } label: {
+                Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
             }
-            PlaybackToggleButton(model: player, size: 44, iconSize: 21, tint: .white)
+            .accessibilityLabel("上一首")
+            PlaybackToggleButton(model: player, size: 44, iconSize: 22, tint: .white)
             Button { player.skipForward() } label: {
                 Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
             }
@@ -337,27 +370,12 @@ struct CompactPlayerBar: View {
         .buttonStyle(.plain)
         .font(.system(size: 20))
         .foregroundStyle(.white)
-        .padding(.leading, panel ? PlayerStyle.margin : PlayerStyle.sidePadding)
-        .padding(.trailing, panel ? PlayerStyle.margin : 22)
-        .frame(height: panel ? 74 : 82)
+        .padding(.horizontal, PlayerStyle.margin)
+        .frame(height: PlayMusicLayout.foldedHeight)
         .overlay(alignment: .bottom) {
-            if !panel || !player.isLyricsPresented || verticalSizeClass == .compact {
-                MiniPlayerProgress()
-            }
+            if !player.isLyricsPresented || verticalSizeClass == .compact { MiniPlayerProgress() }
         }
         .background(PlayerStyle.bar)
-        .environment(\.colorScheme, .dark)
-    }
-
-    private var thumbnail: some View {
-        Color.clear
-            .overlay {
-                CachedArtwork(url: player.track.artworkURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color.secondary.opacity(0.16) }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .accessibilityHidden(true)
     }
 }
 

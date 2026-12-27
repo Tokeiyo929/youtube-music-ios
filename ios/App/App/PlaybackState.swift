@@ -106,6 +106,40 @@ struct PlaybackBuffer: Equatable {
     }
 }
 
+/// YoutubeMusicClone's PlayMusicView has one cover + title layout. Reserve
+/// space for our existing actions before sizing the artwork on short screens.
+struct PlayMusicLayout {
+    static let foldedHeight: CGFloat = 77
+    let landscape: Bool
+    let compact: Bool
+    let artwork: CGSize
+    let horizontalInset: CGFloat
+    let topInset: CGFloat
+    let titleInset: CGFloat
+    let titlePadding: CGFloat
+
+    init(size: CGSize, expanded: Bool, video: Bool) {
+        let w = max(0, size.width), h = max(0, size.height)
+        let wide = expanded && w > h && w >= 550
+        landscape = wide
+        compact = expanded && (h < 680 || wide)
+        horizontalInset = !expanded ? (w < 360 ? 16 : 32) : (landscape ? 12 : 0)
+        topInset = !expanded || wide ? 0 : (compact ? 10 : 34)
+        titleInset = !expanded || wide ? 0 : (compact ? 6 : 29)
+        // Include the 44pt hit targets around the 27pt feedback icons.
+        titlePadding = expanded && !wide ? 23 : 0
+        if !expanded {
+            artwork = CGSize(width: 64, height: 64)
+        } else {
+            let aspect: CGFloat = video ? 16 / 9 : 1
+            let maxWidth = landscape ? min(w * 0.46, w - 320) : (video ? w : min(360, w - 64))
+            let reserved: CGFloat = landscape ? 52 : (compact ? 292 : 424)
+            let width = max(0, min(maxWidth, (h - reserved) * aspect))
+            artwork = CGSize(width: width, height: width / aspect)
+        }
+    }
+}
+
 /// A bottom sheet covers the stationary player. Wide windows keep a fixed side panel.
 struct PlayerPageLayout {
     let docked: Bool

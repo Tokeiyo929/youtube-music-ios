@@ -5942,6 +5942,18 @@ struct CorePlaybackTests {
         func layout(_ width: CGFloat, _ open: Bool, _ drag: CGFloat, sidebar: Bool = false) -> PlayerPageLayout {
             PlayerPageLayout(width: width, height: 800, allowsSidebar: sidebar, panelOpen: open, drag: drag)
         }
+        let folded = PlayMusicLayout(size: CGSize(width: 393, height: 77), expanded: false, video: true)
+        precondition(!folded.landscape && folded.artwork == CGSize(width: 64, height: 64))
+        let phone = PlayMusicLayout(size: CGSize(width: 393, height: 759), expanded: true, video: false)
+        precondition(phone.artwork == CGSize(width: 329, height: 329))
+        precondition(phone.topInset == 34 && phone.titleInset == 29)
+        for size in [CGSize(width: 320, height: 548), CGSize(width: 375, height: 647),
+                     CGSize(width: 430, height: 840), CGSize(width: 844, height: 350)] {
+            let art = PlayMusicLayout(size: size, expanded: true, video: false).artwork
+            precondition(art.width == art.height && art.width > 0 && art.width <= 360)
+            let movie = PlayMusicLayout(size: size, expanded: true, video: true).artwork
+            precondition(movie.width <= size.width && abs(movie.width / movie.height - 16.0 / 9.0) < 0.001)
+        }
         // The sheet covers the stationary player. Dimming follows the clamped drag.
         for drag: CGFloat in [-1000, -620, -50, 0, 40, 920] {
             for open in [true, false] {

@@ -35,7 +35,16 @@
 
 ## 播放器与队列
 
-界面只参考 [YoutubeMusicClone 的项目展示图和实现](https://github.com/barisozgenn/YoutubeMusicClone-SwiftUI-UIKit/tree/e3f217ff4b6d78325a037026704c63e34d42e6a1)。播放页按 PlayMusicView 的封面、居中标题、进度条和播放控制布局，曲库采用同一项目的 Music 页眉、方形封面和菜单行。没有收藏或点赞封面时展示应用内置插画。参考项目没有完整的搜索、队列和歌词页面，这些页面沿用同一套列表、底栏与面板样式。以下其他仓库的链接记录既有的播放和存储逻辑。
+界面只参考 [YoutubeMusicClone 的 SwiftUI 目标源码](https://github.com/barisozgenn/YoutubeMusicClone-SwiftUI-UIKit/tree/e3f217ff4b6d78325a037026704c63e34d42e6a1/YoutubeMusicCloneUIKit/YoutubeMusicCloneSwiftUI/Core)。本项目保留已有功能和真实播放引擎。下文其他仓库的链接记录既有的播放和存储逻辑。
+
+| 参考文件 | 本项目对应实现 |
+| --- | --- |
+| MainView.swift、MusicView.swift | 手机用 TabView 切换曲库和搜索，播放器叠在内容底部，展开时隐藏底栏。曲库复用页眉、顶部渐变与列表布局。 |
+| PlayMusicView.swift | MusicHomeView 的 playMusicView 和 musicImageView 在同一层用 AnyLayout 横竖切换。收起高 77 点，封面从 64 点扩至最大 360 点。PlayMusicLayout 处理小屏、视频和横屏的空间限制。 |
+| SwiftUISlider.swift | MusicSliderTrack 用 UIViewRepresentable 包装 UISlider。进度绑定 AVPlayer 时钟，拖动预览和松手定位沿用 ScrubSlider。 |
+| HeaderView.swift、RectMusicCellView.swift、WideMusicCellView.swift | 曲库保留五个业务入口。收藏和点赞用 120 点方形封面，缺图时使用内置插画。歌曲行用 64 点封面，标题 20 点，副标题 18 点。 |
+
+源码中的首页、探索和点踩不在本应用功能范围内。保留星标收藏、音视频切换、底部操作、播放队列、歌词、全屏和 iPad 分栏。
 
 [MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 默认进入曲库。手机底栏与平板侧栏共用曲库和搜索两个入口。点按或上滑迷你播放器打开播放页，从顶部或音频封面下拉回到原页面。顶部切换音视频，点击歌名查看详情。横屏时左侧显示画面，右侧显示播放控制。全屏视频按原比例完整显示，底部保留播放控制和进度条。全屏期间，内嵌画面释放播放器，关闭全屏后恢复。
 

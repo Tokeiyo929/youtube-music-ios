@@ -223,6 +223,8 @@ struct MusicSearchView: View {
                 }
                 searchContent
             }
+            .musicPageBackground()
+            .environment(\.colorScheme, .dark)
             .toolbar(.hidden, for: .navigationBar)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) { HistoryUndoBanner(window: history.termUndo) }
@@ -400,10 +402,6 @@ struct MusicSearchView: View {
             }
         }
         .padding(PlayerStyle.margin)
-        .background {
-            LinearGradient(colors: [.red.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea(edges: .top)
-        }
     }
 
     @ViewBuilder private var captureButtons: some View {
@@ -766,9 +764,9 @@ struct RemoteTrackRow: View {
                     perform(.open)
                 }
             } label: {
-                HStack(spacing: PlayerStyle.rowGap) {
+                HStack(spacing: 20) {
                     SongThumbnail(url: item.pic)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 7) {
                         Text(title)
                             .font(PlayerStyle.songTitle)
                             .lineLimit(1)
