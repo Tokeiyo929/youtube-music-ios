@@ -35,7 +35,7 @@
 
 ## 播放器与队列
 
-界面只参考 [YoutubeMusicClone 的 UIKit 实现](https://github.com/barisozgenn/YoutubeMusicClone-SwiftUI-UIKit/tree/e3f217ff4b6d78325a037026704c63e34d42e6a1/YoutubeMusicCloneUIKit/YoutubeMusicCloneUIKit)。播放器按 PlayMusicViewController 的收起和展开布局实现，曲库采用 LibraryViewController 的方形封面和菜单行。参考项目没有完整的搜索、队列和歌词页面，这些页面沿用同一套列表、底栏与面板样式。以下其他仓库的链接记录既有的播放和存储逻辑。
+界面只参考 [YoutubeMusicClone 的项目展示图和实现](https://github.com/barisozgenn/YoutubeMusicClone-SwiftUI-UIKit/tree/e3f217ff4b6d78325a037026704c63e34d42e6a1)。播放页按 PlayMusicView 的封面、居中标题、进度条和播放控制布局，曲库采用同一项目的 Music 页眉、方形封面和菜单行。没有收藏或点赞封面时展示应用内置插画。参考项目没有完整的搜索、队列和歌词页面，这些页面沿用同一套列表、底栏与面板样式。以下其他仓库的链接记录既有的播放和存储逻辑。
 
 [MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 默认进入曲库。手机底栏与平板侧栏共用曲库和搜索两个入口。点按或上滑迷你播放器打开播放页，从顶部或音频封面下拉回到原页面。顶部切换音视频，点击歌名查看详情。横屏时左侧显示画面，右侧显示播放控制。全屏视频按原比例完整显示，底部保留播放控制和进度条。全屏期间，内嵌画面释放播放器，关闭全屏后恢复。
 

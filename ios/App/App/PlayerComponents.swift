@@ -8,14 +8,14 @@ enum PlayerStyle {
     static let bar = Color(white: 0.129)
     static let surface = Color.white.opacity(0.1)
     static let muted = Color.white.opacity(0.78)
-    static let sidePadding: CGFloat = 29
+    static let sidePadding: CGFloat = 32
     static let margin: CGFloat = 14
     static let rowHeight: CGFloat = 60
-    static let art: CGFloat = 60
+    static let art: CGFloat = 64
     static let rowGap: CGFloat = 14
-    static let songTitle = Font.system(size: 16, weight: .bold)
-    static let songSubtitle = Font.system(size: 16)
-    static let heading = Font.system(size: 26, weight: .heavy)
+    static let songTitle = Font.system(size: 19, weight: .semibold)
+    static let songSubtitle = Font.system(size: 17)
+    static let heading = Font.system(size: 28, weight: .heavy)
 
     static func thematicBackground(from sample: ArtworkColor) -> Color {
         Color(red: 0.04 + 0.28 * Double(sample.red) / 255,
@@ -25,6 +25,18 @@ enum PlayerStyle {
 }
 
 extension View {
+    func musicFilter(selected: Bool) -> some View {
+        self.font(.system(size: 16, weight: selected ? .semibold : .regular))
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 16)
+            .frame(height: 34)
+            .background(Color.primary.opacity(selected ? 0.26 : 0.12), in: RoundedRectangle(cornerRadius: 7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .stroke(Color.primary.opacity(selected ? 0.72 : 0.28), lineWidth: 1)
+            }
+    }
+
     func musicList() -> some View {
         listStyle(.plain)
             .environment(\.defaultMinListRowHeight, PlayerStyle.rowHeight)
@@ -63,7 +75,7 @@ struct SongThumbnail: View {
             }
         }
         .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
         .accessibilityHidden(true)
     }
 }
@@ -145,8 +157,8 @@ struct ScrubSlider: View {
                 .accessibilityValue(label)
                 .accessibilityHint(remaining ? "切换为总时长" : "切换为剩余时间")
             }
-            .font(.system(size: 14, weight: .semibold).monospacedDigit())
-            .foregroundStyle(PlayerStyle.muted)
+            .font(.system(size: showsPlaybackButton ? 14 : 16, weight: .semibold).monospacedDigit())
+            .foregroundStyle(Color.white.opacity(0.92))
             .overlay {
                 if showsPlaybackButton {
                     PlaybackToggleButton(model: model, size: 44, iconSize: 18, tint: .white)
@@ -167,7 +179,7 @@ struct ScrubSlider: View {
                 Capsule().fill(.white.opacity(0.18)).frame(height: thickness)
                 Capsule().fill(.white.opacity(0.3)).frame(width: buffered * width, height: thickness)
                 Capsule().fill(.white).frame(width: fraction * width, height: thickness)
-                let thumb: CGFloat = preview == nil ? 12 : 18
+                let thumb: CGFloat = showsPlaybackButton ? 12 : (preview == nil ? 24 : 28)
                 Circle().fill(.white).frame(width: thumb, height: thumb)
                     .offset(x: max(0, width - thumb) * fraction)
             }
@@ -297,10 +309,10 @@ struct CompactPlayerBar: View {
                             thumbnail
                         }
                     }
-                    .frame(width: 48, height: 48)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(player.track.title).font(.system(size: 18, weight: .bold))
-                        Text(player.track.artist).font(PlayerStyle.songSubtitle).foregroundStyle(PlayerStyle.muted)
+                    .frame(width: panel ? 48 : 60, height: panel ? 48 : 60)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(player.track.title).font(.system(size: panel ? 18 : 22, weight: .semibold))
+                        Text(player.track.artist).font(.system(size: panel ? 16 : 18)).foregroundStyle(PlayerStyle.muted)
                     }
                     .lineLimit(1)
                     .multilineTextAlignment(.leading)
@@ -326,8 +338,8 @@ struct CompactPlayerBar: View {
         .font(.system(size: 20))
         .foregroundStyle(.white)
         .padding(.leading, panel ? PlayerStyle.margin : PlayerStyle.sidePadding)
-        .padding(.trailing, PlayerStyle.margin)
-        .frame(height: 74)
+        .padding(.trailing, panel ? PlayerStyle.margin : 22)
+        .frame(height: panel ? 74 : 82)
         .overlay(alignment: .bottom) {
             if !panel || !player.isLyricsPresented || verticalSizeClass == .compact {
                 MiniPlayerProgress()
@@ -344,7 +356,7 @@ struct CompactPlayerBar: View {
                     image.resizable().scaledToFill()
                 } placeholder: { Color.secondary.opacity(0.16) }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
             .accessibilityHidden(true)
     }
 }
@@ -358,7 +370,7 @@ struct MiniPlayerProgress: View {
                 .fill(.white)
                 .frame(width: proxy.size.width * player.progress)
         }
-        .frame(height: 2)
+        .frame(height: 3)
         .background(.white.opacity(0.24))
         .allowsHitTesting(false)
         .accessibilityHidden(true)

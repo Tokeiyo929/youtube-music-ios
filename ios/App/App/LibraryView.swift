@@ -6,24 +6,19 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 29) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "music.note.list")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
-                            .background(Color.red, in: Circle())
-                            .accessibilityHidden(true)
-                        Text("曲库").font(PlayerStyle.heading)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    .frame(minHeight: 44)
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    Text("曲库").font(PlayerStyle.heading)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 22)
+                        .padding(.bottom, 14)
                     HStack(alignment: .top, spacing: PlayerStyle.rowGap) {
-                        collection("收藏", icon: "star.fill", detail: "B 站收藏夹",
-                                   ids: player.bilibiliFavBvids, colors: [.orange, .red], sheet: .favorites)
-                        collection("点赞", icon: "hand.thumbsup.fill", detail: "\(player.likedBvids.count) 首歌",
-                                   ids: player.likedBvids, colors: [.indigo, .blue], sheet: .liked)
+                        collection("收藏", sleeve: "FavoriteSleeve", detail: "B 站收藏夹",
+                                   ids: player.bilibiliFavBvids, sheet: .favorites)
+                        collection("点赞", sleeve: "LikedSleeve", detail: "\(player.likedBvids.count) 首歌",
+                                   ids: player.likedBvids, sheet: .liked)
                     }
+                    .padding(.bottom, 29)
                     VStack(spacing: 12) {
                         entry("历史", icon: "clock.arrow.circlepath", detail: "\(player.recentBvids.count) 条播放记录",
                               sheet: .history, cover: historyCover)
@@ -35,15 +30,15 @@ struct LibraryView: View {
                     }
                 }
                 .padding(.horizontal, PlayerStyle.margin)
-                .padding(.top, 12)
+                .padding(.top, 2)
                 .padding(.bottom, 29)
-                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: 600, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .background(alignment: .top) {
-                LinearGradient(colors: [Color(uiColor: .systemMint).opacity(0.58), .clear],
+                LinearGradient(colors: [Color(uiColor: .systemMint).opacity(0.5), .clear],
                                startPoint: .top, endPoint: .bottom)
-                    .frame(height: 414)
+                    .frame(height: 235)
                     .ignoresSafeArea(edges: .top)
             }
             .background(PlayerStyle.background.ignoresSafeArea())
@@ -53,8 +48,31 @@ struct LibraryView: View {
         }
     }
 
-    private func collection(_ title: String, icon: String, detail: String, ids: Set<String>,
-                            colors: [Color], sheet: PlayerSheet) -> some View {
+    private var header: some View {
+        HStack(spacing: 0) {
+            Image(systemName: "play.circle")
+                .font(.system(size: 18))
+                .frame(width: 22, height: 22)
+                .background(.red, in: Circle())
+                .accessibilityHidden(true)
+            Text("Music").font(.system(size: 22, weight: .heavy)).padding(.leading, 3)
+            Spacer(minLength: 0)
+            RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
+            Button { player.selectedTab = .search } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 21))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("搜索")
+            Button { player.isAccountPresented = true } label: {
+                Image(systemName: "person.crop.circle.fill").font(.system(size: 24))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("账号")
+        }
+    }
+
+    private func collection(_ title: String, sleeve: String, detail: String, ids: Set<String>,
+                            sheet: PlayerSheet) -> some View {
         let cover = ids.isEmpty ? nil : player.libraryTracks.first { ids.contains($0.bvid) }?.artworkURL
         return Button { player.presentedSheet = sheet } label: {
             VStack(alignment: .leading, spacing: 7) {
@@ -63,16 +81,15 @@ struct LibraryView: View {
                         CachedArtwork(url: cover) { image in
                             image.resizable().scaledToFill()
                         } placeholder: {
-                            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-                                .overlay { Image(systemName: icon).font(.system(size: 48, weight: .medium)) }
+                            Image(sleeve).resizable().scaledToFill()
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
                     .accessibilityHidden(true)
                 Text(title).font(PlayerStyle.songTitle)
                 Text(detail).font(.subheadline).foregroundStyle(PlayerStyle.muted)
             }
-            .frame(maxWidth: 170, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
@@ -124,14 +141,7 @@ struct LibrarySortPill: View {
     var body: some View {
         Button(action: action) {
             Text(candidate.map { $0.label } ?? "默认")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(isSelected
-                                ? AnyShapeStyle(Color.primary)
-                                : AnyShapeStyle(.quaternary),
-                            in: Capsule())
+                .musicFilter(selected: isSelected)
         }
     }
 }

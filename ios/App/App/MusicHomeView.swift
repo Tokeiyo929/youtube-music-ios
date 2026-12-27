@@ -282,8 +282,7 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("收起播放器")
             Spacer()
-            modePicker
-            Spacer()
+            RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
             Menu {
                 TrackDownloadButton(track: player.track) { player.downloadTracks([player.track]) }
                 SleepTimerMenu()
@@ -295,8 +294,9 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("更多操作")
         }
-        .padding(.horizontal, 18)
-        .frame(height: 52)
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .overlay { modePicker }
         .contentShape(Rectangle())
         .simultaneousGesture(panelSwipe(expanding: false))
         .buttonStyle(.plain)
@@ -371,9 +371,11 @@ struct MusicHomeView: View {
                                 .font(.system(size: 15, weight: selected ? .bold : .regular))
                         }
                     }
-                    .frame(width: 60, height: 34)
+                    .frame(width: 50, height: 34)
                     .foregroundStyle(.white.opacity(selected ? 1 : 0.64))
-                    .background(selected ? Color.white.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(alignment: .bottom) {
+                        if selected { Capsule().fill(.white).frame(width: 22, height: 2) }
+                    }
                     .frame(height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel(pending ? "正在加载视频" : (mode == .audio ? "音频模式" : "视频模式"))
@@ -381,7 +383,6 @@ struct MusicHomeView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .background(Color.black.opacity(0.18).frame(height: 34).clipShape(RoundedRectangle(cornerRadius: 5)))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: player.mode)
     }
 
@@ -417,7 +418,7 @@ struct MusicHomeView: View {
         // renders the natural size (the zoom folds away on leaving video).
         .scaleEffect(player.mode == .video ? player.videoZoom : 1.0)
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
         .matchedGeometryEffect(id: player.isPlayerPresented ? "cover" : "preview", in: coverSpace)
         .overlay {
             if player.mode == .video {
@@ -545,12 +546,12 @@ struct MusicHomeView: View {
                 }
             }
             Button { player.presentedSheet = .trackInfo } label: {
-                VStack(alignment: .center, spacing: compact ? 2 : 5) {
+                VStack(alignment: .center, spacing: compact ? 2 : 7) {
                     Text(player.track.title)
-                        .font(.system(size: compact ? 21 : 30, weight: .heavy))
-                        .minimumScaleFactor(0.64)
+                        .font(.system(size: compact ? 21 : 38, weight: .heavy))
+                        .minimumScaleFactor(0.52)
                     Text(player.track.artist)
-                        .font(compact ? .footnote : PlayerStyle.songSubtitle)
+                        .font(compact ? .footnote : .system(size: 19))
                         .foregroundStyle(PlayerStyle.muted)
                 }
                 .lineLimit(1)
@@ -628,7 +629,7 @@ struct MusicHomeView: View {
         GeometryReader { space in
             let video = player.mode == .video
             let ratio: CGFloat = video ? 16.0 / 9.0 : 1
-            let limit: CGFloat = video ? 900 : 500
+            let limit: CGFloat = video ? 900 : (docked ? 500 : 360)
             let width = max(1, min(space.size.width, space.size.height * ratio, limit))
             artwork(size: CGSize(width: width, height: width / ratio))
                 .position(x: space.size.width / 2, y: space.size.height / 2)
@@ -636,7 +637,7 @@ struct MusicHomeView: View {
         .contentShape(Rectangle())
         .simultaneousGesture(queueSwipe(opening: true), including: !docked && player.mode == .audio ? .all : .subviews)
         .padding(.horizontal, player.mode == .video ? 0 : (compact ? 14 : PlayerStyle.sidePadding))
-        .padding(.vertical, compact ? 4 : 12)
+        .padding(.vertical, compact ? 4 : 10)
     }
 
     private func playerControls(compact: Bool, docked: Bool) -> some View {
@@ -648,6 +649,7 @@ struct MusicHomeView: View {
             playbackControls(compact: compact)
                 .padding(.top, compact ? 0 : 14)
             playerOptions(docked: docked)
+                .foregroundStyle(.white.opacity(0.77))
         }
         .frame(maxWidth: 540)
         .padding(.bottom, compact ? 2 : 8)
@@ -669,11 +671,16 @@ struct MusicHomeView: View {
                     }
                 }
             } else {
+                let phone = !compact && !docked && proxy.size.width < 600
+                let coverSide = min(360, max(0, proxy.size.width - 2 * PlayerStyle.sidePadding))
                 stage(compact: compact, docked: docked)
+                    .frame(idealHeight: phone ? coverSide + 20 : nil, maxHeight: phone ? coverSide + 20 : nil)
+                    .layoutPriority(0.5)
                     .simultaneousGesture(panelSwipe(expanding: false), including: player.mode == .audio ? .all : .subviews)
                 playerControls(compact: compact, docked: docked)
                     .layoutPriority(1)
-                    .padding(.top, compact ? 2 : 16)
+                    .padding(.top, compact ? 2 : 19)
+                if phone { Spacer(minLength: 0) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -753,11 +760,11 @@ struct MusicHomeView: View {
 
     private var trackBackdrop: some View {
         PlayerStyle.bar
-            .overlay(player.themeColor.opacity(0.24))
+            .overlay(player.themeColor.opacity(0.12))
             .overlay {
                 GeometryReader { proxy in
                     CachedArtwork(url: player.track.artworkURL) { image in
-                        image.resizable().scaledToFill()
+                        image.resizable()
                             .frame(width: proxy.size.width, height: proxy.size.height)
                             .clipped()
                             .blur(radius: 34, opaque: true)
@@ -765,7 +772,7 @@ struct MusicHomeView: View {
                         player.themeColor
                     }
                 }
-                .opacity(0.29)
+                .opacity(0.5)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -1007,7 +1014,7 @@ struct MusicHomeView: View {
 
     private func optionIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 19, weight: .medium))
+            .font(.system(size: symbol.hasPrefix("star") || symbol.hasPrefix("hand.") ? 24 : 19, weight: .regular))
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
@@ -1018,8 +1025,6 @@ struct MusicHomeView: View {
                 optionIcon(PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
             }
             .accessibilityLabel(player.isMuted ? "取消静音" : "静音")
-            Spacer(minLength: 0)
-            RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
             Spacer(minLength: 0)
             Button { player.presentedSheet = .comments(player.track.bvid) } label: { optionIcon("bubble.left") }
                 .accessibilityLabel("评论")
@@ -1053,8 +1058,8 @@ struct MusicHomeView: View {
                     player.skipBackward()
                 }
                 Spacer(minLength: 0)
-                PlaybackToggleButton(model: player, size: compact ? 58 : 84, iconSize: compact ? 22 : 28,
-                                     tint: .white, background: .white.opacity(0.15))
+                PlaybackToggleButton(model: player, size: compact ? 58 : 90, iconSize: compact ? 22 : 27,
+                                     tint: .white, background: .white.opacity(0.14))
                 Spacer(minLength: 0)
                 controlButton("forward.end.fill", label: "下一首", active: player.canSkipForward,
                               iconSize: compact ? 22 : 26) { player.skipForward() }
@@ -1066,7 +1071,7 @@ struct MusicHomeView: View {
             }
             .frame(maxWidth: 450)
             .padding(.vertical, compact ? 2 : 14)
-            .padding(.horizontal, compact ? 14 : PlayerStyle.sidePadding)
+            .padding(.horizontal, 14)
         }
         .buttonStyle(.plain)
     }
@@ -1089,7 +1094,7 @@ struct MusicHomeView: View {
 /// speakers, TVs and other devices without leaving playback, matching
 /// YouTube Music's cast affordance. SwiftUI has no native equivalent,
 /// so the UIKit view is wrapped by hand; the player row tints it white.
-private struct RoutePicker: UIViewRepresentable {
+struct RoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
         view.tintColor = .white

@@ -626,7 +626,7 @@ struct QueueRow: View {
                 Menu {
                     rowActions(isCurrent: isCurrent)
                 } label: {
-                    Image(systemName: "ellipsis")
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -670,7 +670,7 @@ struct QueueRow: View {
                         .background(.quaternary)
                 }
                 .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .clipShape(RoundedRectangle(cornerRadius: 7))
                 .accessibilityHidden(true)
                 .overlay {
                     if isCurrent && !isSelecting && !isReordering {

@@ -400,6 +400,10 @@ struct MusicSearchView: View {
             }
         }
         .padding(PlayerStyle.margin)
+        .background {
+            LinearGradient(colors: [.red.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .top)
+        }
     }
 
     @ViewBuilder private var captureButtons: some View {
@@ -584,10 +588,7 @@ struct MusicSearchView: View {
                 ForEach(MusicSearchSort.allCases, id: \.self) { candidate in
                     Button { sort = candidate } label: {
                         Text(candidate.label)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(candidate == sort ? Color(uiColor: .systemBackground) : .primary)
-                            .padding(.horizontal, 16).frame(height: 34)
-                            .background(candidate == sort ? Color.primary : Color.primary.opacity(0.1), in: Capsule())
+                            .musicFilter(selected: candidate == sort)
                             .frame(height: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -816,6 +817,7 @@ struct RemoteTrackRow: View {
 
     private func controlIcon(_ name: String) -> some View {
         Image(systemName: name)
+            .rotationEffect(.degrees(name == "ellipsis" ? 90 : 0))
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }

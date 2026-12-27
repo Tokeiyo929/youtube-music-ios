@@ -539,7 +539,7 @@ private struct CollectionTrackRow: View {
                 Menu {
                     actions
                 } label: {
-                    Image(systemName: "ellipsis")
+                    Image(systemName: "ellipsis").rotationEffect(.degrees(90))
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -654,7 +654,7 @@ struct FavFoldersPage: View {
             Image(systemName: "folder.fill")
                 .foregroundStyle(.secondary)
                 .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 3) {
                 Text(folder.title).font(PlayerStyle.songTitle).lineLimit(1)
                 Text("\(folder.mediaCount) 个视频").font(.footnote).foregroundStyle(.secondary)
