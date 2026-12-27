@@ -41,12 +41,12 @@ private struct RecapRow: View {
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(PlayerStyle.songTitle)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if !row.artist.isEmpty {
                     Text(row.artist)
-                        .font(.caption)
+                        .font(PlayerStyle.songSubtitle)
                         .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                 }
@@ -146,7 +146,7 @@ struct LibraryStatsPage: View {
                             }
                         }
                         .background(Color.primary.opacity(0.07))
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                     // feat 235 收听次数分布: 四桶深浅分布卡——恰 1 次 / 恰
                     // 2 次 / 3–5 次 / 6 次以上各几首曲子听过 (纯函数
@@ -170,7 +170,7 @@ struct LibraryStatsPage: View {
                             }
                         }
                         .background(Color.primary.opacity(0.07))
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                 }
                 .padding(PlayerStyle.margin)
@@ -232,7 +232,7 @@ struct LibraryStatsPage: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 
@@ -277,7 +277,7 @@ private struct StatsHourHeatCard: View {
         }
         .padding(14)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     private func barHeight(_ hour: Int) -> CGFloat {
@@ -336,7 +336,7 @@ private struct StatsTrendCard: View {
         }
         .padding(16)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     private func barHeight(_ index: Int) -> CGFloat {
@@ -381,7 +381,7 @@ private struct StatsWeekdayCard: View {
         }
         .padding(16)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     private func barHeight(_ index: Int) -> CGFloat {
@@ -437,7 +437,7 @@ private struct StatsMonthTrendCard: View {
         }
         .padding(16)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     private func barHeight(_ index: Int) -> CGFloat {
@@ -600,7 +600,7 @@ private struct StatsRecordCard: View {
         }
         .padding(16)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 }
 
@@ -634,7 +634,7 @@ private struct StatsOverviewCard: View {
         }
         .padding(.vertical, 14)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     private func overviewCell(title: String, value: String) -> some View {
@@ -667,7 +667,7 @@ private struct StatsCountBucketsCard: View {
         }
         .padding(.vertical, 14)
         .background(Color.primary.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
     private func bucketCell(title: String, value: String) -> some View {

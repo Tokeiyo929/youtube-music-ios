@@ -26,8 +26,8 @@
 - 缓冲范围由当前媒体的 `loadedTimeRanges` 变化驱动，暂停时仍会更新。进度条只显示从预览位置或播放头开始的连续区间，诊断页按实际播放位置计算剩余缓冲秒数。
 - [MusicLibrary.swift](../ios/App/App/MusicLibrary.swift) 按视频提供曲库列表，同时保存已知分 P 的元数据。曲库、喜欢、历史和歌单优先播放上次实际听过的分 P，找不到时使用第一个已知可播放的分 P。「已下载」筛选优先使用已缓存的最近分 P。队列单独落盘，切换歌单、清除已播或移出队列都不会使曲库丢歌。音频缓存命中时可离线播放。
 - AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。同一视频的各分 P 共用计数。
-- [MusicCloud.swift](../ios/App/App/MusicCloud.swift) 在扫码后经 HTTPS 将 SESSDATA 交给 Worker 验证，取得短期会话。Worker 依据 B 站确认的 UID 访问 Neon。旧版用户需重新扫码，曾关闭同步的用户需在“播放设置 → 账号”打开开关。首个验证成功的账号合并本机原有数据。退出时将账号快照保存在本机并切到访客，换号后加载对应的本地快照。
-- [MusicCloudState.swift](../ios/App/App/MusicCloudState.swift) 定义同步字段，涵盖曲库、歌单和封面、点赞、收藏标记、播放次数、历史、队列、歌词、音频分析和偏好。登录凭据、设备标识及下载的音视频不进入快照。启动、回到前台、数据变更或点“立即同步”时，客户端读取云端并对照上次同步结果合并，按版本写回。发生版本冲突时重新读取一次。请求超过 8 MiB 时停止上传并在账号页提示。旧共享计数缺少 UID，不自动分配给任何账号。
+- [MusicCloud.swift](../ios/App/App/MusicCloud.swift) 使用系统钥匙串中的随机密钥自动同步曲库。B 站登录只影响 B 站功能，切换账号不会切换曲库。账号页显示同步状态。
+- [MusicCloudState.swift](../ios/App/App/MusicCloudState.swift) 定义同步字段，涵盖曲库、歌单和封面、点赞、收藏标记、播放次数、历史、队列、歌词、音频分析和偏好。登录凭据、设备标识及下载的音视频不进入快照。启动、回到前台或数据变更时，客户端读取云端并对照上次同步结果合并，按版本写回。发生版本冲突时重新读取一次。请求超过 8 MiB 时停止上传并在账号页提示。旧共享计数缺少 UID，不自动分配给任何账号。
 - [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[ArtworkGestures.swift](../ios/App/App/ArtworkGestures.swift) 仅处理内嵌视频的双指缩放和纵向滑动调节亮度或音量。单击、双击和左右滑动封面均无操作，切歌和点赞由按钮控制。[MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。
 - [Artwork.swift](../ios/App/App/Artwork.swift) 按 URL 合并列表、播放器和锁屏的封面请求，后台解码，按图片内存占用缓存。[ArtworkColor.swift](../ios/App/App/ArtworkColor.swift) 从当前图片取色，播放页、歌词和相关推荐使用同一份结果。新图加载失败时使用默认背景。[Metrolist PlaybackViewModel.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/viewmodels/PlaybackViewModel.kt#L76-L117)
 
@@ -35,11 +35,11 @@
 
 ## 播放器与队列
 
-页面布局和交互统一参考 [Lily-ios 的 SwiftUI 源码](https://github.com/Visxoz/Lily-ios/tree/84a902f74099f7bf4cf62984932fa5fab4ce8fd6/App/Sources)，沿用本项目的播放模型、B 站接入和数据结构。下文涉及其他项目的链接记录已有的媒体处理和存储实现。
+界面只参考 [YoutubeMusicClone 的 UIKit 实现](https://github.com/barisozgenn/YoutubeMusicClone-SwiftUI-UIKit/tree/e3f217ff4b6d78325a037026704c63e34d42e6a1/YoutubeMusicCloneUIKit/YoutubeMusicCloneUIKit)。播放器按 PlayMusicViewController 的收起和展开布局实现，曲库采用 LibraryViewController 的方形封面和菜单行。参考项目没有完整的搜索、队列和歌词页面，这些页面沿用同一套列表、底栏与面板样式。以下其他仓库的链接记录既有的播放和存储逻辑。
 
 [MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 默认进入曲库。手机底栏与平板侧栏共用曲库和搜索两个入口。点按或上滑迷你播放器打开播放页，从顶部或音频封面下拉回到原页面。顶部切换音视频，点击歌名查看详情。横屏时左侧显示画面，右侧显示播放控制。全屏视频按原比例完整显示，底部保留播放控制和进度条。全屏期间，内嵌画面释放播放器，关闭全屏后恢复。
 
-手机从封面或底部操作区上滑进入第二页，点队列或歌词图标也能直接进入。两者共用一个紧凑播放器，下拉顶部或点封面返回主控。列表滚动和进度拖动各自处理，视频画面的纵向滑动继续调节亮度和音量。宽屏 iPad 将同一面板固定在右侧。所有入口只使用一个 [QueueView](../ios/App/App/QueueView.swift)。
+手机从音频封面或底部操作区上滑，队列面板从底部覆盖播放页，封面保持原位。点队列或歌词图标也能直接打开面板。两者共用一个紧凑播放器，下拉顶部或点封面返回主控。列表滚动和进度拖动各自处理，视频画面的纵向滑动继续调节亮度和音量。宽屏 iPad 将同一面板固定在右侧。所有入口只使用一个 [QueueView](../ios/App/App/QueueView.swift)。
 
 手机队列顶部固定显示当前曲目、进度及播放控制。待播和自动续播共用一份列表及行菜单，无穷符号标记自动续播候选。点选候选时使用已有的 CID 在当前曲目后插入并立即播放，保留原有待播顺序。切歌后列表滚回顶部。移除后的撤销窗口持续五秒，关闭再打开队列不会重置计时。[PlaybackQueue.swift](../ios/App/App/PlaybackQueue.swift) 管理曲目、队列行 ID 和播放顺序。随机播放下拖动只改变播放顺序，去重时优先保留当前行，其余曲目保留播放顺序中第一次出现的分 P。手动切歌、自然播完、播放失败跳过、已播标记、下一首提示和队列编辑共用这份顺序。关闭随机时恢复原顺序。本机保存曲目、当前行和随机顺序，切歌只更新当前行，重开 App 后按保存的顺序从当前曲目开头播放。曲库和队列只读取当前数据结构。长按非当前行进入多选，批量操作按队列行 ID 取出实际播放顺序中的曲目。从搜索进入多选时保留搜索词、筛选条件和结果，退出多选时保持键盘收起。
 
@@ -51,7 +51,7 @@
 
 [LibraryView.swift](../ios/App/App/LibraryView.swift) 只显示收藏、点赞、历史、统计、缓存五个入口。[LibraryCollections.swift](../ios/App/App/LibraryCollections.swift) 复用当前账号的收藏夹列表，浏览时按页读取视频，选择收藏目标时沿用写入操作。收藏以视频为单位，播放时按需解析分 P。旧歌单保留，旧快照中的绑定和订阅设置不再使用。
 
-播放器、队列、搜索和合集不再提供保存歌单的操作。点按播放器星标收藏整个视频，长按可指定 B 站收藏夹。系统搜索和快捷指令仍可访问旧歌单，账号同步保留原有数据。歌单选择器、导入界面和推荐补全仅用于调试版的旧数据回归测试。
+播放器、队列、搜索和合集不再提供保存歌单的操作。点按播放器星标收藏整个视频，长按可指定 B 站收藏夹。系统搜索和快捷指令仍可访问旧歌单，自动同步保留原有数据。歌单选择器、导入界面和推荐补全仅用于调试版的旧数据回归测试。
 
 整条视频作为一行加入播放队列。正常顺序播放时，当前分 P 自然结束后在同一行继续下一 P，直到视频结束再切歌。手动指定的分 P 列表和缓存队列沿用自己的顺序。歌单按 BVID 去重，旧版 `bvid#cid=…` 引用中的 cid 可在本机没有曲库数据时用于播放。旧歌单读取时合并显示，移除视频会移除该视频的全部旧引用，撤销可恢复原顺序。
 

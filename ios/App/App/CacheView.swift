@@ -469,10 +469,10 @@ struct CacheView: View {
             SongThumbnail(url: track?.artworkURL)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.body.weight(.medium))
+                    .font(PlayerStyle.songTitle)
                     .lineLimit(1)
                 Text(artist.isEmpty ? "\(id.bvid) · \(id.cid)" : artist)
-                    .font(.footnote)
+                    .font(PlayerStyle.songSubtitle)
                     .lineLimit(1)
                     .foregroundStyle(.secondary)
                 if let loudness {

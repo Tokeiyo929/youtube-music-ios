@@ -389,7 +389,7 @@ struct MusicSearchView: View {
             }
             .frame(minHeight: 44)
             .padding(.leading, 14)
-            .background(.thinMaterial, in: Capsule())
+            .background(Color.primary.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
             if !editing { captureButtons }
             if editing {
                 Button("取消") {
@@ -399,21 +399,20 @@ struct MusicSearchView: View {
                 .frame(minWidth: 44, minHeight: 44)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(PlayerStyle.margin)
     }
 
     @ViewBuilder private var captureButtons: some View {
         Button { toggleCapture(.voice) } label: {
             Image(systemName: capture.mode == .voice ? "stop.fill" : "mic")
                 .frame(width: 44, height: 44)
-                .background(.thinMaterial, in: Circle())
+                .font(.system(size: 21))
         }
         .accessibilityLabel(capture.mode == .voice ? "停止语音搜索" : "语音搜索")
         Button { toggleCapture(.song) } label: {
             Image(systemName: capture.mode == .song ? "stop.fill" : "waveform")
                 .frame(width: 44, height: 44)
-                .background(.thinMaterial, in: Circle())
+                .font(.system(size: 21))
         }
         .accessibilityLabel(capture.mode == .song ? "停止听歌识曲" : "听歌识曲")
     }
@@ -766,14 +765,14 @@ struct RemoteTrackRow: View {
                     perform(.open)
                 }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: PlayerStyle.rowGap) {
                     SongThumbnail(url: item.pic)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(.system(size: 16, weight: isCurrent ? .semibold : .regular))
+                            .font(PlayerStyle.songTitle)
                             .lineLimit(1)
                         Text(subtitle)
-                            .font(.footnote)
+                            .font(PlayerStyle.songSubtitle)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }

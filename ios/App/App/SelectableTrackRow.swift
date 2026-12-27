@@ -83,14 +83,14 @@ struct SelectableTrackRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(track.title)
-                        .font(current ? .body.bold() : .body)
+                        .font(PlayerStyle.songTitle)
                         .lineLimit(1)
                     if playlist != nil, let badge = TrackVersion(raw: track.version) {
                         Text(badge.label).font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 Text(subtitle)
-                    .font(.footnote)
+                    .font(PlayerStyle.songSubtitle)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }

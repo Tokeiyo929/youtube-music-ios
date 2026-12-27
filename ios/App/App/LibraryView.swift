@@ -6,34 +6,76 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Text("曲库").font(.largeTitle.bold())
-                        .frame(minHeight: 64, alignment: .leading)
-                        .accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        collection("收藏", icon: "star.fill", detail: "B 站收藏夹",
-                                   colors: [.orange, .pink], sheet: .favorites)
-                        collection("点赞", icon: "hand.thumbsup.fill", detail: "\(player.likedBvids.count) 首歌",
-                                   colors: [.blue, .indigo], sheet: .liked)
+                VStack(alignment: .leading, spacing: 29) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Color.red, in: Circle())
+                            .accessibilityHidden(true)
+                        Text("曲库").font(PlayerStyle.heading)
+                            .accessibilityAddTraits(.isHeader)
                     }
-                    VStack(spacing: 0) {
+                    .frame(minHeight: 44)
+                    HStack(alignment: .top, spacing: PlayerStyle.rowGap) {
+                        collection("收藏", icon: "star.fill", detail: "B 站收藏夹",
+                                   ids: player.bilibiliFavBvids, colors: [.orange, .red], sheet: .favorites)
+                        collection("点赞", icon: "hand.thumbsup.fill", detail: "\(player.likedBvids.count) 首歌",
+                                   ids: player.likedBvids, colors: [.indigo, .blue], sheet: .liked)
+                    }
+                    VStack(spacing: 12) {
                         entry("历史", icon: "clock.arrow.circlepath", detail: "\(player.recentBvids.count) 条播放记录",
                               sheet: .history, cover: historyCover)
-                        entry("统计", icon: "chart.bar.fill", detail: "累计播放 \(ListenStats.totalPlays(player.playCounts)) 次",
+                        entry("统计", icon: "chart.bar", detail: "累计播放 \(ListenStats.totalPlays(player.playCounts)) 次",
                               sheet: .stats)
-                        entry("缓存", icon: "arrow.down.circle",
+                        entry("缓存", icon: "arrow.down.to.line",
                               detail: "\(player.cachedTracks.count) 首歌 · \(StreamCache.formattedSize(player.cacheBytesUsed))",
                               sheet: .cache)
                     }
                 }
                 .padding(.horizontal, PlayerStyle.margin)
-                .padding(.bottom, 24)
-                .frame(maxWidth: 680)
+                .padding(.top, 12)
+                .padding(.bottom, 29)
+                .frame(maxWidth: 680, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            .background(alignment: .top) {
+                LinearGradient(colors: [Color(uiColor: .systemMint).opacity(0.58), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 414)
+                    .ignoresSafeArea(edges: .top)
+            }
+            .background(PlayerStyle.background.ignoresSafeArea())
+            .foregroundStyle(.white)
             .buttonStyle(.plain)
             .toolbar(.hidden, for: .navigationBar)
         }
+    }
+
+    private func collection(_ title: String, icon: String, detail: String, ids: Set<String>,
+                            colors: [Color], sheet: PlayerSheet) -> some View {
+        let cover = ids.isEmpty ? nil : player.libraryTracks.first { ids.contains($0.bvid) }?.artworkURL
+        return Button { player.presentedSheet = sheet } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        CachedArtwork(url: cover) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+                                .overlay { Image(systemName: icon).font(.system(size: 48, weight: .medium)) }
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .accessibilityHidden(true)
+                Text(title).font(PlayerStyle.songTitle)
+                Text(detail).font(.subheadline).foregroundStyle(PlayerStyle.muted)
+            }
+            .frame(maxWidth: 170, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private var historyCover: URL? {
@@ -41,63 +83,33 @@ struct LibraryView: View {
         return player.historyTrack(bvid: id)?.artworkURL
     }
 
-    private func collection(_ title: String, icon: String, detail: String,
-                            colors: [Color], sheet: PlayerSheet) -> some View {
-        Button { player.presentedSheet = sheet } label: {
-            VStack(alignment: .leading, spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .accessibilityHidden(true)
-                caption(title, detail: detail)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 108, alignment: .leading)
-            .background(
-                LinearGradient(colors: [colors[0].opacity(0.22), colors[1].opacity(0.10)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
-            .contentShape(Rectangle())
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func entry(_ title: String, icon: String, detail: String,
-                       sheet: PlayerSheet, cover: URL? = nil) -> some View {
+    private func entry(_ title: String, icon: String, detail: String, sheet: PlayerSheet,
+                       cover: URL? = nil) -> some View {
         Button { player.presentedSheet = sheet } label: {
             HStack(spacing: 12) {
-                CachedArtwork(url: cover) { image in
-                    image.resizable().scaledToFill()
-                        .overlay(Color.black.opacity(0.45))
-                } placeholder: {
-                    cover == nil ? Color.primary.opacity(0.09) : Color.gray
-                }
-                .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay {
-                    Image(systemName: icon)
-                        .font(.title2.weight(.medium))
-                        .foregroundStyle(cover == nil ? Color.primary : Color.white)
-                        .shadow(color: cover == nil ? .clear : .black.opacity(0.5), radius: 2)
-                }
-                .accessibilityHidden(true)
-                caption(title, detail: detail)
+                Image(systemName: icon).font(.system(size: 22))
+                    .frame(width: 24)
+                    .padding(.trailing, 17)
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: 18, weight: .semibold))
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                if let cover {
+                    CachedArtwork(url: cover) { image in
+                        image.resizable().scaledToFill()
+                            .frame(width: 30, height: 30)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    } placeholder: { EmptyView() }
+                    .accessibilityHidden(true)
+                }
+                Text(detail).font(.footnote).foregroundStyle(PlayerStyle.muted)
+                    .multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.right").font(.body)
+                    .accessibilityHidden(true)
             }
-            .frame(minHeight: 64)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private func caption(_ title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.body.weight(.medium))
-            Text(detail).font(.footnote).foregroundStyle(.secondary)
-        }
-        .multilineTextAlignment(.leading)
     }
 }
 

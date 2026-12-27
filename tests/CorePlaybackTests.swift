@@ -5942,11 +5942,11 @@ struct CorePlaybackTests {
         func layout(_ width: CGFloat, _ open: Bool, _ drag: CGFloat, sidebar: Bool = false) -> PlayerPageLayout {
             PlayerPageLayout(width: width, height: 800, allowsSidebar: sidebar, panelOpen: open, drag: drag)
         }
-        // Artwork and panel move together, with no gap or overlapping pages.
+        // The sheet covers the stationary player. Dimming follows the clamped drag.
         for drag: CGFloat in [-1000, -620, -50, 0, 40, 920] {
             for open in [true, false] {
                 let page = layout(393, open, drag)
-                precondition(page.panelOffset - page.artworkOffset == 800)
+                precondition(abs(page.dimming - 0.45 * Double(800 - page.panelOffset) / 800) < 0.0001)
                 precondition((0...800).contains(page.panelOffset))
             }
         }
@@ -5955,7 +5955,8 @@ struct CorePlaybackTests {
         precondition(!layout(719, false, 0, sidebar: true).docked)
         precondition(!layout(844, false, 0).docked)
         let tablet = layout(720, true, 60, sidebar: true)
-        precondition(tablet.docked && tablet.panelOffset == 0 && tablet.artworkOffset == 0)
+        precondition(tablet.docked && tablet.panelOffset == 0 && tablet.dimming == 0)
+        precondition(PlayerPageLayout(width: 0, height: 0, allowsSidebar: false, panelOpen: true, drag: 0).dimming == 0)
 
         for opening in [true, false] {
             let d = opening ? -1.0 : 1.0

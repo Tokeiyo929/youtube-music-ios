@@ -4,14 +4,18 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 
 enum PlayerStyle {
-    static let background = Color(white: 0.045)
+    static let background = Color(white: 0.012)
+    static let bar = Color(white: 0.129)
     static let surface = Color.white.opacity(0.1)
-    static let muted = Color.white.opacity(0.7)
-    static let sidePadding: CGFloat = 24
-    static let margin: CGFloat = 16
-    static let rowHeight: CGFloat = 56
-    static let art: CGFloat = 40
-    static let rowGap: CGFloat = 12
+    static let muted = Color.white.opacity(0.78)
+    static let sidePadding: CGFloat = 29
+    static let margin: CGFloat = 14
+    static let rowHeight: CGFloat = 60
+    static let art: CGFloat = 60
+    static let rowGap: CGFloat = 14
+    static let songTitle = Font.system(size: 16, weight: .bold)
+    static let songSubtitle = Font.system(size: 16)
+    static let heading = Font.system(size: 26, weight: .heavy)
 
     static func thematicBackground(from sample: ArtworkColor) -> Color {
         Color(red: 0.04 + 0.28 * Double(sample.red) / 255,
@@ -38,10 +42,10 @@ extension View {
     }
 
     func settingsList() -> some View {
-        listStyle(.insetGrouped)
+        listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Color(uiColor: .systemBackground))
-            .environment(\.defaultMinListRowHeight, 52)
+            .environment(\.defaultMinListRowHeight, 56)
             .listSectionSpacing(18)
             .scrollDismissesKeyboard(.interactively)
     }
@@ -59,7 +63,7 @@ struct SongThumbnail: View {
             }
         }
         .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
     }
 }
@@ -141,7 +145,7 @@ struct ScrubSlider: View {
                 .accessibilityValue(label)
                 .accessibilityHint(remaining ? "切换为总时长" : "切换为剩余时间")
             }
-            .font(.caption.monospacedDigit())
+            .font(.system(size: 14, weight: .semibold).monospacedDigit())
             .foregroundStyle(PlayerStyle.muted)
             .overlay {
                 if showsPlaybackButton {
@@ -159,10 +163,13 @@ struct ScrubSlider: View {
             let buffered = model.bufferedProgress(at: fraction * model.duration)
             let context = ScrubContext(selection: model.trackSelection, mode: model.mode)
             ZStack(alignment: .leading) {
-                let thickness: CGFloat = preview == nil ? 5 : 10
+                let thickness: CGFloat = preview == nil ? 3 : 5
                 Capsule().fill(.white.opacity(0.18)).frame(height: thickness)
                 Capsule().fill(.white.opacity(0.3)).frame(width: buffered * width, height: thickness)
                 Capsule().fill(.white).frame(width: fraction * width, height: thickness)
+                let thumb: CGFloat = preview == nil ? 12 : 18
+                Circle().fill(.white).frame(width: thumb, height: thumb)
+                    .offset(x: max(0, width - thumb) * fraction)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -271,6 +278,7 @@ struct PlayerToast: View {
 struct CompactPlayerBar: View {
     @Environment(MusicPlayerModel.self) private var player
     let panel: Bool
+    var coverSpace: Namespace.ID? = nil
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     let openPlayer: () -> Void
 
@@ -278,15 +286,21 @@ struct CompactPlayerBar: View {
         HStack(spacing: 0) {
             Button(action: openPlayer) {
                 HStack(spacing: PlayerStyle.rowGap) {
-                    CachedArtwork(url: player.track.artworkURL) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: { Color.secondary.opacity(0.16) }
-                    .frame(width: panel ? 52 : 40, height: panel ? 52 : 40)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    Group {
+                        if let coverSpace {
+                            if player.isPlayerPresented {
+                                Color.clear
+                            } else {
+                                thumbnail.matchedGeometryEffect(id: "cover", in: coverSpace)
+                            }
+                        } else {
+                            thumbnail
+                        }
+                    }
+                    .frame(width: 48, height: 48)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(player.track.title)
-                            .font(.system(size: panel ? 16 : 15, weight: .semibold))
-                        Text(player.track.artist).font(.system(size: 13)).foregroundStyle(.secondary)
+                        Text(player.track.title).font(.system(size: 18, weight: .bold))
+                        Text(player.track.artist).font(PlayerStyle.songSubtitle).foregroundStyle(PlayerStyle.muted)
                     }
                     .lineLimit(1)
                     .multilineTextAlignment(.leading)
@@ -301,7 +315,7 @@ struct CompactPlayerBar: View {
                 }
                 .accessibilityLabel("上一首")
             }
-            PlaybackToggleButton(model: player, size: 44, iconSize: 19)
+            PlaybackToggleButton(model: player, size: 44, iconSize: 21, tint: .white)
             Button { player.skipForward() } label: {
                 Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
             }
@@ -309,19 +323,29 @@ struct CompactPlayerBar: View {
             .disabled(!player.canSkipForward)
         }
         .buttonStyle(.plain)
-        .padding(.leading, panel ? 24 : 10)
-        .padding(.trailing, panel ? 14 : 6)
-        .frame(height: panel ? 76 : 60)
+        .font(.system(size: 20))
+        .foregroundStyle(.white)
+        .padding(.leading, panel ? PlayerStyle.margin : PlayerStyle.sidePadding)
+        .padding(.trailing, PlayerStyle.margin)
+        .frame(height: 74)
         .overlay(alignment: .bottom) {
             if !panel || !player.isLyricsPresented || verticalSizeClass == .compact {
-                MiniPlayerProgress().padding(.horizontal, panel ? 24 : 30).padding(.bottom, 4)
+                MiniPlayerProgress()
             }
         }
-        .background {
-            if !panel { Capsule().fill(.regularMaterial) }
-        }
-        .padding(.horizontal, panel ? 0 : 16)
-        .padding(.bottom, panel ? 0 : 8)
+        .background(PlayerStyle.bar)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var thumbnail: some View {
+        Color.clear
+            .overlay {
+                CachedArtwork(url: player.track.artworkURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: { Color.secondary.opacity(0.16) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .accessibilityHidden(true)
     }
 }
 
@@ -331,10 +355,11 @@ struct MiniPlayerProgress: View {
     var body: some View {
         GeometryReader { proxy in
             Rectangle()
-                .fill(Color.primary.opacity(0.38))
+                .fill(.white)
                 .frame(width: proxy.size.width * player.progress)
         }
         .frame(height: 2)
+        .background(.white.opacity(0.24))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

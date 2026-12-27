@@ -106,17 +106,17 @@ struct PlaybackBuffer: Equatable {
     }
 }
 
-/// Two adjacent pages on phones, one stationary side panel on wide windows.
+/// A bottom sheet covers the stationary player. Wide windows keep a fixed side panel.
 struct PlayerPageLayout {
     let docked: Bool
-    let artworkOffset: CGFloat
+    let dimming: Double
     let panelOffset: CGFloat
 
     init(width: CGFloat, height: CGFloat, allowsSidebar: Bool, panelOpen: Bool, drag: CGFloat) {
         docked = allowsSidebar && width >= 720
         let travel = max(0, height)
         let reveal = min(travel, max(0, (panelOpen ? travel : 0) - drag))
-        artworkOffset = docked ? 0 : -reveal
+        dimming = docked || travel == 0 ? 0 : 0.45 * Double(reveal / travel)
         panelOffset = docked ? 0 : travel - reveal
     }
 }

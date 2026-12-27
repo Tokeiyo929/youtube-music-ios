@@ -500,7 +500,7 @@ private struct CollectionTrackRow: View {
                     }
                 }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: PlayerStyle.rowGap) {
                     if let selection {
                         Image(systemName: selection.wrappedValue ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(selection.wrappedValue ? Color.primary : Color.secondary)
@@ -508,11 +508,11 @@ private struct CollectionTrackRow: View {
                     SongThumbnail(url: item.pic)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
-                            .font(isActive ? .body.weight(.semibold) : .body)
+                            .font(PlayerStyle.songTitle)
                             .lineLimit(1)
                         if !item.author.isEmpty {
                             Text(item.author)
-                                .font(.footnote)
+                                .font(PlayerStyle.songSubtitle)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -650,13 +650,13 @@ struct FavFoldersPage: View {
     }
 
     private func folderLabel(_ folder: BiliFavFolderSummary) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: PlayerStyle.rowGap) {
             Image(systemName: "folder.fill")
                 .foregroundStyle(.secondary)
                 .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 3) {
-                Text(folder.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(folder.title).font(PlayerStyle.songTitle).lineLimit(1)
                 Text("\(folder.mediaCount) 个视频").font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()

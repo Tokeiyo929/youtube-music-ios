@@ -655,7 +655,7 @@ struct QueueRow: View {
                 Task { await player.playLibraryTrack(item) }
             }
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: PlayerStyle.rowGap) {
                 if isSelecting {
                     Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                         .font(.body)
@@ -669,8 +669,8 @@ struct QueueRow: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.quaternary)
                 }
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .frame(width: PlayerStyle.art, height: PlayerStyle.art)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
                 .accessibilityHidden(true)
                 .overlay {
                     if isCurrent && !isSelecting && !isReordering {
@@ -686,7 +686,7 @@ struct QueueRow: View {
                     // CJK glyphs vanish (minimumScaleFactor lesson).
                     HStack(spacing: 6) {
                         Text(item.title)
-                            .font(isCurrent ? .body.bold() : .body)
+                            .font(PlayerStyle.songTitle)
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
                         if let badge = TrackVersion(raw: item.version) {
@@ -705,7 +705,7 @@ struct QueueRow: View {
                         }
                         Text(item.artist).lineLimit(1)
                     }
-                    .font(.footnote)
+                    .font(PlayerStyle.songSubtitle)
                     .foregroundStyle(Color.secondary)
                 }
                 if isUpcoming {

@@ -20,6 +20,7 @@ struct MusicHomeView: View {
     @State var favoriteTarget: FavoriteTarget?
     @State private var isInlineVideoDetached = false
     @State private var searchFocused = false
+    @Namespace private var coverSpace
 
     private enum PanelDrag {
         case ignored
@@ -50,7 +51,7 @@ struct MusicHomeView: View {
     }
 
     private var miniPlayer: some View {
-        CompactPlayerBar(panel: false, openPlayer: openPlayer)
+        CompactPlayerBar(panel: false, coverSpace: reduceMotion ? nil : coverSpace, openPlayer: openPlayer)
             .simultaneousGesture(panelSwipe(expanding: true))
     }
 
@@ -59,7 +60,7 @@ struct MusicHomeView: View {
 
     private func setPlayerExpanded(_ expanded: Bool) {
         guard player.isPlayerPresented != expanded else { return }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.52, bounce: 0.08)) {
             if !expanded && panelIsOpen { player.presentedSheet = nil }
             player.isPlayerPresented = expanded
         }
@@ -123,7 +124,6 @@ struct MusicHomeView: View {
                             miniPlayer
                             LibraryNavigation(player: player, rail: false)
                         }
-                        .frame(maxWidth: 540)
                     }
                 }
                 .allowsHitTesting(!player.isPlayerPresented && !panelIsOpen)
@@ -249,7 +249,7 @@ struct MusicHomeView: View {
                 ZStack(alignment: .trailing) {
                     GeometryReader { column in playerColumn(proxy: column, docked: docked) }
                         .padding(.trailing, docked ? 350 : 0)
-                        .offset(y: layout.artworkOffset)
+                        .overlay { Color.black.opacity(layout.dimming).allowsHitTesting(false) }
                         .accessibilityHidden(panelIsOpen && !docked)
                         .allowsHitTesting(!panelIsOpen || docked)
                     if docked || panelIsOpen || layout.panelOffset < travel {
@@ -264,7 +264,7 @@ struct MusicHomeView: View {
                 .environment(\.colorScheme, .dark)
                 .background { trackBackdrop }
                 .offset(y: expanded ? max(0, offset) : travel + offset)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+                .transition(.opacity)
             }
         }
     }
@@ -295,7 +295,7 @@ struct MusicHomeView: View {
             }
             .accessibilityLabel("更多操作")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .frame(height: 52)
         .contentShape(Rectangle())
         .simultaneousGesture(panelSwipe(expanding: false))
@@ -367,13 +367,13 @@ struct MusicHomeView: View {
                         if pending {
                             ProgressView().controlSize(.small).tint(.white)
                         } else {
-                            Image(systemName: mode == .audio ? "headphones" : "play.rectangle")
-                                .font(.system(size: 16, weight: .medium))
+                            Text(mode == .audio ? "音频" : "视频")
+                                .font(.system(size: 15, weight: selected ? .bold : .regular))
                         }
                     }
-                    .frame(width: 48, height: 32)
+                    .frame(width: 60, height: 34)
                     .foregroundStyle(.white.opacity(selected ? 1 : 0.64))
-                    .background(selected ? Color.white.opacity(0.16) : Color.clear, in: Capsule())
+                    .background(selected ? Color.white.opacity(0.16) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                     .frame(height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel(pending ? "正在加载视频" : (mode == .audio ? "音频模式" : "视频模式"))
@@ -381,7 +381,7 @@ struct MusicHomeView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .background(Color.white.opacity(0.08).frame(height: 34).clipShape(Capsule()))
+        .background(Color.black.opacity(0.18).frame(height: 34).clipShape(RoundedRectangle(cornerRadius: 5)))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: player.mode)
     }
 
@@ -417,7 +417,8 @@ struct MusicHomeView: View {
         // renders the natural size (the zoom folds away on leaving video).
         .scaleEffect(player.mode == .video ? player.videoZoom : 1.0)
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: player.mode == .video ? 4 : 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .matchedGeometryEffect(id: player.isPlayerPresented ? "cover" : "preview", in: coverSpace)
         .overlay {
             if player.mode == .video {
                 InlineVideoGestures(size: size)
@@ -530,27 +531,6 @@ struct MusicHomeView: View {
 
     private func titleBlock(compact: Bool) -> some View {
         HStack(spacing: 0) {
-            Button { player.presentedSheet = .trackInfo } label: {
-                VStack(alignment: .leading, spacing: compact ? 2 : 4) {
-                    Text(player.track.title)
-                        .font(compact ? .headline : .title2.bold())
-                    Text(player.track.artist)
-                        .font(compact ? .footnote : .body)
-                        .foregroundStyle(PlayerStyle.muted)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .accessibilityHint("查看曲目信息和播放选项")
-            Button {
-                let wasLiked = player.isLiked
-                player.toggleLike()
-                if wasLiked { Haptics.tap() } else { Haptics.success() }
-            } label: {
-                optionIcon(player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-            }
-            .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
             Button {
                 Haptics.tap()
                 player.favToBilibili(bvid: player.track.bvid)
@@ -564,9 +544,31 @@ struct MusicHomeView: View {
                     favoriteTarget = FavoriteTarget(id: player.track.bvid)
                 }
             }
+            Button { player.presentedSheet = .trackInfo } label: {
+                VStack(alignment: .center, spacing: compact ? 2 : 5) {
+                    Text(player.track.title)
+                        .font(.system(size: compact ? 21 : 30, weight: .heavy))
+                        .minimumScaleFactor(0.64)
+                    Text(player.track.artist)
+                        .font(compact ? .footnote : PlayerStyle.songSubtitle)
+                        .foregroundStyle(PlayerStyle.muted)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("查看曲目信息和播放选项")
+            Button {
+                let wasLiked = player.isLiked
+                player.toggleLike()
+                if wasLiked { Haptics.tap() } else { Haptics.success() }
+            } label: {
+                optionIcon(player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+            }
+            .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 18)
     }
 
     @ViewBuilder
@@ -633,7 +635,7 @@ struct MusicHomeView: View {
         }
         .contentShape(Rectangle())
         .simultaneousGesture(queueSwipe(opening: true), including: !docked && player.mode == .audio ? .all : .subviews)
-        .padding(.horizontal, player.mode == .video ? 0 : (compact ? 12 : 24))
+        .padding(.horizontal, player.mode == .video ? 0 : (compact ? 14 : PlayerStyle.sidePadding))
         .padding(.vertical, compact ? 4 : 12)
     }
 
@@ -644,7 +646,7 @@ struct MusicHomeView: View {
                 Text("无法连接播放源").font(.caption).foregroundStyle(PlayerStyle.muted)
             }
             playbackControls(compact: compact)
-                .padding(.top, compact ? 0 : 10)
+                .padding(.top, compact ? 0 : 14)
             playerOptions(docked: docked)
         }
         .frame(maxWidth: 540)
@@ -671,7 +673,7 @@ struct MusicHomeView: View {
                     .simultaneousGesture(panelSwipe(expanding: false), including: player.mode == .audio ? .all : .subviews)
                 playerControls(compact: compact, docked: docked)
                     .layoutPriority(1)
-                    .padding(.top, compact ? 2 : 12)
+                    .padding(.top, compact ? 2 : 16)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -750,11 +752,23 @@ struct MusicHomeView: View {
     }
 
     private var trackBackdrop: some View {
-        LinearGradient(colors: [player.themeColor.opacity(0.26), .black, .black],
-                       startPoint: .top, endPoint: .bottom)
-            .background(.black)
+        PlayerStyle.bar
+            .overlay(player.themeColor.opacity(0.24))
+            .overlay {
+                GeometryReader { proxy in
+                    CachedArtwork(url: player.track.artworkURL) { image in
+                        image.resizable().scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .blur(radius: 34, opaque: true)
+                    } placeholder: {
+                        player.themeColor
+                    }
+                }
+                .opacity(0.29)
+            }
             .ignoresSafeArea()
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: player.artworkColor)
+            .allowsHitTesting(false)
     }
 
     private func playerPanel(docked: Bool) -> some View {
@@ -776,9 +790,11 @@ struct MusicHomeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            LinearGradient(colors: [player.themeColor, PlayerStyle.background],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            if player.isLyricsPresented {
+                trackBackdrop
+            } else {
+                PlayerStyle.background.ignoresSafeArea()
+            }
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
@@ -795,8 +811,7 @@ struct MusicHomeView: View {
                 panelTab("播放队列", selected: !lyrics) { setPlayerPanel(docked ? nil : .queue) }
                 panelTab("歌词", selected: lyrics) { setPlayerPanel(.lyrics) }
             }
-            .padding(3)
-            .background(PlayerStyle.surface, in: Capsule())
+            .padding(.trailing, 4)
             Spacer(minLength: 0)
             if lyrics { LyricsTranslationButton() }
             if !docked {
@@ -807,14 +822,17 @@ struct MusicHomeView: View {
         .buttonStyle(.plain)
         .frame(height: 52)
         .padding(.horizontal, PlayerStyle.margin)
+        .background(PlayerStyle.bar)
     }
 
     private func panelTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? Color.black : Color.white)
-                .padding(.horizontal, 14).frame(height: 34)
-                .background(selected ? Color.white : .clear, in: Capsule())
+                .foregroundStyle(selected ? Color.white : PlayerStyle.muted)
+                .padding(.horizontal, 12).frame(height: 44)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(selected ? Color.white : Color.clear).frame(height: 2)
+                }
                 .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1016,7 +1034,7 @@ struct MusicHomeView: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 24)
+        .padding(.horizontal, PlayerStyle.sidePadding)
         .contentShape(Rectangle())
         .simultaneousGesture(queueSwipe(opening: true), including: docked ? .subviews : .all)
     }
@@ -1024,7 +1042,7 @@ struct MusicHomeView: View {
     private func playbackControls(compact: Bool) -> some View {
         VStack(spacing: 0) {
             ScrubSlider(model: player)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, PlayerStyle.sidePadding)
             HStack(spacing: 0) {
                 controlButton("shuffle", label: "随机播放", active: player.isShuffle, iconSize: 19) {
                     player.toggleShuffle()
@@ -1035,8 +1053,8 @@ struct MusicHomeView: View {
                     player.skipBackward()
                 }
                 Spacer(minLength: 0)
-                PlaybackToggleButton(model: player, size: compact ? 56 : 68, iconSize: compact ? 22 : 28,
-                                     tint: .black, background: .white)
+                PlaybackToggleButton(model: player, size: compact ? 58 : 84, iconSize: compact ? 22 : 28,
+                                     tint: .white, background: .white.opacity(0.15))
                 Spacer(minLength: 0)
                 controlButton("forward.end.fill", label: "下一首", active: player.canSkipForward,
                               iconSize: compact ? 22 : 26) { player.skipForward() }
@@ -1047,8 +1065,8 @@ struct MusicHomeView: View {
                     .accessibilityValue(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .all ? "列表循环" : "自动续播相关歌曲"))
             }
             .frame(maxWidth: 450)
-            .padding(.vertical, compact ? 2 : 8)
-            .padding(.horizontal, 24)
+            .padding(.vertical, compact ? 2 : 14)
+            .padding(.horizontal, compact ? 14 : PlayerStyle.sidePadding)
         }
         .buttonStyle(.plain)
     }
@@ -1121,33 +1139,30 @@ private struct LibraryNavigation: View {
     let rail: Bool
 
     var body: some View {
-        let layout = rail ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        let layout = rail ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 0))
         layout {
             ForEach(SplitSidebar.items, id: \.tab) { item in
                 let selected = player.selectedTab == item.tab
-                let iconOnly = !rail && item.tab == .search
-                Button {
-                    player.selectedTab = item.tab
-                } label: {
-                    let label = rail ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
-                    label {
-                        Image(systemName: item.icon).font(.title3)
-                        if !iconOnly { Text(item.title).font(rail ? .caption : .body.weight(.medium)) }
+                Button { player.selectedTab = item.tab } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: item.icon)
+                            .symbolVariant(selected ? .fill : .none)
+                            .font(.system(size: 21, weight: selected ? .semibold : .regular))
+                        Text(item.title).font(.system(size: 11, weight: selected ? .semibold : .regular))
                     }
-                    .frame(width: rail ? 68 : (iconOnly ? 52 : 144), height: rail ? 60 : 52)
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .background(selected ? Color.primary.opacity(0.12) : Color.clear, in: Capsule())
-                    .background(.regularMaterial, in: Capsule())
-                    .contentShape(Capsule())
+                    .frame(maxWidth: .infinity, minHeight: rail ? 60 : 50)
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.6))
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel(item.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .buttonStyle(.plain)
-        .padding(.vertical, rail ? 12 : 4)
+        .padding(.vertical, rail ? 12 : 0)
         .frame(width: rail ? 88 : nil)
         .frame(maxHeight: rail ? .infinity : nil, alignment: .top)
+        .background(PlayerStyle.bar.ignoresSafeArea())
     }
 }
 
