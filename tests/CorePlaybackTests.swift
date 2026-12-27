@@ -5964,9 +5964,15 @@ struct CorePlaybackTests {
     /// clamps at both ends; a degenerate container height returns the
     /// anchor untouched (identity, not a guess).
     static func brightnessDragChecks() {
+        for dx in [-100.0, 100.0] {
+            for x in [80.0, 320.0] {
+                precondition(!PlaybackState.brightnessDragQualifies(startX: x, width: 400, translationX: dx, translationY: 0))
+                precondition(!PlaybackState.volumeDragQualifies(startX: x, width: 400, translationX: dx, translationY: 0))
+            }
+        }
         precondition(PlaybackState.brightnessDragQualifies(startX: 100, width: 400, translationX: 10, translationY: -60), "the left half with a vertical-dominant stroke qualifies")
         precondition(!PlaybackState.brightnessDragQualifies(startX: 300, width: 400, translationX: 10, translationY: -60), "the right half never qualifies")
-        precondition(!PlaybackState.brightnessDragQualifies(startX: 100, width: 400, translationX: 80, translationY: -60), "a horizontal-dominant stroke belongs to the skip gesture")
+        precondition(!PlaybackState.brightnessDragQualifies(startX: 100, width: 400, translationX: 80, translationY: -60), "a horizontal drag must not adjust the video")
         precondition(!PlaybackState.brightnessDragQualifies(startX: 100, width: 0, translationX: 0, translationY: -60), "a degenerate stage width never qualifies")
         precondition(PlaybackState.brightnessDragTarget(anchor: 0.5, translationY: -500, containerHeight: 500) == 1, "a full-height upward swipe maxes out")
         precondition(PlaybackState.brightnessDragTarget(anchor: 0.5, translationY: 500, containerHeight: 500) == 0, "a full-height downward swipe bottoms out")
@@ -5985,7 +5991,7 @@ struct CorePlaybackTests {
         precondition(!PlaybackState.volumeDragQualifies(startX: 100, width: 400, translationX: 10, translationY: -60), "the left half never qualifies")
         precondition(PlaybackState.volumeDragQualifies(startX: 300, width: 400, translationX: 10, translationY: -60), "the right half with a vertical-dominant stroke qualifies")
         precondition(PlaybackState.volumeDragQualifies(startX: 200, width: 400, translationX: 10, translationY: -60), "the exact midline answers the right half")
-        precondition(!PlaybackState.volumeDragQualifies(startX: 300, width: 400, translationX: 80, translationY: -60), "a horizontal-dominant stroke belongs to the skip gesture")
+        precondition(!PlaybackState.volumeDragQualifies(startX: 300, width: 400, translationX: 80, translationY: -60), "a horizontal drag must not adjust the video")
         precondition(!PlaybackState.volumeDragQualifies(startX: 300, width: 0, translationX: 0, translationY: -60), "a degenerate stage width never qualifies")
         precondition(PlaybackState.volumeDragTarget(anchor: 0.5, translationY: -500, containerHeight: 500) == 1, "a full-height upward swipe maxes out")
         precondition(PlaybackState.volumeDragTarget(anchor: 0.5, translationY: 500, containerHeight: 500) == 0, "a full-height downward swipe bottoms out")

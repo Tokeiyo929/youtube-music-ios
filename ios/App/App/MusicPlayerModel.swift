@@ -171,9 +171,6 @@ final class MusicPlayerModel {
     /// the finger is down. The anchor is the screen's actual brightness at
     /// drag start — the system owns brightness between launches, so the
     /// app mirrors it live instead of persisting its own drifting copy.
-    /// A failed gate never starts the drag, keeping 73's horizontal skip
-    /// untouched; once started, the stroke keeps adjusting until release
-    /// even if the finger drifts sideways.
     private(set) var isBrightnessAdjusting = false
     private(set) var screenBrightness: Double = 0.5
     private var brightnessAnchor: Double = 0.5
@@ -2908,16 +2905,6 @@ final class MusicPlayerModel {
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
     func toggleLike() { toggleLike(bvid: track.bvid, item: track) }
-
-    /// 73's double-tap-cover like (音频封面双击): only-add — a tap over an
-    /// already-liked cover keeps the like instead of flipping it off, the
-    /// same only-add promise as 72's batch pill, so accidental double taps
-    /// never silently unlike. A fresh tap rides the single-row like path
-    /// (store flip + thumbs-down clear + precache kick) untouched.
-    func doubleTapLike() {
-        guard !isLiked else { note("like already on"); return }
-        toggleLike()
-    }
 
     /// Like toggle from the queue row's long-press menu: flips any queue
     /// track, not just the playing one (YouTube Music's Up Next row menu).

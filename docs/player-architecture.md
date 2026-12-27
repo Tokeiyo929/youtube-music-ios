@@ -28,7 +28,7 @@
 - AVPlayer 开始播放时记一次本机播放次数。暂停后续播和切换音视频模式沿用同一次播放。同一视频的各分 P 共用计数。
 - [MusicCloud.swift](../ios/App/App/MusicCloud.swift) 在扫码后经 HTTPS 将 SESSDATA 交给 Worker 验证，取得短期会话。Worker 依据 B 站确认的 UID 访问 Neon。旧版用户需重新扫码，曾关闭同步的用户需在“播放设置 → 账号”打开开关。首个验证成功的账号合并本机原有数据。退出时将账号快照保存在本机并切到访客，换号后加载对应的本地快照。
 - [MusicCloudState.swift](../ios/App/App/MusicCloudState.swift) 定义同步字段，涵盖曲库、歌单和封面、点赞、收藏标记、播放次数、历史、队列、歌词、音频分析和偏好。登录凭据、设备标识及下载的音视频不进入快照。启动、回到前台、数据变更或点“立即同步”时，客户端读取云端并对照上次同步结果合并，按版本写回。发生版本冲突时重新读取一次。请求超过 8 MiB 时停止上传并在账号页提示。旧共享计数缺少 UID，不自动分配给任何账号。
-- [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[ArtworkGestures.swift](../ios/App/App/ArtworkGestures.swift) 处理封面横滑切歌。音频模式下单击封面无操作，双击点赞。视频模式下双指缩放，纵向滑动按起点调节亮度或音量。[MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。
+- [PlayerComponents.swift](../ios/App/App/PlayerComponents.swift) 提供迷你播放器和共享进度条。[ArtworkGestures.swift](../ios/App/App/ArtworkGestures.swift) 仅处理内嵌视频的双指缩放和纵向滑动调节亮度或音量。单击、双击和左右滑动封面均无操作，切歌和点赞由按钮控制。[MusicHomeView+Smoke.swift](../ios/App/App/MusicHomeView+Smoke.swift) 承载 Debug 巡检入口。
 - [Artwork.swift](../ios/App/App/Artwork.swift) 按 URL 合并列表、播放器和锁屏的封面请求，后台解码，按图片内存占用缓存。[ArtworkColor.swift](../ios/App/App/ArtworkColor.swift) 从当前图片取色，播放页、歌词和相关推荐使用同一份结果。新图加载失败时使用默认背景。[Metrolist PlaybackViewModel.kt](https://github.com/MetrolistGroup/Metrolist/blob/85c3967f44d40eae74a73147fe2b7547ed8a2b7e/androidApp/src/main/kotlin/com/metrolist/android/viewmodels/PlaybackViewModel.kt#L76-L117)
 
 [核心回归](../tests/CorePlaybackTests.swift) 覆盖队列刷新、循环边界及进度规则。[iOS 工作流](../.github/workflows/build-ios.yml) 负责编译、运行本地音频夹具、模拟器截图和证据归档。

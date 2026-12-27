@@ -1,21 +1,20 @@
 import SwiftUI
 
 /// Keep hit testing within the visible frame, even when the video is scaled.
-struct ArtworkGestures: View {
+struct InlineVideoGestures: View {
     @Environment(MusicPlayerModel.self) private var player
     let size: CGSize
-    let mode: MusicPlayerModel.PlaybackMode
 
     @GestureState private var dragging = false
     @GestureState private var pinching = false
-    @State private var horizontal: Bool?
+    private enum Adjustment { case brightness, volume, ignored }
+    @State private var adjustment: Adjustment?
 
     var body: some View {
         Color.clear
             .contentShape(RoundedRectangle(cornerRadius: 14))
-            .gesture(doubleTapLike, including: mode == .audio ? .all : .subviews)
             .simultaneousGesture(drag)
-            .highPriorityGesture(pinch, including: mode == .video ? .all : .subviews)
+            .highPriorityGesture(pinch)
             .onChange(of: dragging) { _, active in
                 if !active { endDrag() }
             }
@@ -32,14 +31,6 @@ struct ArtworkGestures: View {
             }
     }
 
-    private var doubleTapLike: some Gesture {
-        TapGesture(count: 2).onEnded {
-            let wasLiked = player.isLiked
-            player.doubleTapLike()
-            if wasLiked { Haptics.tap() } else { Haptics.success() }
-        }
-    }
-
     private var pinch: some Gesture {
         MagnifyGesture()
             .updating($pinching) { _, active, _ in active = true }
@@ -53,27 +44,32 @@ struct ArtworkGestures: View {
             .updating($dragging) { _, active, _ in active = true }
             .onChanged { value in
                 guard !pinching else { return }
-                let dx = value.translation.width
-                let dy = value.translation.height
-                if horizontal == nil { horizontal = abs(dx) > abs(dy) }
-                guard mode == .video, horizontal == false else { return }
-                if value.startLocation.x < size.width / 2 {
-                    player.applyBrightnessDrag(gateActive: true, translationY: Double(dy), containerHeight: Double(size.height))
-                } else {
-                    player.applyVolumeDrag(gateActive: true, translationY: Double(dy), containerHeight: Double(size.height))
+                let dy = Double(value.translation.height)
+                if adjustment == nil {
+                    let x = Double(value.startLocation.x)
+                    let width = Double(size.width)
+                    let dx = Double(value.translation.width)
+                    if PlaybackState.brightnessDragQualifies(startX: x, width: width, translationX: dx, translationY: dy) {
+                        adjustment = .brightness
+                    } else if PlaybackState.volumeDragQualifies(startX: x, width: width, translationX: dx, translationY: dy) {
+                        adjustment = .volume
+                    } else {
+                        adjustment = .ignored
+                    }
                 }
-            }
-            .onEnded { value in
-                defer { endDrag() }
-                let dx = value.translation.width
-                guard !pinching, horizontal == true, abs(dx) > 42,
-                      abs(dx) > abs(value.translation.height) else { return }
-                if dx < 0 { player.skipForward() } else { player.skipBackward() }
+                switch adjustment {
+                case .brightness:
+                    player.applyBrightnessDrag(gateActive: true, translationY: dy, containerHeight: Double(size.height))
+                case .volume:
+                    player.applyVolumeDrag(gateActive: true, translationY: dy, containerHeight: Double(size.height))
+                case .ignored, nil:
+                    break
+                }
             }
     }
 
     private func endDrag() {
-        horizontal = nil
+        adjustment = nil
         player.endBrightnessDrag()
         player.endVolumeDrag()
     }

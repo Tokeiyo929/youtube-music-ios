@@ -1573,12 +1573,7 @@ struct PlaybackState {
         rows.filter { playable.contains($0.id) }.map { $0.id }
     }
 
-    /// 86's brightness drag (Bilibili's 视频封面左半纵向滑动): a drag
-    /// qualifies only from the stage's left half with vertical dominance,
-    /// so 73's horizontal skip (which guards dx > dy at its own end) and
-    /// the hold-to-speed never race it for the same stroke. Double-only
-    /// parameters: this file stays Foundation-only for the core swiftc
-    /// lane, and the view converts CGFloat at the call site.
+    /// Only vertical drags on the left half of the inline video adjust brightness.
     static func brightnessDragQualifies(startX: Double, width: Double, translationX: Double, translationY: Double) -> Bool {
         guard width > 0, startX < width / 2, abs(translationY) > abs(translationX) else { return false }
         return true
@@ -1594,14 +1589,7 @@ struct PlaybackState {
         return min(max(anchor + delta, 0), 1)
     }
 
-    /// 87's volume drag (Bilibili's 视频封面右半纵向滑动): the mirror of
-    /// 86's brightness gate on the right half — a drag qualifies only from
-    /// the stage's right half with vertical dominance. The exact midline
-    /// answers the right half, so the two gates partition the stage with no
-    /// dead zone and no overlap, and the double-tap seek keeps its two
-    /// still taps because a drag needs 24pt of movement first. Double-only
-    /// parameters: this file stays Foundation-only for the core swiftc
-    /// lane, and the view converts CGFloat at the call site.
+    /// The right half includes the exact midpoint. Horizontal drags do nothing.
     static func volumeDragQualifies(startX: Double, width: Double, translationX: Double, translationY: Double) -> Bool {
         guard width > 0, startX >= width / 2, abs(translationY) > abs(translationX) else { return false }
         return true

@@ -429,9 +429,10 @@ struct MusicHomeView: View {
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: player.mode == .video ? 4 : 10, style: .continuous))
         .overlay {
-            ArtworkGestures(size: size, mode: player.mode)
-                .id(player.trackSelection)
-                .id(player.mode)
+            if player.mode == .video {
+                InlineVideoGestures(size: size)
+                    .id(player.trackSelection)
+            }
         }
         // 86's brightness indicator: floats at the stage's left edge while
         // the drag lasts — a capsule with the sun glyph, a thin fill bar

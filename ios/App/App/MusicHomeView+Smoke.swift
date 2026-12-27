@@ -294,25 +294,7 @@ extension MusicHomeView {
             // 本体在 runQueueSelectProbe()。
             print("HARNESS queueSelectProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runQueueSelectProbe() }
-        }, doubleTapProbe: {
-            // 73-dtap: 双击封面点赞净零探测——等 72 的 restored marker 串
-            // 行化 (双门契约), 种 3 行真 cid 免挂流队列, harnessRestoreQueue
-            // 同步展示第 0 行 (不落 play 路径), 播放基座页的 thumb chip 空
-            // 心态冻 73-dtap; ack 后 doubleTapLike 走 artwork 双击手势的
-            // 同一漏斗, 填充黄 thumb 冻 73-dtap-liked (只加不减实证);
-            // 退款 + 残留回灌 + 快照还原冻 73-dtap-restored; finishSmoke
-            // 单点兜底移交到 74 (dfef762 契约)。本体在 runDoubleTapProbe()。
-            print("HARNESS doubleTapProbe fired"); fflush(stdout)
-            Task<Void, Never> { await self.runDoubleTapProbe() }
         }, m3uProbe: {
-            // 74-m3u: m3u 歌单互通导出探测——等 73 的 restored marker
-            // 串行化 (双门契约), LocalPlaylistStore 种 2 行歌单,
-            // harnessRefreshPlaylists 后开缓存管理 sheet (歌单备份
-            // section 列出 .m3u 导出行), 导出字节与纯函数
-            // PlaybackState.playlistM3U 渲染逐字节比对 (E2E 往返跨
-            // core 纯函数) 冻 74-m3u; teardown 删探针歌单 + 队列还原
-            // 冻 74-m3u-restored; finishSmoke 单点兜底从 73 移交到本
-            // probe 的自身完成路径 (dfef762 契约)。本体在 runM3UProbe()。
             print("HARNESS m3uProbe fired"); fflush(stdout)
             Task<Void, Never> { await self.runM3UProbe() }
         }, m3uImportProbe: {
@@ -2193,9 +2175,6 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         let seedBvids = player.queue.map(\.bvid)
         guard seedBvids.count >= 3 else {
-            // Same parking contract as 70/71/72: restore, write the
-            // restored marker (which opens 73's gate) and stop — 73 owns
-            // the finalizer since the handover (dfef762 contract).
             player.note("queue select probe seed short=\(seedBvids.count)")
             print("HARNESS queueSelectProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
             player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
@@ -2267,116 +2246,13 @@ extension MusicHomeView {
         let likedClean = Set(LocalLikeStore.liked()) == oldLiked
         print("HARNESS queueSelectProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) likedClean=\(likedClean) liked=\(LocalLikeStore.liked().count) expected=\(oldLiked.count)"); fflush(stdout)
         player.note("queue select probe restored likedClean=\(likedClean)")
-        // done.txt 随 finalizer 走: 从本 probe 移交到 73 (dfef762), 本
-        // probe 止步于它的 marker。
         TestHarness.writeMarker(mode: "smoke", name: "72-select-restored")
     }
 
-    /// 73's double-tap-cover like probe: the tail window that owns the
-    /// single finalizer. Waits for 72's restored marker (the two-gate
-    /// handoff — the +3s dispatch fires while 72 still holds its ack),
-    /// seeds the 3-row real-cid stream-free queue, strips seed-row like
-    /// residue and shows row 0 on the playing-track base screen through
-    /// harnessRestoreQueue (track + resetTimeline — play's synchronous
-    /// side, no stream mount, no play call), freezing 73-dtap on the
-    /// hollow thumb chip. After the ack the like rides doubleTapLike —
-    /// the exact funnel the artwork's SpatialTapGesture calls — and the
-    /// filled yellow chip freezes 73-dtap-liked as the only-add proof.
-    /// Teardown unlikes the tapped row, re-adds the stripped residue rows
-    /// and restores the queue, so the liked set returns to its pre-probe
-    /// shape.
-    private func runDoubleTapProbe() async {
-        print("HARNESS doubleTapProbe probe: waiting for 72 restored"); fflush(stdout)
+    private func runM3UProbe() async {
+        print("HARNESS m3uProbe probe: waiting for 72 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForMarker("72-select-restored", retries: 7200) { cont.resume() }
-        }
-        let preRows = player.queue
-        let preIndex = player.queueIndex
-        let preTrack = player.track
-        player.harnessSeedLikedQueue()
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let seedBvids = player.queue.map(\.bvid)
-        guard seedBvids.count >= 3 else {
-            // Same parking contract as 72: restore and stop at this
-            // probe's own restored marker — no finalizer, so a parked
-            // chain fails loudly at the runner's window watchdog instead
-            // of laundering green.
-            player.note("double tap probe seed short=\(seedBvids.count)")
-            print("HARNESS doubleTapProbe probe: seed short=\(seedBvids.count), parking chain"); fflush(stdout)
-            player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-            TestHarness.writeMarker(mode: "smoke", name: "73-dtap-restored")
-            return
-        }
-        // Residue defense (跨 launch 残留铁律): the like store persists
-        // across launches and 66/72 drive the same BVlike* rows, so strip
-        // any seed-row residue first — the like direction and the
-        // guard-!isLiked then stay deterministic. Teardown adds the
-        // stripped rows back, so a healthy (residue-free) chain is a
-        // no-op loop either way.
-        for bvid in seedBvids where LocalLikeStore.isLiked(bvid) {
-            player.toggleLike(bvid: bvid)
-        }
-        let oldLiked = Set(LocalLikeStore.liked())
-        // The display leg mirrors play's synchronous side (track +
-        // resetTimeline, no stream mount — the 22-era contract): the base
-        // screen's thumb chip must start hollow, so row 0 shows after the
-        // strip, not before.
-        player.harnessRestoreQueue(storedRows: player.queue, storedIndex: 0, storedTrack: player.queue.first)
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let preLiked = LocalLikeStore.isLiked(seedBvids[0])
-        player.note("double tap probe armed preLiked=\(preLiked) mode=\(player.mode == .audio ? "audio" : "video")")
-        print("HARNESS doubleTapProbe probe: preLiked=\(preLiked), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "73-dtap")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("73-dtap") { cont.resume() }
-        }
-        // The like half: the artwork's SpatialTapGesture routes the
-        // audio-mode double tap here — the exact funnel. guard !isLiked
-        // keeps an already-liked cover quiet (only-add), so the strip
-        // guarantees the tap actually adds.
-        player.doubleTapLike()
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        let addedOnly = Set(LocalLikeStore.liked()) == oldLiked.union([seedBvids[0]])
-            && LocalLikeStore.isLiked(seedBvids[0])
-            && !LocalLikeStore.isLiked(seedBvids[1])
-        player.note("double tap liked onlyAdd=\(addedOnly) count=\(LocalLikeStore.liked().count)")
-        print("HARNESS doubleTapProbe probe: addedOnly=\(addedOnly), writing marker"); fflush(stdout)
-        TestHarness.writeMarker(mode: "smoke", name: "73-dtap-liked")
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForAck("73-dtap-liked") { cont.resume() }
-        }
-        // Teardown: unlike the tapped row through the same store path
-        // (toggleLike refreshes the likedBvids mirror), re-add the residue
-        // rows stripped at entry and hand the queue back to what 72's
-        // window left.
-        player.toggleLike(bvid: seedBvids[0])
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        for bvid in seedBvids where oldLiked.contains(bvid) {
-            player.toggleLike(bvid: bvid)
-        }
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        let likedClean = Set(LocalLikeStore.liked()) == oldLiked
-        print("HARNESS doubleTapProbe probe: restored rows=\(player.queue.count) expected=\(preRows.count) likedClean=\(likedClean) liked=\(LocalLikeStore.liked().count) expected=\(oldLiked.count)"); fflush(stdout)
-        player.note("double tap probe restored likedClean=\(likedClean)")
-        // done.txt 随 finalizer 走: 单点兜底移交到 74 (dfef762 契约),
-        // 本 probe 止步于自己的 marker——exit(0) 不得在 74 窗口运行中
-        // 抢先开火。
-        TestHarness.writeMarker(mode: "smoke", name: "73-dtap-restored")
-    }
-
-    /// 74-m3u: m3u 歌单互通导出的净零探测——等 73 的 restored marker
-    /// 串行化 (双门契约), 种 3 行真 cid 免挂流队列, LocalPlaylistStore
-    /// 种 2 行探针歌单, 开缓存管理 sheet (歌单备份 section 列出导出行),
-    /// 导出文件字节与纯函数 PlaybackState.playlistM3U 对同 rows 的渲染
-    /// 逐字节比对 (E2E 往返跨 core 纯函数) 冻 74-m3u; ack 后 teardown
-    /// 删歌单 + 队列还原冻 74-m3u-restored; finishSmoke 单点兜底从 73
-    /// 移交到本 probe 的自身完成路径 (dfef762 契约)。
-    private func runM3UProbe() async {
-        print("HARNESS m3uProbe probe: waiting for 73 restored"); fflush(stdout)
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            TestHarness.waitForMarker("73-dtap-restored", retries: 7200) { cont.resume() }
         }
         let preRows = player.queue
         let preIndex = player.queueIndex
@@ -2432,7 +2308,7 @@ extension MusicHomeView {
             TestHarness.waitForAck("74-m3u") { cont.resume() }
         }
         // Teardown: drop the probe playlist and the sheet, hand the
-        // queue back to what 73's window left.
+        // queue back to what 72's window left.
         player.isCacheManagerPresented = false
         try? await Task.sleep(nanoseconds: 500_000_000)
         LocalPlaylistStore.delete("probe m3u")
