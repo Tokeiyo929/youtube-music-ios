@@ -106,35 +106,54 @@ struct PlaybackBuffer: Equatable {
     }
 }
 
-/// PlayMusicView lets the title and controls take their intrinsic height.
-/// The artwork fits the remaining proposal, including on short displays.
+/// PlayMusicViewController.swift (UIKit target, e3f217f). Convert its
+/// screen coordinates to offsets in the safe area of the player column.
 struct PlayMusicLayout {
-    static let foldedHeight: CGFloat = 77
+    static let foldedHeight: CGFloat = 74
+    static let foldedArt: CGFloat = 48
     let expanded: Bool
     let landscape: Bool
     let compact: Bool
     let margin: CGFloat
     let coverWidth: CGFloat
     let aspect: CGFloat
+    let headerInset: CGFloat
+    let topInset: CGFloat
 
-    init(size: CGSize, expanded: Bool, video: Bool) {
+    init(size: CGSize, expanded: Bool, video: Bool, safeTop: CGFloat = 0) {
         let width = max(0, size.width)
         self.expanded = expanded
         landscape = expanded && width > size.height && width >= 550
         compact = expanded && (size.height < 680 || landscape)
-        margin = landscape ? 12 : (width < 360 ? 16 : 32)
+        margin = landscape ? 12 : (width < 360 ? 16 : 29)
         aspect = expanded && video ? 16.0 / 9.0 : 1
+        // The 35pt header starts at y=60. Enlarge the hit area to 44pt.
+        headerInset = expanded && !compact ? max(0, 55.5 - safeTop) : 0
         if !expanded {
-            coverWidth = 64
+            coverWidth = Self.foldedArt
+            topInset = 0
         } else if landscape {
             coverWidth = min(360, width * 0.46, width - 320)
+            topInset = 0
         } else {
-            coverWidth = video ? width : min(360, max(0, width - 2 * margin))
+            coverWidth = video ? width : min(372, max(0, width - 2 * margin))
+            topInset = compact ? 10 : max(0, 129 - safeTop - headerInset - 44)
         }
     }
 
-    var topInset: CGFloat { !expanded || landscape ? 0 : (compact ? 10 : 34) }
-    var titleInset: CGFloat { !expanded || landscape ? 0 : (compact ? 6 : 29) }
+    var titleSize: CGFloat { !expanded ? 18 : (compact ? 21 : 30) }
+    var artistSize: CGFloat { compact ? 14 : 16 }
+    var transportHeight: CGFloat { compact ? 58 : 85 }
+
+    // In portrait the square ends at width + 71. The title and artist
+    // centers are at width + 120 and width + 150, then the slider at +194.5.
+    var titleInset: CGFloat { !expanded || landscape ? 0 : (compact ? 6 : 30) }
+    static let sliderHeight: CGFloat = 35
+    static let clockHeight: CGFloat = 24
+    // The label centers are 20pt below the track center in the original.
+    static let clockSpacing: CGFloat = 20 - (sliderHeight + clockHeight) / 2
+    var sliderInset: CGFloat { expanded && !compact ? 16 : 0 }
+    var transportInset: CGFloat { compact ? 2 : 12.5 }
 
     func artwork(in proposal: CGSize) -> CGSize {
         let width = max(0, min(coverWidth, proposal.width, proposal.height * aspect))

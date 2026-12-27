@@ -11,11 +11,11 @@ enum PlayerStyle {
     static let sidePadding: CGFloat = 32
     static let margin: CGFloat = 14
     static let rowHeight: CGFloat = 60
-    static let art: CGFloat = 64
+    static let art: CGFloat = 60
     static let rowGap: CGFloat = 14
-    static let songTitle = Font.system(size: 20, weight: .semibold)
-    static let songSubtitle = Font.system(size: 18)
-    static let heading = Font.title.weight(.heavy)
+    static let songTitle = Font.system(size: 16, weight: .bold)
+    static let songSubtitle = Font.system(size: 16)
+    static let heading = Font.system(size: 26, weight: .heavy)
 
     static func thematicBackground(from sample: ArtworkColor) -> Color {
         Color(red: 0.04 + 0.28 * Double(sample.red) / 255,
@@ -58,7 +58,7 @@ extension View {
     }
 
     func songRow() -> some View {
-        listRowInsets(EdgeInsets(top: 8, leading: PlayerStyle.margin, bottom: 8, trailing: 12))
+        listRowInsets(EdgeInsets(top: 4, leading: PlayerStyle.margin, bottom: 4, trailing: 12))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
     }
@@ -75,6 +75,7 @@ extension View {
 
 struct SongThumbnail: View {
     let url: URL?
+    var size: CGFloat = PlayerStyle.art
 
     var body: some View {
         CachedArtwork(url: url) { image in
@@ -84,8 +85,8 @@ struct SongThumbnail: View {
                 Image(systemName: "music.note").foregroundStyle(.secondary)
             }
         }
-        .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityHidden(true)
     }
 }
@@ -125,23 +126,24 @@ struct CurrentTrackIndicator: View {
     }
 }
 
-/// The native slider renders both states of PlayMusicView. Keep the
-/// existing gesture as the sole seek owner so cancelled drags never play.
+/// PlayMusicViewController uses the system circle symbol for its thumb.
+/// Leave seeking to ScrubSlider so cancelled drags never commit.
 private struct MusicSliderTrack: UIViewRepresentable {
     let value: Double
-    let folded: Bool
 
     func makeUIView(context: Context) -> UISlider {
         let slider = UISlider()
         slider.isUserInteractionEnabled = false
         slider.minimumTrackTintColor = .white
+        slider.tintColor = .white
+        let thumb = UIImage(systemName: "circle.fill")?.withTintColor(.white, renderingMode: .alwaysOriginal)
+        slider.setThumbImage(thumb, for: .normal)
         slider.maximumTrackTintColor = .clear
         slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return slider
     }
 
     func updateUIView(_ slider: UISlider, context: Context) {
-        slider.thumbTintColor = folded ? .clear : .white
         slider.setValue(Float(value), animated: false)
     }
 }
@@ -173,7 +175,7 @@ struct ScrubSlider: View {
     }
 
     var body: some View {
-        VStack(spacing: nativeTrack && !folded ? 6 : 0) {
+        VStack(spacing: nativeTrack && !folded ? PlayMusicLayout.clockSpacing : 0) {
             slider
             HStack {
                 Text(displayClock(PlaybackState.clockText(fraction * model.duration)))
@@ -186,7 +188,7 @@ struct ScrubSlider: View {
                     model.setRemainingClockShown(!remaining)
                 } label: {
                     Text(displayClock(label))
-                        .frame(minWidth: 56, minHeight: showsPlaybackButton ? 44 : 24, alignment: .trailing)
+                        .frame(minWidth: 56, minHeight: showsPlaybackButton ? 44 : PlayMusicLayout.clockHeight, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -194,8 +196,8 @@ struct ScrubSlider: View {
                 .accessibilityValue(label)
                 .accessibilityHint(remaining ? "切换为总时长" : "切换为剩余时间")
             }
-            .font(.system(size: showsPlaybackButton ? 14 : 16, weight: .semibold).monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.92))
+            .font(.system(size: nativeTrack || showsPlaybackButton ? 14 : 16, weight: .semibold).monospacedDigit())
+            .foregroundStyle(nativeTrack ? Color(uiColor: .lightGray) : Color.white.opacity(0.92))
             .overlay {
                 if showsPlaybackButton {
                     PlaybackToggleButton(model: model, size: 44, iconSize: 18, tint: .white)
@@ -221,15 +223,17 @@ struct ScrubSlider: View {
                 Capsule().fill(nativeTrack ? Color(uiColor: .darkGray) : Color.white.opacity(0.18))
                     .frame(height: thickness)
                 Capsule().fill(.white.opacity(0.3)).frame(width: buffered * width, height: thickness)
-                if nativeTrack {
-                    MusicSliderTrack(value: fraction, folded: folded)
+                if nativeTrack && !folded {
+                    MusicSliderTrack(value: fraction)
                         .frame(width: width, height: 32)
                         .allowsHitTesting(false)
                 } else {
                     Capsule().fill(.white).frame(width: fraction * width, height: thickness)
-                    let thumb: CGFloat = showsPlaybackButton ? 12 : (preview == nil ? 24 : 28)
-                    Circle().fill(.white).frame(width: thumb, height: thumb)
-                        .offset(x: max(0, width - thumb) * fraction)
+                    if !folded {
+                        let thumb: CGFloat = showsPlaybackButton ? 12 : (preview == nil ? 24 : 28)
+                        Circle().fill(.white).frame(width: thumb, height: thumb)
+                            .offset(x: max(0, width - thumb) * fraction)
+                    }
                 }
             }
             .frame(width: width, height: geo.size.height, alignment: .leading)
@@ -253,7 +257,7 @@ struct ScrubSlider: View {
             .accessibilityLabel("播放进度")
             .accessibilityValue(PlaybackState.clockText(fraction * model.duration))
         }
-        .frame(height: folded ? 4 : touchHeight)
+        .frame(height: folded ? 2 : touchHeight)
         .clipped()
         .allowsHitTesting(!folded)
         .accessibilityHidden(folded)
@@ -349,9 +353,9 @@ struct PanelTransportBar: View {
         HStack(spacing: 0) {
             Button(action: openPlayer) {
                 HStack(spacing: PlayerStyle.rowGap) {
-                    SongThumbnail(url: player.track.artworkURL)
+                    SongThumbnail(url: player.track.artworkURL, size: PlayMusicLayout.foldedArt)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(player.track.title).font(PlayerStyle.songTitle)
+                        Text(player.track.title).font(.system(size: 18, weight: .bold)).minimumScaleFactor(0.8)
                         Text(player.track.artist).font(PlayerStyle.songSubtitle).foregroundStyle(PlayerStyle.muted)
                     }
                     .lineLimit(1)
@@ -365,7 +369,7 @@ struct PanelTransportBar: View {
                 Image(systemName: "backward.end.fill").frame(width: 44, height: 44)
             }
             .accessibilityLabel("上一首")
-            PlaybackToggleButton(model: player, size: 44, iconSize: 22, tint: .white)
+            PlaybackToggleButton(model: player, size: 44, iconSize: 17, tint: .white)
             Button { player.skipForward() } label: {
                 Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
             }
@@ -373,7 +377,7 @@ struct PanelTransportBar: View {
             .disabled(!player.canSkipForward)
         }
         .buttonStyle(.plain)
-        .font(.system(size: 20))
+        .font(.system(size: 17))
         .foregroundStyle(.white)
         .padding(.horizontal, PlayerStyle.margin)
         .frame(height: PlayMusicLayout.foldedHeight)

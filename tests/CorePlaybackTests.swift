@@ -5942,13 +5942,26 @@ struct CorePlaybackTests {
         func layout(_ width: CGFloat, _ open: Bool, _ drag: CGFloat, sidebar: Bool = false) -> PlayerPageLayout {
             PlayerPageLayout(width: width, height: 800, allowsSidebar: sidebar, panelOpen: open, drag: drag)
         }
-        let folded = PlayMusicLayout(size: CGSize(width: 393, height: 77), expanded: false, video: true)
-        precondition(!folded.landscape && folded.coverWidth == 64 && folded.aspect == 1)
-        let phone = PlayMusicLayout(size: CGSize(width: 393, height: 759), expanded: true, video: false)
-        precondition(phone.artwork(in: CGSize(width: 329, height: 400)) == CGSize(width: 329, height: 329))
-        precondition(phone.artwork(in: CGSize(width: 329, height: 285)) == CGSize(width: 285, height: 285))
-        precondition(phone.artwork(in: .zero) == .zero)
-        precondition(phone.margin == 32 && phone.topInset == 34 && phone.titleInset == 29)
+        let folded = PlayMusicLayout(size: CGSize(width: 393, height: 74), expanded: false, video: true)
+        precondition(PlayMusicLayout.foldedHeight == 74 && !folded.landscape)
+        precondition(folded.coverWidth == 48 && folded.aspect == 1)
+        precondition(folded.titleSize == 18 && folded.artistSize == 16)
+        for safeTop: CGFloat in [20, 47, 59, 62] {
+            let phone = PlayMusicLayout(size: CGSize(width: 393, height: 759), expanded: true,
+                                        video: false, safeTop: safeTop)
+            precondition(phone.artwork(in: CGSize(width: 393, height: 400)) == CGSize(width: 335, height: 335))
+            precondition(phone.artwork(in: CGSize(width: 335, height: 285)) == CGSize(width: 285, height: 285))
+            precondition(phone.artwork(in: .zero) == .zero)
+            precondition(phone.margin == 29 && phone.titleSize == 30 && phone.artistSize == 16)
+            let coverTop = safeTop + phone.headerInset + 44 + phone.topInset
+            let titleTop = coverTop + phone.coverWidth + phone.titleInset
+            let sliderTop = titleTop + 60 + phone.sliderInset
+            let clockTop = sliderTop + PlayMusicLayout.sliderHeight + PlayMusicLayout.clockSpacing
+            let transportTop = clockTop + PlayMusicLayout.clockHeight + phone.transportInset
+            precondition(coverTop == 129 && titleTop + 19 == 393 + 120)
+            precondition(sliderTop + 17.5 == 393 + 194.5 && clockTop + 12 == 393 + 214.5)
+            precondition(transportTop == 393 + 239 && phone.transportHeight == 85)
+        }
         precondition(PlayMusicLayout.clock("0:03") == "00:03")
         precondition(PlayMusicLayout.clock("-9:59") == "-09:59")
         precondition(PlayMusicLayout.clock("12:04") == "12:04")
@@ -5960,7 +5973,7 @@ struct CorePlaybackTests {
             for height: CGFloat in [110, 247, 350, 440] {
                 let slot = CGSize(width: size.width, height: height)
                 let art = audio.artwork(in: slot)
-                precondition(art.width == art.height && art.width > 0 && art.width <= 360 && art.height <= height)
+                precondition(art.width == art.height && art.width > 0 && art.width <= min(size.width, 372) && art.height <= height)
                 let movie = video.artwork(in: slot)
                 precondition(movie.width <= size.width && movie.height <= height + 0.001)
                 precondition(abs(movie.width / movie.height - 16.0 / 9.0) < 0.001)

@@ -13,14 +13,14 @@ struct LibraryView: View {
                         Text("曲库").font(PlayerStyle.heading)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.vertical)
-                        HStack(alignment: .top, spacing: 20) {
+                        HStack(alignment: .top, spacing: 14) {
                             collection("收藏", sleeve: "FavoriteSleeve", detail: "B 站收藏夹",
                                        ids: player.bilibiliFavBvids, sheet: .favorites)
                             collection("点赞", sleeve: "LikedSleeve", detail: "\(player.likedBvids.count) 首歌",
                                        ids: player.likedBvids, sheet: .liked)
                         }
                         .padding(.bottom, 29)
-                        VStack(spacing: 8) {
+                        VStack(spacing: 4) {
                             entry("历史", icon: "clock.arrow.circlepath", detail: "\(player.recentBvids.count) 条播放记录",
                                   sheet: .history, cover: historyCover)
                             entry("统计", icon: "chart.bar", detail: "累计播放 \(ListenStats.totalPlays(player.playCounts)) 次",
@@ -54,7 +54,7 @@ struct LibraryView: View {
             Spacer(minLength: 0)
             RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
             Button { player.selectedTab = .search } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 21))
+                Image(systemName: "magnifyingglass").font(.system(size: 17))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("搜索")
@@ -79,7 +79,7 @@ struct LibraryView: View {
                             Image(sleeve).resizable().scaledToFill()
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
                     .accessibilityHidden(true)
                 Text(title).font(PlayerStyle.songTitle).lineLimit(1)
                 Text(detail).font(.subheadline).foregroundStyle(PlayerStyle.muted).lineLimit(1)
@@ -98,25 +98,25 @@ struct LibraryView: View {
     private func entry(_ title: String, icon: String, detail: String, sheet: PlayerSheet,
                        cover: URL? = nil) -> some View {
         Button { player.presentedSheet = sheet } label: {
-            HStack(spacing: 20) {
+            HStack(spacing: 0) {
                 CachedArtwork(url: cover) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
-                    PlayerStyle.bar.overlay { Image(systemName: icon).font(.title2) }
+                    Image(systemName: icon).resizable().scaledToFit()
                 }
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
                 .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(title).font(PlayerStyle.songTitle)
-                    Text(detail).font(PlayerStyle.songSubtitle).foregroundStyle(Color(uiColor: .lightGray))
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                }
-                Spacer(minLength: 0)
+                Text(title).font(.system(size: 18, weight: .semibold))
+                    .padding(.leading, 29)
+                Spacer(minLength: 8)
+                Text(detail).font(.subheadline).foregroundStyle(Color(uiColor: .lightGray))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.trailing, 10)
                 Image(systemName: "chevron.right").font(.body)
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: 65)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .accessibilityElement(children: .combine)
