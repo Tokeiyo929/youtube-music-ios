@@ -106,37 +106,45 @@ struct PlaybackBuffer: Equatable {
     }
 }
 
-/// YoutubeMusicClone's PlayMusicView has one cover + title layout. Reserve
-/// space for our existing actions before sizing the artwork on short screens.
+/// PlayMusicView lets the title and controls take their intrinsic height.
+/// The artwork fits the remaining proposal, including on short displays.
 struct PlayMusicLayout {
     static let foldedHeight: CGFloat = 77
+    let expanded: Bool
     let landscape: Bool
     let compact: Bool
-    let artwork: CGSize
-    let horizontalInset: CGFloat
-    let topInset: CGFloat
-    let titleInset: CGFloat
-    let titlePadding: CGFloat
+    let margin: CGFloat
+    let coverWidth: CGFloat
+    let aspect: CGFloat
 
     init(size: CGSize, expanded: Bool, video: Bool) {
-        let w = max(0, size.width), h = max(0, size.height)
-        let wide = expanded && w > h && w >= 550
-        landscape = wide
-        compact = expanded && (h < 680 || wide)
-        horizontalInset = !expanded ? (w < 360 ? 16 : 32) : (landscape ? 12 : 0)
-        topInset = !expanded || wide ? 0 : (compact ? 10 : 34)
-        titleInset = !expanded || wide ? 0 : (compact ? 6 : 29)
-        // Include the 44pt hit targets around the 27pt feedback icons.
-        titlePadding = expanded && !wide ? 23 : 0
+        let width = max(0, size.width)
+        self.expanded = expanded
+        landscape = expanded && width > size.height && width >= 550
+        compact = expanded && (size.height < 680 || landscape)
+        margin = landscape ? 12 : (width < 360 ? 16 : 32)
+        aspect = expanded && video ? 16.0 / 9.0 : 1
         if !expanded {
-            artwork = CGSize(width: 64, height: 64)
+            coverWidth = 64
+        } else if landscape {
+            coverWidth = min(360, width * 0.46, width - 320)
         } else {
-            let aspect: CGFloat = video ? 16 / 9 : 1
-            let maxWidth = landscape ? min(w * 0.46, w - 320) : (video ? w : min(360, w - 64))
-            let reserved: CGFloat = landscape ? 52 : (compact ? 292 : 424)
-            let width = max(0, min(maxWidth, (h - reserved) * aspect))
-            artwork = CGSize(width: width, height: width / aspect)
+            coverWidth = video ? width : min(360, max(0, width - 2 * margin))
         }
+    }
+
+    var topInset: CGFloat { !expanded || landscape ? 0 : (compact ? 10 : 34) }
+    var titleInset: CGFloat { !expanded || landscape ? 0 : (compact ? 6 : 29) }
+
+    func artwork(in proposal: CGSize) -> CGSize {
+        let width = max(0, min(coverWidth, proposal.width, proposal.height * aspect))
+        return CGSize(width: width, height: width / aspect)
+    }
+
+    static func clock(_ text: String) -> String {
+        if text.count == 4 { return "0" + text }
+        if text.count == 5 && text.hasPrefix("-") { return "-0" + String(text.dropFirst()) }
+        return text
     }
 }
 

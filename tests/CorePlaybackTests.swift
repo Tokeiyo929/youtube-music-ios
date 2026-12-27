@@ -5943,16 +5943,28 @@ struct CorePlaybackTests {
             PlayerPageLayout(width: width, height: 800, allowsSidebar: sidebar, panelOpen: open, drag: drag)
         }
         let folded = PlayMusicLayout(size: CGSize(width: 393, height: 77), expanded: false, video: true)
-        precondition(!folded.landscape && folded.artwork == CGSize(width: 64, height: 64))
+        precondition(!folded.landscape && folded.coverWidth == 64 && folded.aspect == 1)
         let phone = PlayMusicLayout(size: CGSize(width: 393, height: 759), expanded: true, video: false)
-        precondition(phone.artwork == CGSize(width: 329, height: 329))
-        precondition(phone.topInset == 34 && phone.titleInset == 29)
+        precondition(phone.artwork(in: CGSize(width: 329, height: 400)) == CGSize(width: 329, height: 329))
+        precondition(phone.artwork(in: CGSize(width: 329, height: 285)) == CGSize(width: 285, height: 285))
+        precondition(phone.artwork(in: .zero) == .zero)
+        precondition(phone.margin == 32 && phone.topInset == 34 && phone.titleInset == 29)
+        precondition(PlayMusicLayout.clock("0:03") == "00:03")
+        precondition(PlayMusicLayout.clock("-9:59") == "-09:59")
+        precondition(PlayMusicLayout.clock("12:04") == "12:04")
+        precondition(PlayMusicLayout.clock("1:02:03") == "1:02:03")
         for size in [CGSize(width: 320, height: 548), CGSize(width: 375, height: 647),
                      CGSize(width: 430, height: 840), CGSize(width: 844, height: 350)] {
-            let art = PlayMusicLayout(size: size, expanded: true, video: false).artwork
-            precondition(art.width == art.height && art.width > 0 && art.width <= 360)
-            let movie = PlayMusicLayout(size: size, expanded: true, video: true).artwork
-            precondition(movie.width <= size.width && abs(movie.width / movie.height - 16.0 / 9.0) < 0.001)
+            let audio = PlayMusicLayout(size: size, expanded: true, video: false)
+            let video = PlayMusicLayout(size: size, expanded: true, video: true)
+            for height: CGFloat in [110, 247, 350, 440] {
+                let slot = CGSize(width: size.width, height: height)
+                let art = audio.artwork(in: slot)
+                precondition(art.width == art.height && art.width > 0 && art.width <= 360 && art.height <= height)
+                let movie = video.artwork(in: slot)
+                precondition(movie.width <= size.width && movie.height <= height + 0.001)
+                precondition(abs(movie.width / movie.height - 16.0 / 9.0) < 0.001)
+            }
         }
         // The sheet covers the stationary player. Dimming follows the clamped drag.
         for drag: CGFloat in [-1000, -620, -50, 0, 40, 920] {

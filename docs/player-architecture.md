@@ -40,7 +40,7 @@
 | 参考文件 | 本项目对应实现 |
 | --- | --- |
 | MainView.swift、MusicView.swift | 手机用 TabView 切换曲库和搜索，播放器叠在内容底部，展开时隐藏底栏。曲库复用页眉、顶部渐变与列表布局。 |
-| PlayMusicView.swift | MusicHomeView 的 playMusicView 和 musicImageView 在同一层用 AnyLayout 横竖切换。收起高 77 点，封面从 64 点扩至最大 360 点。PlayMusicLayout 处理小屏、视频和横屏的空间限制。 |
+| PlayMusicView.swift | MusicHomeView 用 AnyLayout 切换同一张封面与标题的排列方向。收起高 77 点，封面 64 点。竖屏按顶栏、封面与标题、进度条、五键主控、弹性留白排列。标准尺寸下歌名为 38 点单行粗体，作者 19 点。先排文字和按钮，再让方形封面在剩余空间内扩至最大 360 点。底部保留原有操作。 |
 | SwiftUISlider.swift | MusicSliderTrack 用 UIViewRepresentable 包装 UISlider。进度绑定 AVPlayer 时钟，拖动预览和松手定位沿用 ScrubSlider。 |
 | HeaderView.swift、RectMusicCellView.swift、WideMusicCellView.swift | 曲库保留五个业务入口。收藏和点赞用 120 点方形封面，缺图时使用内置插画。歌曲行用 64 点封面，标题 20 点，副标题 18 点。 |
 

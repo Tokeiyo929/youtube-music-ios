@@ -168,11 +168,15 @@ struct ScrubSlider: View {
         return model.progress
     }
 
+    private func displayClock(_ text: String) -> String {
+        nativeTrack ? PlayMusicLayout.clock(text) : text
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: nativeTrack && !folded ? 6 : 0) {
             slider
             HStack {
-                Text(PlaybackState.clockText(fraction * model.duration))
+                Text(displayClock(PlaybackState.clockText(fraction * model.duration)))
                     .accessibilityHidden(true)
                 Spacer()
                 let remaining = model.showsRemainingClock
@@ -181,7 +185,7 @@ struct ScrubSlider: View {
                 Button {
                     model.setRemainingClockShown(!remaining)
                 } label: {
-                    Text(label)
+                    Text(displayClock(label))
                         .frame(minWidth: 56, minHeight: showsPlaybackButton ? 44 : 24, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
@@ -296,7 +300,8 @@ struct PlaybackToggleButton: View {
         } label: {
             ZStack {
                 Image(systemName: action.symbol)
-                    .font(.system(size: iconSize, weight: .semibold))
+                    .resizable().scaledToFit()
+                    .frame(width: iconSize, height: iconSize)
                 if model.isBuffering {
                     ProgressView()
                         .tint(tint)
