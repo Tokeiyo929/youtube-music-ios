@@ -34,6 +34,10 @@ enum MusicCloudState {
     ]
     private static let readableFields = fields.union(retired)
 
+    static func isTestRun(_ arguments: [String]) -> Bool {
+        arguments.contains { $0.hasPrefix("-auto") }
+    }
+
     static func cleanUp(defaults: UserDefaults = .standard) {
         for key in retired.union(["music.accountSync", "sync_device_play_counts", "music.confirmedQR", "music.activeUID"])
             where defaults.object(forKey: key) != nil {

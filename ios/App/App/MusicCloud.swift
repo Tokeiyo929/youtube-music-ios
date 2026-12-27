@@ -77,8 +77,12 @@ final class MusicCloud {
     private typealias Object = State.Object
     private typealias Failure = State.Failure
     private static var testing: Bool {
-        let args = ProcessInfo.processInfo.arguments
-        return args.contains("-autoSmoke") || args.contains("-autoTest")
+        // Simulator relaunches can lose their original test arguments.
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return MusicCloudState.isTestRun(ProcessInfo.processInfo.arguments)
+        #endif
     }
 
     private(set) var status = "等待同步"

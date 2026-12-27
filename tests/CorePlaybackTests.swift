@@ -475,6 +475,10 @@ struct CorePlaybackTests {
     }
 
     static func accountStateChecks() throws {
+        precondition(!MusicCloudState.isTestRun(["YouTubeMusic"]))
+        for flag in ["-autoTest", "-autoSmoke", "-autoIpadShot"] {
+            precondition(MusicCloudState.isTestRun(["YouTubeMusic", flag]))
+        }
         let suite = "coretest.account.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
