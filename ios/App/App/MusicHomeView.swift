@@ -97,7 +97,7 @@ struct MusicHomeView: View {
 
     private var browserTabs: some View {
         @Bindable var player = player
-        Group {
+        return Group {
             if usesSidebar {
                 HStack(spacing: 0) {
                     LibraryNavigation(player: player)
