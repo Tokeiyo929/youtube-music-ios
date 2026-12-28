@@ -12,11 +12,12 @@ private extension Binding where Value == Set<String> {
 }
 
 struct HistoryPage: View {
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            LocalHistoryList(dismiss: dismiss)
+        LibraryPageStack(embedded: embedded) {
+            LocalHistoryList(dismiss: dismiss, embedded: embedded)
                 .navigationTitle("播放历史")
                 .navigationBarTitleDisplayMode(.inline)
         }
@@ -27,6 +28,7 @@ struct HistoryPage: View {
 private struct LocalHistoryList: View {
     @Environment(MusicPlayerModel.self) private var player
     let dismiss: DismissAction
+    let embedded: Bool
     @State private var query = ""
     @State private var pageDetail: PagesSheetData?
     @State private var videoLookup = VideoLookup()
@@ -160,7 +162,7 @@ private struct LocalHistoryList: View {
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                if !isSelecting { Button("完成") { dismiss() } }
+                if !embedded && !isSelecting { Button("完成") { dismiss() } }
             }
         }
         #if DEBUG
@@ -258,8 +260,9 @@ private struct LocalHistoryList: View {
 
     private func playVisible(_ tracks: [DemoTrack], shuffle: Bool) {
         guard !tracks.isEmpty else { return }
+        player.revealSelectedTrack()
         Task { await player.playHistoryAll(tracks, shuffle: shuffle) }
-        dismiss()
+        if !embedded { dismiss() }
     }
 
     @ViewBuilder
@@ -281,7 +284,7 @@ private struct LocalHistoryList: View {
                                selection: isSelecting ? checked : nil,
                                removeTitle: "从历史移除", removeIcon: "clock.badge.xmark", play: {
                 if let cid {
-                    await player.playSearchResult(item, knownCID: cid)
+                    await player.playSearchResult(item, knownCID: cid, revealPlayer: true)
                 } else {
                     await videoLookup.resolve(item, using: player, action: .open) { pageDetail = $0 }
                 }
@@ -298,6 +301,7 @@ private struct LocalHistoryList: View {
 }
 
 struct SavedTracksPage: View {
+    var embedded = false
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
     // 294: search + multi-select ride the HistoryPage template — rows
@@ -319,7 +323,7 @@ struct SavedTracksPage: View {
         }
         let tracks = player.libraryIndices(for: matches).map { player.libraryTracks[$0] }.filter(\.hasPlaybackSource)
         let checked = isSelecting ? matches.filter { selection.contains($0) } : []
-        NavigationStack {
+        LibraryPageStack(embedded: embedded) {
             List {
                 ForEach(matches, id: \.self) { bvid in
                     savedRow(bvid, tracks: tracks).songRow()
@@ -406,6 +410,7 @@ struct SavedTracksPage: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     if !isSelecting {
                         Button {
+                            player.revealSelectedTrack()
                             Task { await player.playTracks(tracks, origin: "喜欢的歌曲") }
                         } label: {
                             Label(tracks.count == entries.count ? "播放全部" : "播放已加载曲目", systemImage: "play.circle")
@@ -414,7 +419,7 @@ struct SavedTracksPage: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if !isSelecting { Button("完成") { dismiss() } }
+                    if !embedded && !isSelecting { Button("完成") { dismiss() } }
                 }
             }
             #if DEBUG
@@ -582,6 +587,7 @@ private struct CollectionTrackRow: View {
 /// 曲库中浏览收藏夹，播放器中选择收藏的目标文件夹。
 struct FavFoldersPage: View {
     let title: String
+    var embedded = false
     var onPick: ((BiliFavFolderSummary) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     #if DEBUG
@@ -597,7 +603,7 @@ struct FavFoldersPage: View {
     @State private var attempt = 0
 
     var body: some View {
-        NavigationStack {
+        LibraryPageStack(embedded: embedded) {
             List {
                 switch phase {
                 case .loading:
@@ -634,7 +640,7 @@ struct FavFoldersPage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(onPick == nil ? "完成" : "取消") { dismiss() }
+                    if !embedded { Button(onPick == nil ? "完成" : "取消") { dismiss() } }
                 }
             }
             .task(id: attempt) { await load() }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CacheView: View {
+    var embedded = false
     @Environment(MusicPlayerModel.self) private var player
     @Environment(\.dismiss) private var dismiss
 
@@ -65,7 +66,7 @@ struct CacheView: View {
         let projection = cacheProjection()
         let listPlan = projection.list
         let queueTracks = projection.queue
-        NavigationStack {
+        LibraryPageStack(embedded: embedded) {
             List {
                 // feat 283 缓存用量仪表: YTM Downloads 页的用量面——「已用
                 // X / 上限 Y」文案加比例条。不限档没有可视上限,只读文案不
@@ -145,7 +146,7 @@ struct CacheView: View {
                     cacheWipeMenu(orphanBvids)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    if !embedded { Button("完成") { dismiss() } }
                 }
             }
             .onAppear {
@@ -420,12 +421,14 @@ struct CacheView: View {
     private func cachePlaybackMenu(_ queueTracks: [DemoTrack]) -> some View {
         Menu {
             Button {
+                player.revealSelectedTrack()
                 Task { await player.playCachedAll(queueTracks, shuffle: false) }
             } label: {
                 Label("播放全部", systemImage: "play.circle")
             }
             .disabled(queueTracks.isEmpty)
             Button {
+                player.revealSelectedTrack()
                 Task { await player.playCachedAll(queueTracks, shuffle: true) }
             } label: {
                 Label("随机播放全部", systemImage: "shuffle")

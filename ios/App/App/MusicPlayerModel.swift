@@ -123,6 +123,20 @@ final class MusicPlayerModel {
     /// 搜索页在选中时消费话题词，即使播放器展开前已经停在搜索页。
     var pendingSearchSeed: String?
 
+    /// Only explicit song choices open the player. Stream preparation,
+    /// automatic advances and lock-screen commands never change the browser.
+    func revealSelectedTrack() {
+        switch presentedSheet {
+        case nil: break
+        case .pages, .season, .playlist, .queue, .lyrics:
+            presentedSheet = nil
+        default:
+            // An unrelated modal can have arrived while resolving a video.
+            return
+        }
+        isPlayerPresented = true
+    }
+
     func showTab(_ tab: MusicTab) {
         presentedSheet = nil
         isPlayerPresented = false
@@ -1302,6 +1316,7 @@ final class MusicPlayerModel {
     func playQueueSuggestion(_ song: DemoTrack) async {
         guard profileActive, song.hasPlaybackSource,
               playerRelatedRows?.contains(where: { $0.item.bvid == song.bvid && $0.cid == song.cid }) == true else { return }
+        revealSelectedTrack()
         insertQueueRows([song], next: true, selectInserted: true)
         await play(at: queueIndex)
     }
@@ -1311,6 +1326,7 @@ final class MusicPlayerModel {
         if index == queueIndex {
             toggleCurrentTrack()
         } else {
+            revealSelectedTrack()
             await play(at: index)
         }
     }
@@ -1471,9 +1487,13 @@ final class MusicPlayerModel {
         let sameQueue = origin == queueOrigin && queue.elementsEqual(rows) {
             $0.mediaID == $1.mediaID && $0.continuesVideo == $1.continuesVideo
         }
+        if sameQueue && index == queueIndex {
+            toggleCurrentTrack()
+            return
+        }
+        revealSelectedTrack()
         if sameQueue {
-            if index == queueIndex { toggleCurrentTrack() }
-            else { await play(at: index) }
+            await play(at: index)
         } else {
             await playTracks(rows, startingAt: index, keepCurrentItem: true, origin: origin)
         }
@@ -2416,7 +2436,8 @@ final class MusicPlayerModel {
         try await lookupForPlayback { try await BiliDirectClient.shared.search(keyword: keyword) }
     }
 
-    func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, startAt: Double? = nil) async {
+    func playSearchResult(_ item: BiliSearchItem, knownCID: UInt64? = nil, startAt: Double? = nil,
+                          revealPlayer: Bool = false) async {
         let cid: UInt64
         if let knownCID, knownCID != 0 {
             cid = knownCID
@@ -2431,6 +2452,7 @@ final class MusicPlayerModel {
             if pages.count > 1 {
                 let playlist = PagesSheetData(item: item, pages: pages)
                 let start = pages.firstIndex { $0.cid == recentParts[item.bvid] } ?? 0
+                if revealPlayer { revealSelectedTrack() }
                 await playTracks(playlist.tracks(using: self), startingAt: start,
                                  keepCurrentItem: true, origin: playlist.title, startAt: startAt)
                 return
@@ -2442,6 +2464,7 @@ final class MusicPlayerModel {
             }
             cid = resolved
         }
+        if revealPlayer { revealSelectedTrack() }
         if let existing = queue.firstIndex(where: { $0.bvid == item.bvid && $0.cid == cid }) {
             await play(at: existing, startAt: startAt)
         } else {
@@ -2464,7 +2487,7 @@ final class MusicPlayerModel {
                 showAppendToast("没搜到这首歌")
                 return
             }
-            await playSearchResult(item)
+            await playSearchResult(item, revealPlayer: true)
         } catch {
             note("shazam history play search failed: " + String(describing: error))
             showAppendToast("播放失败，稍后再试")
@@ -5255,21 +5278,18 @@ final class MusicPlayerModel {
         }
     }
 
-    /// Test-only entry for the ninth capture: dismisses the search sheet
-    /// and plays the parked first hit through playSearchResult (the row-tap
-    /// semantics), reporting the playback verdict on stdout so the smoke
-    /// console and CI can correlate it with the 09-rowplay screenshot.
+    /// Use the same resolved-song handoff as the search list. The next
+    /// capture collapses the player and checks the original results.
     func harnessPlaySearchHit() {
         note("search-hit play requested")
         guard let hit = harnessSearchResults?.first else {
             print("HARNESS rowplay: no search results parked"); fflush(stdout)
             return
         }
-        isSearchPresented = false
         Task { [weak self] in
             guard let self else { return }
-            await playSearchResult(hit)
-            print("HARNESS rowplay verdict: playing=\(track.bvid) index=\(queueIndex) duration=\(Int(track.duration))s"); fflush(stdout)
+            await playSearchResult(hit, revealPlayer: true)
+            print("HARNESS rowplay verdict: expanded=\(isPlayerPresented) tab=\(selectedTab) playing=\(track.bvid) index=\(queueIndex) duration=\(Int(track.duration))s"); fflush(stdout)
             note("rowplay \(track.bvid)")
         }
     }
@@ -7088,6 +7108,21 @@ extension MusicPlayerModel {
 
     func runPlaybackRegression() async -> Bool {
         print("AUTOTEST playback regression start")
+        // Selecting a row should leave the originating tab in place. Resolving
+        // a row late must never dismiss a settings sheet the user just opened.
+        let previousTab = selectedTab
+        showTab(.search)
+        presentedSheet = .preferences
+        revealSelectedTrack()
+        guard !isPlayerPresented, presentedSheet?.id == PlayerSheet.preferences.id else { return false }
+        presentedSheet = nil
+        revealSelectedTrack()
+        guard isPlayerPresented, selectedTab == .search else { return false }
+        presentedSheet = .queue
+        revealSelectedTrack()
+        guard isPlayerPresented, presentedSheet == nil, selectedTab == .search else { return false }
+        showTab(previousTab)
+        print("AUTOTEST player presentation passed")
         // The harnessAdvanceLog cap (last 256) runs in startTrack; if prior
         // autotest checks filled it, a mid-walk trim would shift the check-3
         // boundary index and drop post-boundary entries. Resetting here makes

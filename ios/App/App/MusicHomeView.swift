@@ -20,6 +20,8 @@ struct MusicHomeView: View {
     @State var favoriteTarget: FavoriteTarget?
     @State private var isInlineVideoDetached = false
     @State private var searchFocused = false
+    // The native tab bar changes height with orientation and OS version.
+    @State private var tabContentBottom: CGFloat?
 
     private enum PanelDrag {
         case ignored
@@ -58,11 +60,9 @@ struct MusicHomeView: View {
     func closePlayer() { setPlayerExpanded(false) }
 
     private func setPlayerExpanded(_ expanded: Bool) {
-        guard player.isPlayerPresented != expanded else { return }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.7)) {
-            if !expanded && panelIsOpen { player.presentedSheet = nil }
-            player.isPlayerPresented = expanded
-        }
+        guard self.expanded != expanded else { return }
+        if !expanded && panelIsOpen { player.presentedSheet = nil }
+        player.isPlayerPresented = expanded
     }
 
     /// Global coordinates keep the moving surface from chasing its own offset.
@@ -79,12 +79,10 @@ struct MusicHomeView: View {
                 drag = .vertical(expanding ? min(0, delta.height) : max(0, delta.height))
             }
             .onEnded { value in
-                guard case .vertical = panelDrag, player.isPlayerPresented != expanding else { return }
-                let direction: CGFloat = expanding ? -1 : 1
-                let distance = direction * value.translation.height
-                let speed = direction * value.velocity.height
-                guard distance > abs(value.translation.width), speed > -250,
-                      distance >= 60 || (distance >= 16 && speed > 250) else { return }
+                guard case .vertical = panelDrag, expanded != expanding,
+                      PlaybackState.playerSwipeCommits(expanding: expanding,
+                          x: value.translation.width, y: value.translation.height,
+                          velocityY: value.velocity.height) else { return }
                 setPlayerExpanded(expanding)
             }
     }
@@ -97,29 +95,36 @@ struct MusicHomeView: View {
         }
     }
 
-    var body: some View {
+    private var browserTabs: some View {
         @Bindable var player = player
         Group {
             if usesSidebar {
                 HStack(spacing: 0) {
                     LibraryNavigation(player: player)
-                    tabContent(player.selectedTab)
-                        .safeAreaInset(edge: .bottom, spacing: 0) { playerSpace }
-                }
-                .allowsHitTesting(!expanded)
-                .accessibilityHidden(expanded)
-                .overlay(alignment: .bottom) {
-                    playerSurface.padding(.leading, expanded ? 0 : 88)
+                    ZStack {
+                        ForEach(SplitSidebar.items, id: \.tab) { item in
+                            let selected = player.selectedTab == item.tab
+                            tabContent(item.tab)
+                                .opacity(selected ? 1 : 0)
+                                .allowsHitTesting(selected)
+                                .accessibilityHidden(!selected)
+                        }
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { playerSpace }
                 }
             } else {
                 TabView(selection: $player.selectedTab) {
                     ForEach(SplitSidebar.items, id: \.tab) { item in
                         tabContent(item.tab)
-                            .safeAreaInset(edge: .bottom, spacing: 0) { playerSpace }
-                            .allowsHitTesting(!expanded)
-                            .accessibilityHidden(expanded)
-                            .overlay(alignment: .bottom) {
-                                if player.selectedTab == item.tab && showTransport { playerSurface }
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                playerSpace
+                                    .onGeometryChange(for: CGFloat.self) { proxy in
+                                        proxy.frame(in: .global).maxY
+                                    } action: { bottom in
+                                        if player.selectedTab == item.tab && !expanded && showTransport {
+                                            tabContentBottom = bottom
+                                        }
+                                    }
                             }
                             .toolbar(expanded || !showTransport ? .hidden : .visible, for: .tabBar)
                             .toolbarBackground(PlayerStyle.bar, for: .tabBar)
@@ -133,6 +138,42 @@ struct MusicHomeView: View {
                 .background(PlayerStyle.bar)
             }
         }
+    }
+
+    // Like MainTabBarController, keep one player above every navigation
+    // stack, including pushed collection pages. Switching tabs never
+    // tears down the player or a pending inline video presentation.
+    private var playerHost: some View {
+        GeometryReader { host in
+            let gap = host.frame(in: .global).maxY - (tabContentBottom ?? 0)
+            let placement = PlayerPlacement(height: host.size.height, measuredGap: gap,
+                compactBar: verticalSizeClass == .compact, sidebar: usesSidebar,
+                expanded: expanded, drag: playerDragDistance)
+            playerSurface
+                .frame(height: placement.height, alignment: .top)
+                .background(PlayerStyle.bar)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, placement.bottom)
+                .padding(.leading, usesSidebar && !expanded ? 88 : 0)
+                .offset(y: placement.drop)
+                .opacity(showTransport ? 1 : 0)
+                .allowsHitTesting(showTransport)
+                .accessibilityHidden(!showTransport)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.7), value: expanded)
+        }
+    }
+
+    var body: some View {
+        browserTabs
+            .allowsHitTesting(!expanded)
+            .accessibilityHidden(expanded)
+            .overlay { playerHost }
+            .onChange(of: expanded) { _, visible in
+                if visible {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                    to: nil, from: nil, for: nil)
+                }
+            }
         // feat 115 键盘快捷键: 硬件键盘的隐藏代理挂根层——按键在窗口
         // 任何位置生效,与页面无关,零像素零可达性干扰。
         .overlay { KeyboardProxy(player: player) }
@@ -157,7 +198,7 @@ struct MusicHomeView: View {
                 .environment(player)
         }
         .sheet(item: $favoriteTarget) { target in
-            FavFoldersPage(title: "收进指定收藏夹") { folder in
+            FavFoldersPage(title: "收进指定收藏夹", embedded: false) { folder in
                 player.favToBilibili(bvid: target.id, folderID: folder.id, folderTitle: folder.title)
                 #if DEBUG
                 if player.harnessFavTargetFolders != nil {
@@ -241,7 +282,6 @@ struct MusicHomeView: View {
     private var playerSurface: some View {
         GeometryReader { proxy in
             let travel = proxy.size.height + proxy.safeAreaInsets.bottom
-            let offset = panelOffset(height: travel)
             let layout = PlayerPageLayout(width: proxy.size.width, height: travel,
                                           allowsSidebar: usesSidebar && player.isPlayerPresented,
                                           panelOpen: panelIsOpen, drag: queueDragDistance)
@@ -263,15 +303,13 @@ struct MusicHomeView: View {
             }
             .environment(\.colorScheme, .dark)
             .background { trackBackdrop }
-            .offset(y: expanded ? max(0, offset) : min(0, offset))
+            .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: panelIsOpen)
         }
-        .frame(height: expanded ? nil : PlayMusicLayout.foldedHeight)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.7), value: expanded)
     }
 
-    private func panelOffset(height: CGFloat) -> CGFloat {
+    private var playerDragDistance: CGFloat {
         guard !reduceMotion, case .vertical(let distance) = panelDrag else { return 0 }
-        return min(max(distance, -height), height)
+        return distance
     }
 
     private var topBar: some View {
@@ -296,7 +334,8 @@ struct MusicHomeView: View {
         }
         .overlay { modePicker }
         .contentShape(Rectangle())
-        .simultaneousGesture(panelSwipe(expanding: false))
+        .simultaneousGesture(panelSwipe(expanding: false),
+                             including: player.mode == .video ? .all : .subviews)
     }
 
     private var trackInfoSheet: some View {
@@ -669,7 +708,7 @@ struct MusicHomeView: View {
                 .padding(.top, layout.headerInset)
             musicImageView(layout, docked: docked)
                 .padding(.top, expanded ? 0 : 4)
-                .frame(height: expanded ? nil : PlayMusicLayout.foldedHeight - 2)
+                .frame(height: expanded ? nil : max(0, size.height - 2))
                 .layoutPriority(-1)
             if !layout.landscape {
                 musicSlider(layout)
@@ -688,8 +727,14 @@ struct MusicHomeView: View {
         .padding(.horizontal, layout.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
+        .background {
+            if !expanded {
+                Color.clear.contentShape(Rectangle()).onTapGesture(perform: openPlayer)
+            }
+        }
         .contentShape(Rectangle())
-        .simultaneousGesture(panelSwipe(expanding: true), including: expanded ? .subviews : .all)
+        .simultaneousGesture(panelSwipe(expanding: !expanded),
+                             including: expanded && player.mode == .video ? .subviews : .all)
         .task(id: player.isPlayerPresented ? bvid : nil) {
             guard player.isPlayerPresented else { return }
             await player.loadPlayingArchive(bvid: bvid)
@@ -708,14 +753,12 @@ struct MusicHomeView: View {
             }
             .frame(maxWidth: layout.coverWidth, maxHeight: layout.coverWidth / layout.aspect)
             .frame(width: expanded && !layout.landscape ? nil : layout.coverWidth,
-                   height: expanded ? nil : PlayMusicLayout.foldedArt)
+                   height: expanded ? nil : layout.coverWidth)
             .padding(.horizontal, expanded && !audio && !layout.landscape ? -layout.margin : 0)
             .padding(.top, layout.topInset)
             .contentShape(Rectangle())
             .simultaneousGesture(queueSwipe(opening: true),
                                  including: expanded && !docked && audio ? .all : .subviews)
-            .simultaneousGesture(panelSwipe(expanding: false),
-                                 including: expanded && audio ? .all : .subviews)
             VStack(spacing: 0) {
                 titleBlock(layout)
                 if layout.landscape {

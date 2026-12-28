@@ -39,6 +39,7 @@
 
 | 参考文件 | 本项目对应实现 |
 | --- | --- |
+| MainTabBarController.swift、MusicCollectionViewController.swift | 曲库与搜索共用一份播放器。点选可播放的新曲目后展开，原标签栏页面和列表留在下层。加入队列、缓存与自动切歌保持当前页面。 |
 | PlayMusicViewController.swift 的 foldingAnimationQuick、foldingAnimationSlow | 迷你栏高 74 点，封面 48 点，标题 18 点，作者 16 点。 |
 | PlayMusicViewController.swift 的 expandingAnimationQuick、expandingAnimationSlow、playStackView | PlayMusicLayout 把屏幕坐标换算到安全区。标准竖屏的封面从 y=129 开始，左右各留 29 点。标题 30 点，作者 16 点，时间 14 点。五个主控等宽，主控行高 85 点。进度条使用 UISlider 和 circle.fill，保留已有的拖动预览与松手定位。 |
 | MusicHeader.swift、MenuCell.swift、MusicCell.swift | 曲库标题 26 点，菜单图标 24 点，菜单名 18 点。歌曲行封面 60 点，标题与作者均为 16 点。 |
@@ -49,7 +50,7 @@
 
 源码中的首页、探索和点踩不在本应用功能范围内。保留星标收藏、音视频切换、底部操作、播放队列、歌词、全屏和 iPad 分栏。
 
-[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 默认进入曲库。手机底栏与平板侧栏共用曲库和搜索两个入口。点按或上滑迷你播放器打开播放页，从顶部或音频封面下拉回到原页面。顶部切换音视频，点击歌名查看详情。横屏时左侧显示画面，右侧显示播放控制。全屏视频按原比例完整显示，底部保留播放控制和进度条。全屏期间，内嵌画面释放播放器，关闭全屏后恢复。
+[MusicHomeView.swift](../ios/App/App/MusicHomeView.swift) 默认进入曲库。手机底栏与平板侧栏共用曲库和搜索两个入口。五个曲库入口在曲库的 NavigationStack 内逐级打开，独立弹窗（如选择收藏目标）仍使用自己的导航栈。浏览页选歌前先确认分 P，点新歌时展开播放器，点当前曲仍暂停或继续。队列中点选新歌返回主控，收起播放器保留原列表。点按或上滑迷你播放器打开播放页，从顶部或音频封面下拉回到原页面。顶部切换音视频，点击歌名查看详情。横屏时左侧显示画面，右侧显示播放控制。全屏视频按原比例完整显示，底部保留播放控制和进度条。全屏期间，内嵌画面释放播放器，关闭全屏后恢复。
 
 手机从音频封面或底部操作区上滑，队列面板从底部覆盖播放页，封面保持原位。点队列或歌词图标也能直接打开面板。两者共用一个紧凑播放器，下拉顶部或点封面返回主控。列表滚动和进度拖动各自处理，视频画面的纵向滑动继续调节亮度和音量。宽屏 iPad 将同一面板固定在右侧。所有入口只使用一个 [QueueView](../ios/App/App/QueueView.swift)。
 

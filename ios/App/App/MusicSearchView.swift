@@ -104,6 +104,7 @@ struct MusicSearchView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var capture = SearchCapture()
     @State private var showSongMatchHistory = false
+    @State private var selectedPages: PagesSheetData?
 
     private func resetSearchResults(_ term: String = "") {
         results.cancel()
@@ -180,7 +181,7 @@ struct MusicSearchView: View {
                 break
             }
             if session === results, !pages.isEmpty { results.pageLists[item.bvid] = pages }
-            await player.handleVideo(item, pages: pages, fallbackCID: nil, action: action)
+            await player.handleVideo(item, pages: pages, fallbackCID: nil, action: action) { selectedPages = $0 }
         }
     }
 
@@ -240,6 +241,9 @@ struct MusicSearchView: View {
             }
             .musicPageBackground()
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $selectedPages) { sheet in
+                PagesDetailView(sheet: sheet).toolbar(.visible, for: .navigationBar)
+            }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) { HistoryUndoBanner(window: history.termUndo) }
         }
@@ -279,8 +283,14 @@ struct MusicSearchView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { endVideoLookup() }
         }
+        .onChange(of: player.selectedTab) { _, tab in
+            if tab == .search { restoreSearchFaceIfNeeded() }
+            else { searchFocused = false; endVideoLookup() }
+        }
         .onDisappear { searchFocused = false; endVideoLookup() }
-        .onAppear { restoreSearchFaceIfNeeded() }
+        .onAppear {
+            if player.selectedTab == .search { restoreSearchFaceIfNeeded() }
+        }
         #if DEBUG
         .onAppear {
             // feat 156 最佳匹配置顶卡: harness 侧门直注行集+query

@@ -1,5 +1,29 @@
 import SwiftUI
 
+private enum LibraryPage: Hashable {
+    case favorites, liked, history, stats, cache
+}
+
+/// A library destination uses the tab's navigation stack. Standalone sheets
+/// (for example the folder picker) still own their navigation stack.
+struct LibraryPageStack<Content: View>: View {
+    let embedded: Bool
+    let content: Content
+
+    init(embedded: Bool, @ViewBuilder content: () -> Content) {
+        self.embedded = embedded
+        self.content = content()
+    }
+
+    @ViewBuilder var body: some View {
+        if embedded {
+            content.toolbar(.visible, for: .navigationBar)
+        } else {
+            NavigationStack { content }
+        }
+    }
+}
+
 struct LibraryView: View {
     @Environment(MusicPlayerModel.self) private var player
 
@@ -13,19 +37,19 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .top, spacing: 14) {
                             collection("收藏", sleeve: "FavoriteSleeve", detail: "B 站收藏夹",
-                                       ids: player.bilibiliFavBvids, sheet: .favorites)
+                                       ids: player.bilibiliFavBvids, page: .favorites)
                             collection("点赞", sleeve: "LikedSleeve", detail: "\(player.likedBvids.count) 首歌",
-                                       ids: player.likedBvids, sheet: .liked)
+                                       ids: player.likedBvids, page: .liked)
                         }
                         .padding(.bottom, 29)
                         VStack(spacing: 4) {
                             entry("历史", icon: "clock.arrow.circlepath", detail: "\(player.recentBvids.count) 条播放记录",
-                                  sheet: .history, cover: historyCover)
+                                  page: .history, cover: historyCover)
                             entry("统计", icon: "chart.bar", detail: "累计播放 \(ListenStats.totalPlays(player.playCounts)) 次",
-                                  sheet: .stats)
+                                  page: .stats)
                             entry("缓存", icon: "arrow.down.to.line",
                                   detail: "\(player.cachedTracks.count) 首歌 · \(StreamCache.formattedSize(player.cacheBytesUsed))",
-                                  sheet: .cache)
+                                  page: .cache)
                         }
                     }
                     .padding(.horizontal, PlayerStyle.margin)
@@ -39,6 +63,15 @@ struct LibraryView: View {
             .foregroundStyle(.white)
             .buttonStyle(.plain)
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: LibraryPage.self) { page in
+                switch page {
+                case .favorites: FavFoldersPage(title: "收藏", embedded: true)
+                case .liked: SavedTracksPage(embedded: true)
+                case .history: HistoryPage(embedded: true)
+                case .stats: LibraryStatsPage(embedded: true)
+                case .cache: CacheView(embedded: true)
+                }
+            }
         }
     }
 
@@ -61,9 +94,9 @@ struct LibraryView: View {
     }
 
     private func collection(_ title: String, sleeve: String, detail: String, ids: Set<String>,
-                            sheet: PlayerSheet) -> some View {
+                            page: LibraryPage) -> some View {
         let cover = ids.isEmpty ? nil : player.libraryTracks.first { ids.contains($0.bvid) }?.artworkURL
-        return Button { player.presentedSheet = sheet } label: {
+        return NavigationLink(value: page) {
             VStack(alignment: .leading, spacing: 7) {
                 Color.clear.frame(width: 120, height: 120)
                     .overlay {
@@ -89,9 +122,9 @@ struct LibraryView: View {
         return player.historyTrack(bvid: id)?.artworkURL
     }
 
-    private func entry(_ title: String, icon: String, detail: String, sheet: PlayerSheet,
+    private func entry(_ title: String, icon: String, detail: String, page: LibraryPage,
                        cover: URL? = nil) -> some View {
-        Button { player.presentedSheet = sheet } label: {
+        NavigationLink(value: page) {
             MusicEntryLabel(title: title, detail: detail) {
                 CachedArtwork(url: cover) { image in
                     image.resizable().scaledToFill()

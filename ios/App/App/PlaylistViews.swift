@@ -1051,6 +1051,8 @@ struct PlaylistPlaybackActions: View {
     }
 
     private func start(shuffle: Bool) {
+        guard !tracks.isEmpty else { return }
+        player.revealSelectedTrack()
         Task { await player.playTracks(tracks, shuffle: shuffle, keepCurrentItem: true, origin: origin) }
     }
 }

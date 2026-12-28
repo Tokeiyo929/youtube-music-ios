@@ -5942,6 +5942,26 @@ struct CorePlaybackTests {
         func layout(_ width: CGFloat, _ open: Bool, _ drag: CGFloat, sidebar: Bool = false) -> PlayerPageLayout {
             PlayerPageLayout(width: width, height: 800, allowsSidebar: sidebar, panelOpen: open, drag: drag)
         }
+        func placement(_ expanded: Bool, _ drag: CGFloat = 0, gap: CGFloat = 49,
+                       compact: Bool = false, sidebar: Bool = false) -> PlayerPlacement {
+            PlayerPlacement(height: 759, measuredGap: gap, compactBar: compact,
+                            sidebar: sidebar, expanded: expanded, drag: drag)
+        }
+        precondition(placement(false).height == 74 && placement(false).bottom == 49)
+        precondition(placement(false, gap: 64).bottom == 64)
+        precondition(placement(false, gap: 0, compact: true).bottom == 32)
+        precondition(placement(false, gap: 400).bottom == 49)
+        precondition(placement(false, sidebar: true).bottom == 0)
+        precondition(placement(true).height == 759 && placement(true).bottom == 0)
+        precondition(placement(false, -60).height == 104 && placement(false, -900).height < 134)
+        precondition(placement(true, 101).drop == 101 && placement(true, 900).drop == 685)
+        for opening in [false, true] {
+            let sign = opening ? -1.0 : 1.0
+            precondition(PlaybackState.playerSwipeCommits(expanding: opening, x: 0, y: 70 * sign, velocityY: 0))
+            precondition(PlaybackState.playerSwipeCommits(expanding: opening, x: 4, y: 20 * sign, velocityY: 300 * sign))
+            precondition(!PlaybackState.playerSwipeCommits(expanding: opening, x: 90, y: 70 * sign, velocityY: 0))
+            precondition(!PlaybackState.playerSwipeCommits(expanding: opening, x: 0, y: 70 * sign, velocityY: -300 * sign))
+        }
         let folded = PlayMusicLayout(size: CGSize(width: 393, height: 74), expanded: false, video: true)
         precondition(PlayMusicLayout.foldedHeight == 74 && !folded.landscape)
         precondition(folded.coverWidth == 48 && folded.aspect == 1)

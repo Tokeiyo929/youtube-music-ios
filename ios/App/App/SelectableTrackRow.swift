@@ -134,6 +134,7 @@ struct TrackSelectionBar<Extra: View>: View {
             Menu {
                 let chosen = tracks.filter { checked.contains($0.bvid) }
                 Button {
+                    if !chosen.isEmpty { player.revealSelectedTrack() }
                     Task { await player.playTracks(chosen, origin: origin) }
                     onFinish()
                 } label: {

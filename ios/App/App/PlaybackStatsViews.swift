@@ -71,11 +71,12 @@ private struct RecapRow: View {
 }
 
 struct LibraryStatsPage: View {
+    var embedded = false
     @Environment(MusicPlayerModel.self) private var player
 
     var body: some View {
         let report = player.listeningReport
-        NavigationStack {
+        LibraryPageStack(embedded: embedded) {
             ScrollView {
                 LazyVStack(spacing: PlayerStyle.margin) {
                     HStack(spacing: 8) {

@@ -130,7 +130,7 @@ struct PlayMusicLayout {
         // The 35pt header starts at y=60. Enlarge the hit area to 44pt.
         headerInset = expanded && !compact ? max(0, 55.5 - safeTop) : 0
         if !expanded {
-            coverWidth = Self.foldedArt
+            coverWidth = Self.foldedArt + min(20, max(0, size.height - Self.foldedHeight) / 2)
             topInset = 0
         } else if landscape {
             coverWidth = min(360, width * 0.46, width - 320)
@@ -167,6 +167,27 @@ struct PlayMusicLayout {
     }
 }
 
+/// Resolve native tab-bar geometry independently of the active tab. Until a
+/// valid measurement arrives (e.g. during rotation), use the system defaults.
+struct PlayerPlacement {
+    let height: CGFloat
+    let bottom: CGFloat
+    let drop: CGFloat
+
+    init(height available: CGFloat, measuredGap: CGFloat, compactBar: Bool,
+         sidebar: Bool, expanded: Bool, drag: CGFloat) {
+        let room = max(0, available)
+        let tabBar: CGFloat = (24...110).contains(measuredGap) ? measuredGap : (compactBar ? 32 : 49)
+        bottom = expanded || sidebar ? 0 : min(room, tabBar)
+        let folded = PlayMusicLayout.foldedHeight
+        // A long pull should not expose an empty panel below the mini bar.
+        let pull = max(0, -drag)
+        let stretch = 60 * pull / (60 + pull)
+        height = expanded ? room : min(max(0, room - bottom), folded + stretch)
+        drop = expanded ? min(max(0, room - folded), max(0, drag)) : 0
+    }
+}
+
 /// A bottom sheet covers the stationary player. Wide windows keep a fixed side panel.
 struct PlayerPageLayout {
     let docked: Bool
@@ -183,6 +204,14 @@ struct PlayerPageLayout {
 }
 
 struct PlaybackState {
+    static func playerSwipeCommits(expanding: Bool, x: Double, y: Double, velocityY: Double) -> Bool {
+        let direction = expanding ? -1.0 : 1.0
+        let distance = direction * y
+        let speed = direction * velocityY
+        guard distance > abs(x), speed > -250 else { return false }
+        return distance >= 60 || (distance >= 16 && speed > 250)
+    }
+
     /// A quick flick can commit a short drag. A reversal cancels even a long pull.
     static func queueSwipeCommits(opening: Bool, x: Double, y: Double, velocityY: Double) -> Bool {
         let direction = opening ? -1.0 : 1.0

@@ -74,7 +74,9 @@ final class VideoLookup {
 
     func resolve(_ item: BiliSearchItem, using player: MusicPlayerModel, action: VideoAction,
                  fallbackCID: UInt64? = nil, showPages: ((PagesSheetData) -> Void)? = nil) async {
+        let tab = player.selectedTab
         guard let pages = await pages(for: item.bvid, using: player, action: action) else { return }
+        if case .open = action, player.selectedTab != tab { return }
         await player.handleVideo(item, pages: pages, fallbackCID: fallbackCID, action: action, showPages: showPages)
     }
 }
@@ -138,10 +140,12 @@ extension MusicPlayerModel {
             switch action {
             case .open:
                 if let page = link?.page, let index = pages.firstIndex(where: { $0.page == page }) {
+                    revealSelectedTrack()
                     await playTracks(sheet.tracks(using: self), startingAt: index,
                                     keepCurrentItem: true, origin: sheet.title, startAt: link?.startAt)
                 } else if link == nil, let last = recentParts[item.bvid],
                           let index = pages.firstIndex(where: { $0.cid == last }) {
+                    revealSelectedTrack()
                     await playTracks(sheet.tracks(using: self), startingAt: index,
                                      keepCurrentItem: true, origin: sheet.title)
                 } else if let showPages {
@@ -180,7 +184,7 @@ extension MusicPlayerModel {
                     toggleCurrentTrack()
                 }
             } else {
-                await playSearchResult(item, knownCID: cid, startAt: link?.startAt)
+                await playSearchResult(item, knownCID: cid, startAt: link?.startAt, revealPlayer: true)
             }
         case .enqueue(let next):
             queueSearchResult(item, cid: cid, page: page, next: next)

@@ -652,6 +652,7 @@ struct QueueRow: View {
                 Task { await player.playQueueRow(queueID) }
             } else if case let .collection(onTap) = interaction {
                 onTap()
+                if !isCurrent { player.revealSelectedTrack() }
                 Task { await player.playLibraryTrack(item) }
             }
         } label: {
