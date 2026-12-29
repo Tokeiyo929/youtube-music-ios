@@ -28,6 +28,7 @@ struct CorePlaybackTests {
         biliFavChecks()
         favFolderPickerChecks()
         try await favoriteRequestChecks()
+        try await likeSyncChecks()
         favFolderToastChecks()
         favOutcomeChecks()
         gaiaChallengeChecks()
@@ -1254,6 +1255,84 @@ struct CorePlaybackTests {
         precondition(bareParams.contains("media_id=654321"), "the bare leg keeps the fid")
         precondition(!bareParams.contains("dm_") && !bareParams.contains("x-bili-") && !bareParams.contains("web_location"),
                      "the bare leg strips the whole fingerprint family")
+    }
+
+    @MainActor
+    static func likeSyncChecks() async throws {
+        let suite = "coretest.likes.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FavoriteRequestFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = BiliDirectClient(session: session)
+        let recent = "BV1GJ411x7h7", older = "BV1d6Et6WE8E", removed = "BV1xx411c7mD"
+        for invalid in [#"{"code":-101,"data":0}"#, #"{"code":0,"data":2}"#,
+                        #"{"code":0,"data":null}"#, "<html>error</html>"] {
+            precondition(BiliLiked.status(Data(invalid.utf8)) == nil)
+            precondition(BiliLiked.recent(Data(invalid.utf8)) == nil)
+        }
+        precondition(BiliLiked.recent(Data(#"{"code":53013,"data":{"list":[]}}"#.utf8)) == nil)
+        precondition(BiliLiked.recent(Data(#"{"code":0,"data":{"list":null}}"#.utf8))?.isEmpty == true)
+        BiliSessdataKey.save("likes", defaults: defaults)
+        BiliJctKey.save("fixture", defaults: defaults)
+        let sync = LikeSync(client: client, defaults: defaults, enabled: true)
+        defer { sync.cancel() }
+        var rows = [BiliLiked.Row]()
+        var issue: String?
+        sync.onChange = { if !$0.isEmpty { rows = $0 } }
+        sync.onIssue = { issue = $0 }
+        LocalLikeStore.add([(removed, "old")], defaults: defaults)
+        await sync.refresh(known: [older, older, removed])
+        await sync.waitForSync()
+        precondition(issue == nil)
+        precondition(rows.count == 1 && rows[0].cid == 38692128183)
+        precondition(rows[0].item.author == "artist" && rows[0].item.durationSeconds == 1300)
+        precondition(rows[0].item.pic?.scheme == "https")
+        precondition(LocalLikeStore.title(for: recent, defaults: defaults) == "song")
+        precondition(LocalLikeStore.liked(defaults: defaults) == Set([recent, older]))
+        precondition(LocalLikeStore.synced(defaults: defaults) == Set([recent, older]))
+
+        // Rapid taps collapse to an unlike. The fixture returns a stale recent
+        // list even after that write. A new refresh must not restore the row.
+        LocalLikeStore.remove([recent], defaults: defaults)
+        sync.enqueue([recent], liked: true)
+        sync.enqueue([recent], liked: false)
+        await sync.waitForSync()
+        await sync.refresh(known: [recent])
+        await sync.waitForSync()
+        precondition(!LocalLikeStore.isLiked(recent, defaults: defaults))
+        precondition(!LocalLikeStore.synced(defaults: defaults).contains(recent))
+
+        // Server refuses the write, then explicitly confirms it is not liked.
+        LocalLikeStore.add([(removed, "song")], defaults: defaults)
+        var rejected = false
+        sync.onWriteFailure = { _ in rejected = true }
+        sync.enqueue([removed], liked: true)
+        await sync.waitForSync()
+        precondition(rejected && !LocalLikeStore.isLiked(removed, defaults: defaults))
+
+        // A model replacement (Neon install) must preserve a pending tap.
+        LocalLikeStore.add([(recent, "song")], defaults: defaults)
+        sync.enqueue([recent], liked: true)
+        sync.cancel()
+        let restored = LikeSync(client: client, defaults: defaults, enabled: true)
+        defer { restored.cancel() }
+        await restored.refresh(known: [])
+        await restored.waitForSync()
+        precondition(LocalLikeStore.synced(defaults: defaults).contains(recent))
+        precondition(defaults.object(forKey: "bilibili.pendingLikes") == nil)
+        precondition(!MusicCloudState.keys.contains("bilibili.pendingLikes"))
+
+        let saved = LocalLikeStore.liked(defaults: defaults)
+        BiliSessdataKey.save("expired", defaults: defaults)
+        restored.onIssue = { issue = $0 }
+        await restored.refresh(known: [removed])
+        precondition(issue != nil && LocalLikeStore.liked(defaults: defaults) == saved)
+        restored.enqueue([recent], liked: false)
+        restored.resetSession()
+        precondition(defaults.object(forKey: "bilibili.pendingLikes") == nil)
     }
 
     static func favoriteRequestChecks() async throws {
@@ -8781,6 +8860,25 @@ private final class FavoriteRequestFixture: URLProtocol {
         case "/x/web-interface/nav":
             precondition(!cookie.contains("SESSDATA=explicit"))
             body = cookie.contains("SESSDATA=expired") ? #"{"code":-101}"# : #"{"code":0,"data":{"isLogin":true,"mid":"42"}}"#
+        case "/x/space/like/video":
+            precondition(url.query == "vmid=42" && request.httpMethod == "GET")
+            precondition(cookie.contains("SESSDATA=likes") && cookie.contains("bili_jct=fixture"))
+            precondition(!request.httpShouldHandleCookies)
+            body = """
+            {"code":0,"data":{"list":[null,{"title":"bad row"},
+            {"bvid":"BV1GJ411x7h7","title":"song","cid":"38692128183","duration":1300,
+             "owner":{"name":"artist"},"pic":"//i0.hdslb.com/cover.jpg"},
+            {"bvid":"BV1GJ411x7h7","title":"duplicate"}]}}
+            """
+        case "/x/web-interface/archive/has/like":
+            precondition(cookie.contains("SESSDATA=likes") && request.httpMethod == "GET")
+            body = url.query == "bvid=BV1d6Et6WE8E" ? #"{"code":0,"data":1}"# : #"{"code":0,"data":0}"#
+        case "/x/web-interface/archive/like":
+            precondition(cookie.contains("SESSDATA=likes") && request.httpMethod == "POST")
+            precondition(cookie.contains("bili_jct=fixture") && !request.httpShouldHandleCookies)
+            precondition(request.value(forHTTPHeaderField: "Origin") == "https://www.bilibili.com")
+            body = request.value(forHTTPHeaderField: "Referer")?.contains("BV1xx411c7mD") == true
+                ? #"{"code":-400}"# : #"{"code":0}"#
         case "/x/v3/fav/folder/created/list-all":
             precondition(url.query?.contains("up_mid=42") == true)
             if cookie.contains("SESSDATA=browse") {

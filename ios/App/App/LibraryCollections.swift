@@ -333,14 +333,11 @@ struct SavedTracksPage: View {
                 if isSelecting { selection.formIntersection(visible) }
             }
             .musicList()
-            .task {
-                // feat 185: 进喜欢的歌曲页时拉一次 B站点赞列表合入本地序
-                // (未登录/风控静默降级,本地列表照常显示)。
-                await player.refreshLikedFromBilibili()
-            }
+            .task { await player.refreshLikedFromBilibili() }
+            .refreshable { await player.refreshLikedFromBilibili() }
             .overlay {
                 if entries.isEmpty {
-                    ContentUnavailableView("还没有点赞的歌曲", systemImage: "heart")
+                    ContentUnavailableView(player.likeSyncIssue ?? "还没有点赞的歌曲", systemImage: "heart")
                 } else if !term.isEmpty && matches.isEmpty {
                     ContentUnavailableView.search(text: term)
                 }

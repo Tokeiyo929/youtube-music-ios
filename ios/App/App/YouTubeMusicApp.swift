@@ -211,6 +211,7 @@ struct YouTubeMusicApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         cloud.sync()
+                        Task { await player.refreshLikedFromBilibili() }
                         // feat 243: 低电量镜像无通知可订, 前台化重读系统
                         // 真态 (macOS-only 符号编译错实证过)。
                         player.refreshLowPowerMode()

@@ -840,6 +840,7 @@ struct BiliQRLoginView: View {
                     case .confirmed:
                         confirmed = true
                         client.invalidateAccountMidCache()
+                        player.didSignInToBilibili()
                         status = "登录成功"
                     case .expired:
                         status = "二维码已失效，重新生成…"

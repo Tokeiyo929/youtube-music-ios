@@ -501,6 +501,9 @@ final class MusicPlayerModel {
         playSeconds = LocalPlayTime.seconds()
         playCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
+        likeSync.onChange = { [weak self] rows in self?.applyBiliLikes(rows) }
+        likeSync.onIssue = { [weak self] message in self?.likeSyncIssue = message }
+        likeSync.onWriteFailure = { [weak self] message in self?.showAppendToast(message) }
         bilibiliFavBvids = LocalBiliFavStore.favoured()
         playlistCovers = LocalPlaylistCoverStore.all()
         LocalPlaylistCoverStore.sweepOrphanFiles(
@@ -615,6 +618,7 @@ final class MusicPlayerModel {
     /// (清 SESSDATA/bili_jct 两键 + 落旗), 账号页凭据行由 refresh() 重读翻面。
     /// 退出后烘焙种子被旗门静默, 重新持有凭据只能走 save 非空路径。
     func signOutBiliCredentials() {
+        likeSync.resetSession()
         let hadAny = BiliCredentialsSignOut.perform()
         for cookie in HTTPCookieStorage.shared.cookies ?? [] {
             let domain = cookie.domain.lowercased()
@@ -2922,6 +2926,16 @@ final class MusicPlayerModel {
     /// early self-calls (lock-screen wiring) legal before the load line.
     private(set) var likedBvids: Set<String> = []
     private let likeSync = LikeSync()
+    private(set) var likeSyncIssue: String?
+
+    private func canChangeLike() -> Bool {
+        guard likeSync.canWrite else {
+            showAppendToast("请先登录 B 站再操作点赞")
+            return false
+        }
+        return true
+    }
+
     /// feat 179 Bilibili-fav echo: bvids this app has pushed into the B站
     /// default favorites folder; the star chip's lit state renders from
     /// this mirror (no read-back endpoint exists, so it can't track the
@@ -2944,6 +2958,7 @@ final class MusicPlayerModel {
     /// track, not just the playing one (YouTube Music's Up Next row menu).
     /// Same store, same Smart Downloads bump as the playing-row button.
     func toggleLike(bvid: String, item: DemoTrack? = nil, title: String? = nil) {
+        guard canChangeLike() else { return }
         let target = item ?? (bvid == track.bvid ? track : libraryTrack(bvid: bvid))
             ?? queue.first { $0.bvid == bvid }
         let liked = LocalLikeStore.toggle(bvid, title: title ?? target?.videoTitle ?? target?.title)
@@ -2982,6 +2997,7 @@ final class MusicPlayerModel {
     /// history-only rows still carry a readable store title when the row
     /// lives in the library.
     private func applyBatchLikePlan(_ plan: [String], rows: [DemoTrack]) {
+        guard canChangeLike() else { return }
         guard !plan.isEmpty else {
             // feat 162 片4: 空计划(全部已藏)也回执——多选收藏按下零
             // 反馈比重复收藏更迷惑。
@@ -3011,6 +3027,7 @@ final class MusicPlayerModel {
     /// toggle 每条一次落盘+一次 note, 与 applyBatchLikePlan 的整批
     /// 卫生语义相悖)。空计划也回执, 与批量点赞空面同判例。
     func unlikeBvids(_ bvids: [String]) {
+        guard canChangeLike() else { return }
         let plan = PlaybackState.batchUnlikePlan(bvids: bvids, liked: likedBvids)
         guard !plan.isEmpty else {
             note("所选曲目都未点赞")
@@ -3042,13 +3059,29 @@ final class MusicPlayerModel {
             queueSnapshot: removedQueueRows)
     }
 
+    func didSignInToBilibili() {
+        likeSync.resetSession()
+        Task { await refreshLikedFromBilibili() }
+    }
+
     func refreshLikedFromBilibili() async {
-        do {
-            guard let updated = try await likeSync.refresh() else { return }
-            likedBvids = updated
-        } catch {
-            if !Task.isCancelled { note("bilibili liked sync unavailable") }
+        guard profileActive else { return }
+        let known = [track.bvid] + recentBvids + libraryTracks.map(\.bvid) + Array(bilibiliFavBvids)
+        await likeSync.refresh(known: known)
+    }
+
+    private func applyBiliLikes(_ rows: [BiliLiked.Row]) {
+        guard profileActive else { return }
+        let tracks = rows.compactMap { row -> DemoTrack? in
+            guard let cid = row.cid, cid > 0, libraryTrack(bvid: row.bvid)?.hasPlaybackSource != true else { return nil }
+            return Self.searchTrack(row.item, cid: cid)
         }
+        if !tracks.isEmpty { rememberTracks(tracks) }
+        let updated = LocalLikeStore.liked()
+        let removed = likedBvids.subtracting(updated)
+        if !removed.isEmpty { smartQueue.removeAll { removed.contains($0.bvid) } }
+        likedBvids = updated
+        syncFeedbackActive()
     }
 
     func favToBilibili(bvid: String) {
@@ -3139,6 +3172,7 @@ final class MusicPlayerModel {
         guard countedSelection != trackSelection else { return }
         countedSelection = trackSelection
         let bvid = track.bvid
+        likeSync.checkPlaying(bvid)
         // Also fetch the part order when only the mini player is mounted.
         if track.continuesVideo == true && pathIsAvailable {
             Task { await loadPlayingArchive(bvid: bvid) }
@@ -4156,7 +4190,7 @@ final class MusicPlayerModel {
     /// 被 dropSynced 摘掉, 推腿成功后同步引擎重记, 不手工补戳。
     @discardableResult
     func undoLikedBatchUnlike() -> Bool {
-        guard let undo = likedBatchUnlikeUndo.snapshot else { return false }
+        guard let undo = likedBatchUnlikeUndo.snapshot, canChangeLike() else { return false }
         LocalLikeStore.add(undo.titles)
         likedBvids = LocalLikeStore.liked()
         let restorable = undo.queueSnapshot.filter {
@@ -4464,6 +4498,7 @@ final class MusicPlayerModel {
                 self.pathIsWiFi = path.usesInterfaceType(.wifi)
                 self.pathIsExpensive = path.isExpensive
                 self.pathIsConstrained = path.isConstrained
+                let reconnected = !self.pathIsAvailable && path.status == .satisfied
                 self.pathIsAvailable = path.status == .satisfied
                 self.startSmartDownloadsIfAllowed()
                 if previouslyAllowedVideo && self.suppressVideoIfNeeded() { self.requestStreams() }
@@ -4471,6 +4506,7 @@ final class MusicPlayerModel {
                     self.remotePlay()
                     self.note("网络恢复, 恢复播放")
                 }
+                if reconnected { await self.refreshLikedFromBilibili() }
             }
         }
         networkMonitor.start(queue: .global(qos: .utility))

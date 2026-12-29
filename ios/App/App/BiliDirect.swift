@@ -985,45 +985,41 @@ struct BiliFavFolderSummary: Identifiable, Equatable {
     }
 }
 
-/// feat 185 B站点赞列表:x/v2/liked/videos 行的宽容解码。行锚 bvid+
-/// title(读侧只需合并序与标题快照,author 顺带),duration/owner 等
-/// 宽容可缺;老形状 data 直挂数组也接(同 BiliFav 的双形状传统)。
-/// 单页解码失败归 nil 由调用方打日志降级,本地态不动。
+/// Space exposes a recent window, not an exhaustive history. A missing
+/// video is not evidence of an unlike. Confirm those with archive/has/like.
 enum BiliLiked {
     struct Row {
-        let bvid: String
-        let title: String
-        let author: String
+        let item: BiliSearchItem
+        let cid: UInt64?
+        var bvid: String { item.bvid }
     }
 
-    private struct Media: Decodable {
-        let bvid: String?
-        let title: String?
-        let owner: Owner?
-        struct Owner: Decodable { let name: String? }
+    static func recent(_ data: Data) -> [Row]? {
+        guard let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              envelope["code"] as? Int == 0,
+              let body = envelope["data"] as? [String: Any] else { return nil }
+        if body["list"] is NSNull { return [] }
+        guard let list = body["list"] as? [Any] else { return nil }
+        var seen = Set<String>()
+        return list.compactMap { raw in
+            guard let video = raw as? [String: Any],
+                  let id = video["bvid"] as? String, BiliIDConverter.aid(from: id) != nil,
+                  let title = video["title"] as? String, !title.isEmpty,
+                  seen.insert(id).inserted else { return nil }
+            let author = (video["owner"] as? [String: Any])?["name"] as? String
+            let item = BiliSearchItem(bvid: id, title: title, author: author ?? "",
+                                      durationSeconds: video["duration"] as? Int ?? 0,
+                                      pic: (video["pic"] as? String).flatMap(BiliSearch.httpsPic), play: 0)
+            let cid = (video["cid"] as? UInt64) ?? (video["cid"] as? String).flatMap { UInt64($0) }
+            return Row(item: item, cid: cid)
+        }
     }
 
-    /// 单页解码:data.list 行数组(现行形状);老形状 data 直挂数组
-    /// 也接。缺 list 且缺数组=形状不认,归 nil。count 缺失归 0
-    /// (调用方按"未知总数只认空页"继续翻)。
-    static func decodePage(_ data: Data) -> (rows: [Row], total: Int)? {
-        func rows(_ medias: [Media]?) -> [Row] {
-            (medias ?? []).compactMap { m -> Row? in
-                guard let bvid = m.bvid, !bvid.isEmpty,
-                      let title = m.title, !title.isEmpty else { return nil }
-                return Row(bvid: bvid, title: title, author: m.owner?.name ?? "")
-            }
-        }
-        struct Body: Decodable { let list: [Media]?; let count: Int? }
-        struct PayloadObj: Decodable { let data: Body? }
-        struct PayloadArr: Decodable { let data: [Media]? }
-        if let payload = try? JSONDecoder().decode(PayloadObj.self, from: data), let body = payload.data {
-            return (rows: rows(body.list), total: body.count ?? 0)
-        }
-        if let payload = try? JSONDecoder().decode(PayloadArr.self, from: data) {
-            return (rows: rows(payload.data), total: 0)
-        }
-        return nil
+    static func status(_ data: Data) -> Bool? {
+        struct Reply: Decodable { let code: Int; let data: Int }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              reply.code == 0, reply.data == 0 || reply.data == 1 else { return nil }
+        return reply.data == 1
     }
 }
 
@@ -1316,57 +1312,47 @@ final class BiliDirectClient {
         cachedAccountMid = nil
     }
 
-    /// feat 185: nav 取账号 mid(点赞列表 vmid 参数与收藏夹列表同源)。
-    /// SESSDATA 缺失先短路 needLogin(未登录零网络腿);code≠0 归
-    /// needLogin——过期凭据与未登录同语义:本地继续,云端不动。
-    /// mid 宽容解码(int8 串形同兼容,与收藏夹 nav 块同形)。
-    func accountMid() async throws -> Int {
-        guard let sessdata = BiliSessdataKey.value() else {
-            throw BiliDirectError.needLogin
+    private func likeRead(_ path: String, referer: String, defaults: UserDefaults) async throws -> Data {
+        guard let sessionID = BiliSessdataKey.value(defaults: defaults) else { throw BiliDirectError.needLogin }
+        let cookie = await authedCookie(sessdata: sessionID, jct: BiliJctKey.value(defaults: defaults) ?? "")
+        try Task.checkCancellation()
+        guard let url = URL(string: "https://api.bilibili.com" + path) else { throw BiliDirectError.badLikedResponse }
+        var r = request(url: url, referer: referer, cookie: cookie)
+        r.httpShouldHandleCookies = false
+        r.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await session.data(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        let code = (try? JSONDecoder().decode(BiliFav.CodeEnvelope.self, from: data))?.code
+        guard sessionID == BiliSessdataKey.value(defaults: defaults) else { throw CancellationError() }
+        if status == 401 || code == -101 { throw BiliDirectError.needLogin }
+        guard status == 200, code == 0, BiliGaia.voucher(in: data) == nil else {
+            throw BiliDirectError.badLikedResponse
         }
-        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
-        let navURL = URL(string: "https://api.bilibili.com/x/web-interface/nav")!
-        let (navData, _) = try await fetch(request(url: navURL, referer: "https://www.bilibili.com/", cookie: cookie))
-        struct NavPayload: Decodable {
-            struct NavData: Decodable {
-                let mid: Int?
-                enum CodingKeys: String, CodingKey { case mid }
-                init(from decoder: Decoder) throws {
-                    let c = try decoder.container(keyedBy: CodingKeys.self)
-                    mid = BiliVideoDetail.flexibleInt(c, .mid)
-                }
-            }
-            let code: Int
-            let data: NavData?
-        }
-        guard let nav = try? JSONDecoder().decode(NavPayload.self, from: navData),
-              nav.code == 0, let mid = nav.data?.mid else {
-            print("LIKED nav mid fail: \(String(data: navData.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.needLogin
-        }
-        cachedAccountMid = mid
-        return mid
+        return data
     }
 
-    /// feat 185 B站点赞列表读侧:x/v2/liked/videos?vmid={mid}&pn=&ps=20。
-    /// 自赞列表必带 SESSDATA(匿名不带 vmid 只能看别人的),免 wbi 老端点。
-    /// 双形状解码同 BiliLiked.decodePage;HTTP 非 200 或形状不认归
-    /// badLikedResponse(风控族文案),raw 载荷只进 stdout。
-    func likedVideos(mid: Int, page: Int) async throws -> (rows: [BiliLiked.Row], total: Int) {
-        guard let sessdata = BiliSessdataKey.value() else {
-            throw BiliDirectError.needLogin
-        }
-        guard let url = URL(string: "https://api.bilibili.com/x/v2/liked/videos?vmid=\(mid)&pn=\(page)&ps=20") else {
-            throw BiliDirectError.badLikedResponse
-        }
-        let cookie = "\(buvidCookie); SESSDATA=\(sessdata)"
-        let (data, response) = try await fetch(request(url: url, referer: "https://space.bilibili.com/", cookie: cookie))
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let pageResult = BiliLiked.decodePage(data) else {
-            print("LIKED videos decode fail: \(String(data: data.prefix(600), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            throw BiliDirectError.badLikedResponse
-        }
-        return pageResult
+    func accountMid(defaults: UserDefaults = .standard) async throws -> Int {
+        let data = try await likeRead("/x/web-interface/nav", referer: "https://www.bilibili.com/", defaults: defaults)
+        guard let account = BiliNavAccount.decode(data), account.isLogin,
+              let mid = account.mid, mid > 0 else { throw BiliDirectError.needLogin }
+        cachedAccountMid = Int(mid)
+        return Int(mid)
+    }
+
+    func likedVideos(defaults: UserDefaults = .standard) async throws -> [BiliLiked.Row] {
+        let mid = try await accountMid(defaults: defaults)
+        let data = try await likeRead("/x/space/like/video?vmid=\(mid)",
+                                      referer: "https://space.bilibili.com/\(mid)/", defaults: defaults)
+        guard let rows = BiliLiked.recent(data) else { throw BiliDirectError.badLikedResponse }
+        return rows
+    }
+
+    func hasLikedVideo(_ bvid: String, defaults: UserDefaults = .standard) async throws -> Bool {
+        guard BiliIDConverter.aid(from: bvid) != nil else { throw BiliDirectError.badBvid }
+        let data = try await likeRead("/x/web-interface/archive/has/like?bvid=\(bvid)",
+                                      referer: "https://www.bilibili.com/video/\(bvid)/", defaults: defaults)
+        guard let liked = BiliLiked.status(data) else { throw BiliDirectError.badLikedResponse }
+        return liked
     }
 
     /// 用当前账号读取收藏，包括不公开的收藏夹。
@@ -2179,32 +2165,26 @@ final class BiliDirectClient {
         return .rejected
     }
 
-    /// 喜欢歌曲↔B站点赞接线：POST x/web-interface/archive/like。与评论
-    /// 点赞同一 mutations 门禁（SESSDATA + bili_jct csrf），但 bvid 直接
-    /// 进表单不用换 aid。拒绝不抛错返回 outcome，同 likeComment 形状
-    /// （-101 未登录 / 其他 code 风控或服务端拒绝 / 无 code 是 gaia 挑战）。
-    /// 调用侧（MusicPlayerModel.pushVideoLike）fire-and-forget：拒单不回退
-    /// 本地喜欢状态。
-    func likeVideo(bvid: String, like: Bool) async throws -> BiliLikeOutcome {
-        guard let sessdata = BiliSessdataKey.value(), let jct = BiliJctKey.value() else {
-            return .notLoggedIn
-        }
+    func likeVideo(bvid: String, like: Bool, defaults: UserDefaults = .standard) async throws -> BiliLikeOutcome {
+        guard let sessdata = BiliSessdataKey.value(defaults: defaults),
+              let jct = BiliJctKey.value(defaults: defaults) else { return .notLoggedIn }
+        guard BiliIDConverter.aid(from: bvid) != nil else { throw BiliDirectError.badBvid }
         let url = URL(string: "https://api.bilibili.com/x/web-interface/archive/like")!
-        var r = request(url: url, referer: "https://www.bilibili.com/",
+        var r = request(url: url, referer: "https://www.bilibili.com/video/\(bvid)/",
                         cookie: await authedCookie(sessdata: sessdata, jct: jct))
+        try Task.checkCancellation()
+        r.httpShouldHandleCookies = false
         r.httpMethod = "POST"
+        r.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
         r.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         r.httpBody = VideoLike.payload(bvid: bvid, isLiked: like, csrf: jct).data(using: .utf8)
-        let (data, _) = try await fetch(r)
-        struct Envelope: Decodable { let code: Int? }
-        guard let code = (try? JSONDecoder().decode(Envelope.self, from: data))?.code else {
-            print("VIDEO-LIKE challenge: \(String(data: data.prefix(300), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-            return .rejected
-        }
-        if code == 0 { return .ok }
-        if code == -101 { return .notLoggedIn }
-        print("VIDEO-LIKE reject code=\(code): \(String(data: data.prefix(200), encoding: .utf8) ?? "non-utf8")"); fflush(stdout)
-        return .rejected
+        let (data, response) = try await session.data(for: r)
+        guard sessdata == BiliSessdataKey.value(defaults: defaults) else { throw CancellationError() }
+        let status = (response as? HTTPURLResponse)?.statusCode
+        let code = (try? JSONDecoder().decode(BiliFav.CodeEnvelope.self, from: data))?.code
+        if status == 401 || code == -101 { return .notLoggedIn }
+        guard status == 200, code == 0, BiliGaia.voucher(in: data) == nil else { return .rejected }
+        return .ok
     }
 
     /// A chosen folder already has a media ID. For quick saves resolve the account's default first.
