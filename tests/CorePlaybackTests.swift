@@ -440,16 +440,11 @@ struct CorePlaybackTests {
         precondition(LocalPlayCounter.counts(defaults: defaults).isEmpty, "the tally is empty right after the wipe")
         precondition(LocalPlayCounter.count(for: "BV1d6Et6WE8E", defaults: defaults) == 0, "a wiped track starts back at zero")
 
-        // Merge rules, each enumerated on its own key group:
-        // a = snapshot-only row comes back verbatim (counts() mirror is empty).
-        // b = both sides, snapshot heavier -> snapshot wins.
-        // c = both sides, fresh post-wipe plays heavier -> fresh wins.
-        // d = fresh-only row survives untouched.
         let merged = ListenStats.undoStatsMerge(
             snapshot: ["BVa1": 3, "BVb2": 4, "BVc3": 1],
             current: ["BVb2": 2, "BVc3": 5, "BVd4": 7])
-        precondition(merged == ["BVa1": 3, "BVb2": 4, "BVc3": 5, "BVd4": 7],
-                     "max over the two monotone sides is their lossless union")
+        precondition(merged == ["BVa1": 3, "BVb2": 6, "BVc3": 6, "BVd4": 7],
+                     "plays after the reset add to the pre-reset snapshot")
         precondition(ListenStats.undoStatsMerge(snapshot: [:], current: merged) == merged,
                      "an empty snapshot degenerates to the fresh tally")
         precondition(ListenStats.undoStatsMerge(snapshot: snapshot, current: [:]) == snapshot,
@@ -457,10 +452,10 @@ struct CorePlaybackTests {
 
         // Prompt + undo message wordings are single-source pinned.
         precondition(PlaybackState.StatsResetPrompt.confirmTitle() == "重置收听统计？", "the title is a fixed question")
-        precondition(PlaybackState.StatsResetPrompt.confirmMessage(count: 3) == "将清零 3 首歌曲的累计播放次数，不可恢复（时段与趋势记录保留）。",
+        precondition(PlaybackState.StatsResetPrompt.confirmMessage(count: 3) == "将清零 3 个视频的播放次数和累计播放时长，播放历史会保留。",
                      "the message names the song count and what survives the wipe")
         precondition(PlaybackState.StatsResetPrompt.actionLabel() == "重置收听统计", "the confirm key matches the menu wording")
-        precondition(PlaybackState.statsResetUndoMessage(count: 12) == "已重置 12 首歌曲的收听统计", "the undo pill names the song count")
+        precondition(PlaybackState.statsResetUndoMessage(count: 12) == "已重置 12 个视频的播放统计", "the undo pill names the song count")
     }
 
     /// feat 347 退出登录确认迁 284 pending 闸三件套 (334 StatsResetPrompt
@@ -497,6 +492,7 @@ struct CorePlaybackTests {
         LocalBiliFavStore.insert(video, defaults: defaults)
         _ = LocalLikeStore.toggle(video, defaults: defaults)
         defaults.set([video: 3], forKey: LocalPlayCounter.storageKey)
+        LocalPlayTime.save([video: 42.75], defaults: defaults)
         defaults.set(["A": [video]], forKey: LocalPlaylistStore.storageKey)
         LocalPlayHistory.record(bvid: video, cid: song.cid, defaults: defaults)
         LocalSearchHistory.save(["query"], defaults: defaults)
@@ -532,6 +528,20 @@ struct CorePlaybackTests {
         precondition(LocalTrackVideoStore.pairs(defaults: defaults) == [[video, "Video"]])
         precondition(LocalSearchHistory.all(defaults: defaults) == ["query"])
         precondition(LocalPlayHistory.partSnapshots(defaults: defaults)[video] == song.cid)
+        precondition(LocalPlayTime.seconds(defaults: defaults) == [video: 42.75])
+        var timed = remote
+        timed[LocalPlayTime.storageKey] = [video: 45.0, "BV2": 0.25]
+        var longer = remote
+        longer[LocalPlayTime.storageKey] = [video: 60.5]
+        let both = try MusicCloudState.merged(local: timed, remote: longer, base: remote)
+        try MusicCloudState.restore(both, defaults: defaults)
+        precondition(LocalPlayTime.seconds(defaults: defaults) == [video: 60.5, "BV2": 0.25])
+        var cleared = remote
+        cleared.removeValue(forKey: LocalPlayTime.storageKey)
+        cleared.removeValue(forKey: LocalPlayCounter.storageKey)
+        let reset = try MusicCloudState.merged(local: cleared, remote: remote, base: remote)
+        try MusicCloudState.restore(reset, defaults: defaults)
+        precondition(LocalPlayTime.seconds(defaults: defaults).isEmpty && LocalPlayCounter.counts(defaults: defaults).isEmpty)
         var server = remote
         server[LocalPlayCounter.storageKey] = [video: 12]
         server[LocalPlaylistStore.storageKey] = ["A": [video], "B": ["BV11113zgENH"]]
@@ -3267,25 +3277,11 @@ struct CorePlaybackTests {
                      "a newline wraps and survives inside the quotes")
         precondition(StatsCSV.field("A\rB") == "\"A\rB\"",
                      "a carriage return wraps too")
-        precondition(StatsCSV.header == "标题,艺人,播放次数,BV号",
-                     "the header is the four-column contract")
-        precondition(StatsCSV.document(rows: []) == StatsCSV.header,
-                     "an empty row set still emits the header")
-        precondition(
-            StatsCSV.document(rows: [StatsCSV.Row(title: "T", artist: "A", plays: 2, bvid: "BV1")]) ==
-                "标题,艺人,播放次数,BV号\nT,A,2,BV1",
-            "one plain row joins all four columns in order")
-        let ordered = StatsCSV.document(rows: [
-            StatsCSV.Row(title: "T1", artist: "", plays: 27, bvid: "BV1"),
-            StatsCSV.Row(title: "T2", artist: "", plays: 0, bvid: "BV2"),
-            StatsCSV.Row(title: "T3", artist: "", plays: 1, bvid: "BV3"),
-        ])
-        precondition(ordered == "标题,艺人,播放次数,BV号\nT1,,27,BV1\nT2,,0,BV2\nT3,,1,BV3",
-                     "rows keep input order and zero/two-digit plays render raw")
-        precondition(
-            StatsCSV.document(rows: [StatsCSV.Row(title: "曲,名", artist: "", plays: 3, bvid: "BVID1")]) ==
-                "标题,艺人,播放次数,BV号\n\"曲,名\",,3,BVID1",
-                "an escaping title quotes itself while bare columns stay unquoted")
+        precondition(StatsCSV.header == "标题,BV号,播放次数,累计播放时长（秒）")
+        precondition(StatsCSV.document(rows: []) == StatsCSV.header)
+        let report = ListeningReport(counts: ["BV1": 2, "BV2": 1],
+                                     seconds: ["BV1": 28.75], titles: ["BV1": "曲,名"])
+        precondition(report.csv == StatsCSV.header + "\n\"曲,名\",BV1,2,28\nBV2,BV2,1,")
     }
 
     /// feat 276 播放历史导出 CSV: HistoryCSV 纯函数面。表头四列契约、
@@ -5046,10 +5042,36 @@ struct CorePlaybackTests {
     /// bvid-ascending ties and honor the cap, totals sum the tally, and the
     /// activity window counts distinct calendar days inside the trailing
     /// window on an injectable UTC calendar.
-    /// 组合层钉测: ListeningReport init 把 19 个统计面从 ListenStats 纯函数
-    /// 组装进一个快照, 串位 bug (title/artist 串位、minutes 漏映射 duration、
-    /// 组合常量写死) 只有组合层能抓。
     static func listeningReportChecks() {
+        var clock = VideoPlayClock()
+        var played = 0.0
+        func sample(_ position: Double, _ time: Double, playing: Bool = true, video: String = "x") {
+            played += clock.sample(bvid: video, position: position, playing: playing, uptime: time)
+        }
+        sample(0, 0)
+        sample(1.5, 1.5)
+        sample(2, 2, playing: false)
+        sample(2, 50) // resume
+        sample(2, 55) // stalled
+        sample(3, 56, playing: false)
+        sample(303, 58) // sought forward
+        sample(304, 59, playing: false)
+        sample(303.9, 63) // other player, slightly different position
+        sample(304.9, 64, playing: false)
+        sample(0, 65) // next part, same BV
+        sample(0.5, 65.5)
+        sample(400, 66) // unexpected discontinuity
+        sample(400.5, 66.5, video: "y")
+        precondition(played == 5.5)
+        let restored = ListenStats.undoStatsMerge(snapshot: ["x": played], current: ["x": 0.75])
+        precondition(restored == ["x": 6.25])
+        let videos = ListeningReport(counts: ["x": 3, "y": 1, "z": 2],
+                                     seconds: ["x": played, "z": 360061.99], titles: ["x": "Video"])
+        precondition(videos.allRows.map(\.bvid) == ["x", "z", "y"])
+        precondition(videos.allRows.map(\.durationText) == ["0:05", "100:01:01", "—"])
+        precondition(videos.allRows.last?.seconds == nil && videos.allRows.last?.title == "y")
+        precondition(ListeningReport(counts: [:], seconds: [:], titles: [:]).allRows.isEmpty)
+
         // 三条收听: x 播 2 次 90s, y 播 1 次 30s, z 播 1 次 0s(零时长不进 minutes)
         let counts = ["x": 2, "y": 1, "z": 1]
         let dayA = Date(timeIntervalSince1970: 1_796_115_600) // 2026-12-01 09:00 UTC
@@ -5068,7 +5090,7 @@ struct CorePlaybackTests {
             "z": track("", "CZ", "zB0000000000EXT", 0.0),
         ]
         let now = Date(timeIntervalSince1970: 1_796_299_200) // 2026-12-03 12:00 UTC
-        let r = ListeningReport(counts: counts, history: history, tracks: tracks, now: now)
+        let r = HistoryProbeReport(counts: counts, history: history, tracks: tracks, now: now)
         precondition(r.total == 4, "组合层 total 应为 4: \(r.total)")
         precondition(r.minutes == 3, "组合层 minutes 应为 210s/60=3: \(r.minutes)")
         precondition(r.activeDays == 3, "7 天窗三条收听都在: \(r.activeDays)")
@@ -5084,25 +5106,12 @@ struct CorePlaybackTests {
                      "firstListen 取 startOfDay: \(String(describing: r.firstListen))")
         precondition(r.lastListen == Date(timeIntervalSince1970: 1_796_256_000),
                      "lastListen 取 startOfDay: \(String(describing: r.lastListen))")
-        precondition(r.allRows.map(\.bvid) == ["x", "y", "z"], "排行序 x>y>z: \(r.allRows.map(\.bvid))")
-        precondition(r.allRows[0].title == "Tx" && r.allRows[0].artist == "AR",
-                     "row0 映射不串位: \(r.allRows[0])")
-        precondition(r.allRows[0].duration == 90 && r.allRows[1].duration == 30,
-                     "duration 逐行落位: \(r.allRows.map(\.duration))")
-        precondition(r.allRows[2].title == "" && r.allRows[2].artist == "CZ",
-                     "空标题原样传递不走 fallback: \(r.allRows[2])")
         // 元组数组不 Equatable, 降级成 "name:count" 拼串逐项对齐
         precondition(r.artists.map { "\($0.name):\($0.count)" } == ["AR:2", "BY:1", "CZ:1"],
                      "艺人榜: \(r.artists)")
         precondition(r.countBuckets == [2, 1, 0, 0], "播放数桶: \(r.countBuckets)")
         precondition(r.uniqueTracks == 3, "去重曲目 3: \(r.uniqueTracks)")
-        precondition(r.csv.hasPrefix("标题,艺人,播放次数,BV号") && r.csv.contains("Tx,AR,2,x")
-                     && r.csv.contains("Ty,BY,1,y"), "CSV 导出面: \(r.csv.prefix(60))")
-        // fallback 钉: track 缺席时标题用 bvid 前 12 位, 艺人空串
-        let fb = ListeningReport.row(("wB0000000000XXXX", 1), track: nil)
-        precondition(fb.title == "wB0000000000" && fb.artist == "", "缺 track fallback: \(fb)")
     }
-
 
     static func listenStatsChecks() {
         let tally = ["a": 1, "b": 3, "c": 3, "d": 1]

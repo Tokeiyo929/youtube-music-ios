@@ -45,7 +45,7 @@ struct LibraryView: View {
                         VStack(spacing: 4) {
                             entry("历史", icon: "clock.arrow.circlepath", detail: "\(player.recentBvids.count) 条播放记录",
                                   page: .history, cover: historyCover)
-                            entry("统计", icon: "chart.bar", detail: "累计播放 \(ListenStats.totalPlays(player.playCounts)) 次",
+                            entry("统计", icon: "chart.bar", detail: "播放次数与时长",
                                   page: .stats)
                             entry("缓存", icon: "arrow.down.to.line",
                                   detail: "\(player.cachedTracks.count) 首歌 · \(StreamCache.formattedSize(player.cacheBytesUsed))",

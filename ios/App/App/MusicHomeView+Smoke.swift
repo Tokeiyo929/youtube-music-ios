@@ -1407,7 +1407,7 @@ extension MusicHomeView {
             history[bvid] = now.addingTimeInterval(Double(index) * -86400).timeIntervalSince1970
         }
         player.harnessSeedRecap(tally: tally, history: history)
-        print("HARNESS recapProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal) minutes=\(player.listenStatsMinutes)"); fflush(stdout)
+        print("HARNESS recapProbe probe: seeded \(tally.count) tracks total=\(player.listenStatsTotal)"); fflush(stdout)
         // Present over the foreground player and freeze the seeded sheet.
         player.presentedSheet = .stats
         try? await Task.sleep(nanoseconds: 2_500_000_000)
@@ -4878,24 +4878,24 @@ extension MusicHomeView {
         )
         try? await Task.sleep(nanoseconds: 1_000_000_000)
 
-        // 拍1: 统计页全貌——hero 三卡 + 艺人榜 (17/4) + 四行异 bvid 曲目榜。
+        let oldSeconds = player.playSeconds
+        player.harnessSetPlaySeconds(["BVstat0": 3822.5, "BVstat1": 302, "BVstat2": 6.75])
         player.presentedSheet = .stats
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        let artists = player.listeningReport.artists
-        player.note("stats total=\(player.listenStatsTotal) artists=\(artists.map { "\($0.name):\($0.count)" }.joined(separator: "|")) top=\(player.listeningReport.allRows.count)")
+        let rows = player.listeningReport.allRows
+        let valid = rows.map(\.count) == [12, 5, 3, 1] && rows.map(\.durationText) == ["1:03:42", "5:02", "0:06", "—"]
+        player.note("stats video rows=\(rows.count) ok=\(valid)")
         TestHarness.writeMarker(mode: "smoke", name: "164-library-stats")
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("164-library-stats") { cont.resume() }
         }
 
-        // 还原: 收 sheet + queue/recap 双向净零; 净零判据走 note (161 的
-        // .off 同位对照族)——还原后艺人/曲目榜应双双清空。
+        player.harnessSetPlaySeconds(oldSeconds)
         player.presentedSheet = nil
         player.harnessRestoreRecap(storedTally: oldTally, storedHistory: oldHistory,
                                    mirrorCounts: oldCounts, mirrorRecent: oldRecent)
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
         try? await Task.sleep(nanoseconds: 500_000_000)
-        player.note("stats probe restored artists=\(player.listeningReport.artists.count) top=\(player.listeningReport.allRows.count)")
         // 双门分离: restore 末尾写 -restored marker (族规=首拍名)。
         // done.txt 终局移交 165: finishSmoke 摘调用随链尾生长迁移。
         TestHarness.writeMarker(mode: "smoke", name: "164-library-stats-restored")
@@ -11028,10 +11028,11 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         // 拍1: 284 闸真提交——begin 挂闸, confirm 摘闸+清零+武装撤销 pill。
         player.beginStatsReset()
+        let secondsBeforeReset = player.playSeconds
         let gateOn = player.pendingStatsReset
         player.confirmStatsReset()
         try? await Task.sleep(nanoseconds: 800_000_000)
-        let cleared = player.listenStatsTotal == 0 && player.playCounts.isEmpty
+        let cleared = player.playCounts.isEmpty && player.playSeconds.isEmpty && LocalPlayTime.seconds().isEmpty
         let offer = player.statsResetUndoOffer()
         player.note("stats reset cleared total=" + String(player.listenStatsTotal)
             + " keys=" + String(player.playCounts.count)
@@ -11049,8 +11050,9 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("334-stats-reset") { cont.resume() }
         }
-        // 拍2: 合并复原面——快照逐键取大补回, 镜像走 store 真源。
+        // 验证撤销恢复播放次数和时长。
         let mergedOK = undone && afterUndoTotal == 21 && afterUndoKeys == 3 && offerGone
+            && player.playSeconds == secondsBeforeReset && LocalPlayTime.seconds() == secondsBeforeReset
         player.note("stats reset undone ok=" + String(undone)
             + " total=" + String(afterUndoTotal) + " keys=" + String(afterUndoKeys)
             + " offerGone=" + String(offerGone)

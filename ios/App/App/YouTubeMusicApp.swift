@@ -224,6 +224,7 @@ struct YouTubeMusicApp: App {
 
                     }
                     if phase == .background {
+                        player.checkpointPlayTime()
                         cloud.sync(force: false)
                     }
                 }

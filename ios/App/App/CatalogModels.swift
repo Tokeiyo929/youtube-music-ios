@@ -134,16 +134,47 @@ enum LocalPlayCounter {
         return snapshot
     }
 
-    /// feat 334 撤销: 合并后的计数写回 (合并语义见 ListenStats.undoStatsMerge)。
     static func restore(_ merged: [String: Int], defaults: UserDefaults = .standard) {
         defaults.set(merged, forKey: storageKey)
     }
 }
 
-/// Listening stats (YouTube Music Recap spirit): pure aggregations over the
-/// local play tally and history so the settings sheet can surface numbers,
-/// and the core test layer can pin the ranking, the cap and the
-/// activity-window count.
+/// Consecutive samples from the active item at normal playback rate.
+/// Close the interval before a seek, stall, item change or player swap.
+struct VideoPlayClock {
+    private var anchor: (bvid: String, position: Double, uptime: Double)?
+
+    mutating func sample(bvid: String, position: Double, playing: Bool,
+                         uptime: Double = ProcessInfo.processInfo.systemUptime) -> Double {
+        let previous = anchor
+        anchor = nil
+        guard position.isFinite, position >= 0 else { return 0 }
+        if playing { anchor = (bvid, position, uptime) }
+        guard let previous, previous.bvid == bvid else { return 0 }
+        let elapsed = uptime - previous.uptime
+        let advanced = position - previous.position
+        // Ignore discontinuities. Allow for small variations in AVPlayer's clock.
+        guard elapsed > 0, advanced > 0, advanced <= elapsed + 0.25 else { return 0 }
+        return advanced
+    }
+}
+
+enum LocalPlayTime {
+    static let storageKey = "local_play_seconds"
+
+    static func seconds(defaults: UserDefaults = .standard) -> [String: Double] {
+        (defaults.dictionary(forKey: storageKey) ?? [:]).compactMapValues { raw in
+            guard let n = raw as? NSNumber, n.doubleValue.isFinite, n.doubleValue >= 0 else { return nil }
+            return n.doubleValue
+        }
+    }
+
+    static func save(_ totals: [String: Double], defaults: UserDefaults = .standard) {
+        if totals.isEmpty { defaults.removeObject(forKey: storageKey) }
+        else { defaults.set(totals, forKey: storageKey) }
+    }
+}
+
 enum ListenStats {
     /// Most-played tracks, heaviest first; ties break by bvid so the order
     /// is deterministic; capped at `limit`.
@@ -154,6 +185,13 @@ enum ListenStats {
             .map { (bvid: $0.key, count: $0.value) }
     }
 
+    // A reset starts fresh counters. Keep any plays during the undo window.
+    static func undoStatsMerge<T: AdditiveArithmetic>(snapshot: [String: T], current: [String: T]) -> [String: T] {
+        snapshot.merging(current, uniquingKeysWith: +)
+    }
+
+    #if DEBUG
+    // The older simulator probes still exercise these history calculations.
     /// Whole-library plays.
     static func totalPlays(_ tally: [String: Int]) -> Int {
         tally.values.reduce(0, +)
@@ -212,18 +250,6 @@ enum ListenStats {
             else { bins[3] += 1 }
         }
         return bins
-    }
-
-    /// feat 334 重置收听统计的撤销合并: 快照行与清零后新增行逐键取大——
-    /// 5 秒撤销窗内曲终 handleTrackEnd 不看闸仍可能 increment, 撤销丢哪
-    /// 边都是真数据 (快照侧=清零前计数, current 侧=清零后新播); 双侧只
-    /// 增不衰, max 即两侧并集的无损合并。空快照退化回 current。
-    static func undoStatsMerge(snapshot: [String: Int], current: [String: Int]) -> [String: Int] {
-        var merged = current
-        for (bvid, count) in snapshot {
-            merged[bvid] = Swift.max(merged[bvid] ?? 0, count)
-        }
-        return merged
     }
 
     /// feat 227 收听时段热力图: 24 格直方图, 每格数一条 history 条目落进
@@ -448,6 +474,7 @@ enum ListenStats {
         }
         return longest
     }
+    #endif
 }
 
 /// Local like set: YouTube Music's thumb toggles on and stays liked across
@@ -3241,20 +3268,8 @@ struct LyricsSearch {
     }
 }
 
-/// feat 226 统计 CSV 导出: RFC4180 序列化器 (field 转义 + document 表头
-/// 拼装)。真源链与统计页逐行同构——listenStatsAllRows 的 (题名/艺人/
-/// 次数/bvid) 四元组即 CSV 行, 行序沿用 topTracks 计数降序, 此处不重排。
-/// 含逗号/引号/回车/换行的字段引号包裹且内部引号翻倍; 表头恒在, 空行集
-/// 仍是合法 CSV (只有表头一行)。
 enum StatsCSV {
-    struct Row: Hashable {
-        let title: String
-        let artist: String
-        let plays: Int
-        let bvid: String
-    }
-
-    static let header = "标题,艺人,播放次数,BV号"
+    static let header = "标题,BV号,播放次数,累计播放时长（秒）"
 
     /// 单字段转义: plain 原样直出; 特殊字段 (逗号/引号/回车/换行) 引号
     /// 包裹并把内部引号翻倍。CJK 无需转义, 原样保留不 trim。
@@ -3265,14 +3280,12 @@ enum StatsCSV {
         return "\"" + raw.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
-    /// 首行表头 + 余行按入参序 (排序职责在 ListenStats.topTracks)。
-    /// 列序 固定: 标题, 艺人, 播放次数, BV号; plays 数字直出。
-    static func document(rows: [Row]) -> String {
-        let lines = [header] + rows.map { row in
-            [field(row.title), field(row.artist), String(row.plays), field(row.bvid)]
+    static func document(rows: [ListeningReport.Row]) -> String {
+        let lines = rows.map { row in
+            [field(row.title), field(row.bvid), String(row.count), row.seconds.map { String($0) } ?? ""]
                 .joined(separator: ",")
         }
-        return lines.joined(separator: "\n")
+        return ([header] + lines).joined(separator: "\n")
     }
 }
 
@@ -3300,10 +3313,39 @@ enum HistoryCSV {
     }
 }
 
-/// Counts span the device's lifetime. History holds only the latest timestamp per video.
-/// 186bbba 从 ListeningReport.swift 挪进本文件: 住 core 车道白名单, 钉测可锁组合映射不串位。
 struct ListeningReport {
-    typealias Row = (bvid: String, count: Int, title: String, artist: String, duration: Int?)
+    struct Row: Equatable {
+        let bvid: String
+        let title: String
+        let count: Int
+        let seconds: Int?
+
+        var durationText: String {
+            guard let seconds else { return "—" }
+            if seconds >= 3600 {
+                return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            }
+            return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        }
+    }
+
+    let allRows: [Row]
+    var csv: String { StatsCSV.document(rows: allRows) }
+
+    init(counts: [String: Int], seconds: [String: Double], titles: [String: String]) {
+        // Old versions recorded counts only. Missing elapsed time stays unknown.
+        let videos = counts.merging(seconds.mapValues { _ in 0 }) { count, _ in count }
+        allRows = ListenStats.topTracks(videos, limit: videos.count).map { entry in
+            let title = titles[entry.bvid] ?? ""
+            let duration = seconds[entry.bvid].flatMap { Int(exactly: $0.rounded(.down)) }
+            return Row(bvid: entry.bvid, title: title.isEmpty ? entry.bvid : title,
+                       count: entry.count, seconds: duration)
+        }
+    }
+}
+
+#if DEBUG
+struct HistoryProbeReport {
     let total: Int
     let minutes: Int
     let activeDays: Int
@@ -3322,18 +3364,6 @@ struct ListeningReport {
     let uniqueTracks: Int
     let artists: [(name: String, count: Int)]
     let countBuckets: [Int]
-    let allRows: [Row]
-
-    var peakHour: Int? { ListenStats.peakHour(hourBins) }
-    var peakWeekday: Int? { ListenStats.peakWeekday(weekdayBins) }
-    var peakMonth: Int? { ListenStats.peakMonth(monthBins) }
-    var dailyAverage: Int { ListenStats.dailyAverage(total: total, days: listeningDays ?? 0) }
-    var csv: String {
-        StatsCSV.document(rows: allRows.map {
-            StatsCSV.Row(title: $0.title, artist: $0.artist, plays: $0.count, bvid: $0.bvid)
-        })
-    }
-
     init(counts: [String: Int], history: [String: Double], tracks: [String: DemoTrack], now: Date) {
         total = ListenStats.totalPlays(counts)
         minutes = ListenStats.totalMinutes(counts, durations: tracks.mapValues(\.duration))
@@ -3353,17 +3383,11 @@ struct ListeningReport {
         uniqueTracks = ListenStats.uniqueTracks(counts)
         artists = ListenStats.topArtists(counts, artists: tracks.mapValues(\.artist))
         countBuckets = ListenStats.countBuckets(counts)
-        allRows = ListenStats.topTracks(counts, limit: counts.count).map {
-            Self.row($0, track: tracks[$0.bvid])
-        }
     }
 
-    static func row(_ entry: (bvid: String, count: Int), track: DemoTrack?) -> Row {
-        let duration = track.flatMap { Int(exactly: $0.duration.rounded(.down)) }
-        return (entry.bvid, entry.count, track?.title ?? String(entry.bvid.prefix(12)),
-                track?.artist ?? "", duration)
-    }
+    var dailyAverage: Int { ListenStats.dailyAverage(total: total, days: listeningDays ?? 0) }
 }
+#endif
 
 /// feat 167 触感反馈开关 (settings Toggle 持久化)。默认开——feat 122 的
 /// 触觉动作本体已在, 这里只加控制面; Haptics 静态门与模型态读同一存储,

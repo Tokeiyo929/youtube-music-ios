@@ -179,6 +179,9 @@ final class MusicCloud {
         }
         // If local edits raced the PUT, reconcile them against what we sent
         // so a deletion during the first upload cannot be resurrected.
+        // Installing a remote edit rebuilds the player. Rebase any unsaved
+        // seconds from the current item before replacing the local snapshot.
+        if !State.equal(local, merged) { player?.checkpointPlayTime() }
         let current = try capture()
         if !State.equal(local, current) {
             let rebased = try State.merged(local: current, remote: merged, base: local)

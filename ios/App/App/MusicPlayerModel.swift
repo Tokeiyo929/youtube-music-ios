@@ -337,6 +337,10 @@ final class MusicPlayerModel {
     var queueIndex: Int { playbackOrder.current }
     var currentQueueRowID: UUID { queueRowIDs[queueIndex] }
     private(set) var playCounts: [String: Int] = [:]
+    private(set) var playSeconds: [String: Double] = [:]
+    @ObservationIgnored private var playClock = VideoPlayClock()
+    @ObservationIgnored private var unsavedPlaySeconds = 0.0
+    private var continuedSelection: UUID?
     var elapsedSeconds: Double { progress * duration }
 
     /// During a seek or source change AVPlayer can still report the old
@@ -494,6 +498,7 @@ final class MusicPlayerModel {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         installLockScreenControls()
         observeAudioSessionInterruptions()
+        playSeconds = LocalPlayTime.seconds()
         playCounts = LocalPlayCounter.counts()
         likedBvids = LocalLikeStore.liked()
         bilibiliFavBvids = LocalBiliFavStore.favoured()
@@ -540,6 +545,7 @@ final class MusicPlayerModel {
                 if self.activePlayer === player {
                     self.updateBuffering()
                     if status == .playing { self.recordAudiblePlay() }
+                    else { self.finishPlayInterval() }
                     self.updateNowPlaying()
                 }
                 self.note("\(label) ctl=\(Self.controlStatusName(status))")
@@ -767,6 +773,7 @@ final class MusicPlayerModel {
         let label = slot == .audio ? "audio" : "video"
         itemWatchers[slot] = nil
         if player === activePlayer {
+            finishPlayInterval()
             player.pause()
             playbackBuffer = PlaybackBuffer()
             playbackClock.stop()
@@ -963,6 +970,7 @@ final class MusicPlayerModel {
     }
 
     private func prepareTrack(_ target: DemoTrack, fadeIn: Bool = false) {
+        finishPlayInterval()
         startStats[mode]?.cancel()
         streamDetail = nil
         cancelVideoSwitch()
@@ -1197,6 +1205,7 @@ final class MusicPlayerModel {
     }
 
     private func pausePlayback(atEnd: Bool = false, resumeOn trigger: PlaybackState.ResumeTrigger? = nil) {
+        finishPlayInterval()
         startStats[mode]?.cancel()
         if isPreparingVideo { startStats[.video]?.cancel() }
         audioPlayer.pause()
@@ -1543,7 +1552,8 @@ final class MusicPlayerModel {
     }
 
     @discardableResult
-    private func startTrack(at index: Int, startAt seconds: Double? = nil, fadeIn: Bool = false) -> Task<Void, Never>? {
+    private func startTrack(at index: Int, startAt seconds: Double? = nil, fadeIn: Bool = false,
+                            continuingVideo: Bool = false) -> Task<Void, Never>? {
         guard profileActive, queue.indices.contains(index) else { return nil }
         #if DEBUG
         harnessAdvanceLog.append("start:\(queue[index].bvid)-\(queue[index].cid)")
@@ -1551,6 +1561,7 @@ final class MusicPlayerModel {
         #endif
         selectQueueIndex(index)
         prepareTrack(queue[index], fadeIn: fadeIn)
+        continuedSelection = continuingVideo ? trackSelection : nil
         rememberTracks([track])
         note("switch \(track.bvid)")
         if let seconds { setPlaybackPosition(seconds) }
@@ -3093,8 +3104,34 @@ final class MusicPlayerModel {
     }
 
 
+    private func samplePlayTime(playing: Bool) {
+        let delta = playClock.sample(bvid: track.bvid, position: activePlayer.currentTime().seconds,
+                                     playing: playing)
+        guard delta > 0 else { return }
+        playSeconds[track.bvid, default: 0] += delta
+        unsavedPlaySeconds += delta
+        if unsavedPlaySeconds >= 30 { savePlayTime() }
+    }
+
+    private func savePlayTime() {
+        guard profileActive, unsavedPlaySeconds > 0 else { return }
+        LocalPlayTime.save(playSeconds)
+        unsavedPlaySeconds = 0
+    }
+
+    private func finishPlayInterval() {
+        samplePlayTime(playing: false)
+        savePlayTime()
+    }
+
+    func checkpointPlayTime() {
+        samplePlayTime(playing: isPlaying && seekRequest == nil && activePlayer.timeControlStatus == .playing)
+        savePlayTime()
+    }
+
     private func recordAudiblePlay() {
-        guard profileActive, isPlaying, activePlayer.currentItem != nil else { return }
+        guard profileActive, isPlaying, seekRequest == nil, activePlayer.currentItem != nil else { return }
+        samplePlayTime(playing: true)
         modeFallback = nil
         if mode == .video { recordSwitchTime() }
         startStats[mode]?.finish(playing: true)
@@ -3106,7 +3143,12 @@ final class MusicPlayerModel {
         if track.continuesVideo == true && pathIsAvailable {
             Task { await loadPlayingArchive(bvid: bvid) }
         }
-        playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
+        // Auto-advancing to another part continues the same video play.
+        if continuedSelection == trackSelection {
+            continuedSelection = nil
+        } else {
+            playCounts[bvid] = LocalPlayCounter.increment(bvid: bvid)
+        }
         let playedAt = Date()
         LocalPlayHistory.record(bvid: bvid, cid: track.cid, at: playedAt, title: track.title, pic: track.artworkURL.absoluteString)
         lastPlayedTable[bvid] = playedAt.timeIntervalSince1970
@@ -3120,6 +3162,7 @@ final class MusicPlayerModel {
     func resumeAfterSync(from previous: MusicPlayerModel) {
         guard previous.track.mediaID == track.mediaID else { return }
         if previous.countedSelection == previous.trackSelection { countedSelection = trackSelection }
+        if previous.continuedSelection == previous.trackSelection { continuedSelection = trackSelection }
         let position = previous.livePlaybackSeconds
         if position > 0 { seek(to: position) }
         if previous.isPlaying { toggleCurrentTrack() }
@@ -3179,7 +3222,7 @@ final class MusicPlayerModel {
            let part = followingPart(), pathIsAvailable || audioCache.contains(part),
            playbackQueue.continueVideo(with: part) {
             queueChanged()
-            startTrack(at: queueIndex, fadeIn: fadeIn)
+            startTrack(at: queueIndex, fadeIn: fadeIn, continuingVideo: true)
             return
         }
         advanceAfterTrack(fadeIn: fadeIn, allowRadio: relatedSeed != nil)
@@ -3470,6 +3513,7 @@ final class MusicPlayerModel {
     }
 
     private func switchMode(to target: PlaybackMode, allowFallback: Bool = false, primed: Bool = false) {
+        finishPlayInterval()
         startStats[mode]?.cancel()
         streamDetail = nil
         let outgoing = activePlayer
@@ -3518,6 +3562,7 @@ final class MusicPlayerModel {
     }
 
     private func setPlaybackPosition(_ seconds: Double) {
+        finishPlayInterval()
         queueEnded = false
         let target = max(seconds, 0)
         // The catalog duration is only an estimate. Keep the original seconds
@@ -4131,13 +4176,6 @@ final class MusicPlayerModel {
 
     // MARK: Listening stats reset confirmation + undo (feat 334)
 
-    /// feat 334 重置收听统计二次确认：挂起待执行的重置 (284 pending 闸同
-    /// 范式，302 同族——清空域换 LocalPlayCounter)。生产唯一入口是统计页
-    /// 工具栏的「重置收听统计」菜单——一键清零全部累计次数，而更轻的单条
-    /// 历史删除各有各的入口——破坏梯度倒挂。撤销窗内曲终 increment 不看闸
-    /// 是真实的 (handleTrackEnd 无条件计数)，所以撤销走 undoStatsMerge
-    /// 逐键取大而非整表覆盖。只清计数 tally: 时段/趋势等图表走播放时间戳
-    /// (播放记录非统计计数, 且历史页自有管理入口)。
     var pendingStatsReset = false
 
     func beginStatsReset() {
@@ -4148,24 +4186,26 @@ final class MusicPlayerModel {
         pendingStatsReset = false
     }
 
-    /// 确认执行：先摘闸再清零 (284 判例: confirm 先摘闸, 弹窗随 isPresented
-    /// 消失, 真清理随后)。清空本体 (LocalPlayCounter.clearAll) 返回快照,
-    /// 非空才挂撤销条——空表清零无内容可撤, pill 不亮 (家族门退化为快照
-    /// 非空)。下一轮同步会上传重置或撤销后的结果。
     func confirmStatsReset() {
         guard pendingStatsReset else { return }
         pendingStatsReset = false
+        checkpointPlayTime()
         let snapshot = LocalPlayCounter.clearAll()
-        playCounts = LocalPlayCounter.counts()
-        guard !snapshot.isEmpty else { return }
+        let times = playSeconds
+        let count = Set(snapshot.keys).union(times.keys).count
+        playCounts = [:]
+        playSeconds = [:]
+        LocalPlayTime.save([:])
+        guard count > 0 else { return }
         statsResetUndo.snapshot = StatsResetUndo(
-            message: PlaybackState.statsResetUndoMessage(count: snapshot.count),
-            snapshot: snapshot)
+            message: PlaybackState.statsResetUndoMessage(count: count),
+            snapshot: snapshot, seconds: times)
     }
 
     struct StatsResetUndo {
         let message: String
         fileprivate let snapshot: [String: Int]
+        fileprivate let seconds: [String: Double]
     }
 
     private let statsResetUndo = UndoWindow<StatsResetUndo>()
@@ -4176,11 +4216,12 @@ final class MusicPlayerModel {
         statsResetUndo.snapshot
     }
 
-    /// 撤销按 undoStatsMerge 逐键取大合并 (见 ListenStats.undoStatsMerge)——
-    /// 窗口内新播的增量保留, 快照行补回清零空缺; 镜像 refresh 走 store 真源。
     @discardableResult
     func undoStatsReset() -> Bool {
         guard let undo = statsResetUndo.snapshot else { return false }
+        checkpointPlayTime()
+        playSeconds = ListenStats.undoStatsMerge(snapshot: undo.seconds, current: playSeconds)
+        LocalPlayTime.save(playSeconds)
         let current = LocalPlayCounter.counts()
         let merged = ListenStats.undoStatsMerge(snapshot: undo.snapshot, current: current)
         LocalPlayCounter.restore(merged)
@@ -5782,13 +5823,11 @@ final class MusicPlayerModel {
         print("HARNESS move queue seed: index=\(queueIndex) count=\(queue.count)"); fflush(stdout)
     }
 
-    /// Test-only seed for 164-library-stats: four rows with distinct
-    /// synthetic bvids (BVstat0-3, same contract as harnessSeedLikedQueue)
-    /// so the stats page's top-tracks ranking has four separate keys — the
-    /// browse seed shares one bvid, which would collapse the ranking to a
-    /// single row. Two artists keep the top-artists aggregation
-    /// meaningful; no play() is ever called in the probe, so the cids need
-    /// no mount leg.
+    func harnessSetPlaySeconds(_ seconds: [String: Double]) {
+        playSeconds = seconds
+    }
+
+    /// Four separate video IDs, including one legacy row without a time.
     func harnessSeedStatsQueue() {
         let base = DemoTrack.bilibiliSample
         let rows = (0..<4).map { i -> DemoTrack in
@@ -6327,16 +6366,16 @@ final class MusicPlayerModel {
         print("HARNESS csv restored"); fflush(stdout)
     }
 
-    /// 226 火种裁决: 行形状「回退题名,,计数,bvid」由种子定死——
+    /// 226 火种裁决: 行形状「回退题名,bvid,计数,秒数」由种子定死——
     /// 「csvplain」查 a1 计数 3 行,「csvesc」查 b2 计数 1 行; 两行独立
     /// 命中互不重叠, 每拍恰一条差分 (排除双留/双出/反向三态)。
     func harnessCSVOutcome(_ fire: String) -> String {
         let text = listeningReport.csv
         switch fire {
         case "csvplain":
-            return text.contains("BV1FT30CSVa1,,3,BV1FT30CSVa1") ? "plain:1" : "plain:0"
+            return text.contains("BV1FT30CSVa1,BV1FT30CSVa1,3,") ? "plain:1" : "plain:0"
         case "csvesc":
-            return text.contains("BV1FT30CSVb2,,1,BV1FT30CSVb2") ? "esc:1" : "esc:0"
+            return text.contains("BV1FT30CSVb2,BV1FT30CSVb2,1,") ? "esc:1" : "esc:0"
         default:
             return "unknown"
         }
@@ -6344,7 +6383,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 227 收听时段热力图 harness 键
     /// harnessHeatmapFire: 烟窗写入的火种,「heathot」/「heatone」由根层
-    /// onChange 消费——对 listeningReport.hourBins 真源判非零格数与计数,写
+    /// onChange 消费——对 historyProbeReport.hourBins 真源判非零格数与计数,写
     /// Out=hh:格:枚 (hh:1:2 / hh:1:1;hh:0:0 / hh:1:1(拍1 单枚)/ hh:2:*
     /// 双格扩散三态全排除)。判值不判具体小时——种子锚当前小时格,判据
     /// 跨小时边界免疫 (fire 与判据间 1.5s 窗撞边界的概率归零)。
@@ -6357,7 +6396,7 @@ final class MusicPlayerModel {
     /// histogram 全库纯净, 「恰一个非零格且计数 N」判据不掺真历史行;
     /// 「heathot」判 a1+b2 同格双枚 (2),「heatone」判摘 b2 后单枚 (1)。
     func harnessHeatmapOutcome(_ fire: String) -> String {
-        let bins = listeningReport.hourBins
+        let bins = historyProbeReport.hourBins
         let liveHours = bins.filter { $0 > 0 }
         let shape = "\(liveHours.count):\(liveHours.reduce(0, +))"
         switch fire {
@@ -6427,7 +6466,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessTrendFire: 烟窗写入的火种,「trendhot」/「trendone」由根层
-    /// onChange 消费——对 listeningReport.dayTrend 与 listeningReport.streakDays
+    /// onChange 消费——对 historyProbeReport.dayTrend 与 historyProbeReport.streakDays
     /// 真源判形状, 写 Out=dd:格:枚:连 (dd:2:2:2 / dd:1:1:1)。判值不判
     /// 具体日期——种子锚今天+昨天, 判据跨午夜边界免疫 (fire 与判据间
     /// 1.5s 窗撞午夜的窗口归零)。消费门挂根层: 统计页面无页可开, 探针
@@ -6440,8 +6479,8 @@ final class MusicPlayerModel {
     /// trend 全库纯净, 「恰两日连听 2」判据不掺真历史行;「trendhot」判
     /// 两日两枚连听 2,「trendone」判摘昨日后单日连听 1。
     func harnessTrendOutcome(_ fire: String) -> String {
-        let liveDays = listeningReport.dayTrend.filter { $0 > 0 }
-        let shape = "\(liveDays.count):\(liveDays.reduce(0, +)):\(listeningReport.streakDays)"
+        let liveDays = historyProbeReport.dayTrend.filter { $0 > 0 }
+        let shape = "\(liveDays.count):\(liveDays.reduce(0, +)):\(historyProbeReport.streakDays)"
         switch fire {
         case "trendhot":
             return shape == "2:2:2" ? "dd:2:2:2" : "dd:" + shape
@@ -6553,7 +6592,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessWeekdayFire: 烟窗写入的火种,「weekdayhot」/「weekdayone」由
-    /// 根层 onChange 消费——对 listeningReport.weekdayBins 真源判形状, 写
+    /// 根层 onChange 消费——对 historyProbeReport.weekdayBins 真源判形状, 写
     /// Out=wd:格:枚 (wd:2:2 / wd:1:1)。判值不判具体星期——种子锚今天+
     /// 昨天, 两枚恒落两个不同星期格, 判据对今天是周几全免疫 (fire 与判
     /// 据间 1.5s 窗撞午夜也只换格不换形状)。消费门挂根层: 统计页面无页
@@ -6566,7 +6605,7 @@ final class MusicPlayerModel {
     /// 全库纯净, 「恰两格各一枚」判据不掺真历史行;「weekdayhot」判两格
     /// 两枚,「weekdayone」判摘昨日后单格单枚。
     func harnessWeekdayOutcome(_ fire: String) -> String {
-        let bins = listeningReport.weekdayBins
+        let bins = historyProbeReport.weekdayBins
         let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
         switch fire {
         case "weekdayhot":
@@ -6579,7 +6618,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessMonthFire: 烟窗写入的火种,「monthhot」/「monthone」由根层
-    /// onChange 消费——对 listeningReport.monthBins 真源判形状, 写 Out=mm:格:枚
+    /// onChange 消费——对 historyProbeReport.monthBins 真源判形状, 写 Out=mm:格:枚
     /// (mm:1:2 / mm:1:1)。判值不判具体月份——种子锚今天+昨天, 同一自然月
     /// 两枚恒聚同格, 判据对今天是几月全免疫 (fire 与判据间 1.5s 窗跨月末
     /// 也只换格不换形状)。消费门挂根层: 统计页面无页可开, 探针不开页也
@@ -6592,7 +6631,7 @@ final class MusicPlayerModel {
     /// 纯净,「恰一格计数 2」判据不掺真历史行;「monthhot」判一格两枚,
     /// 「monthone」判摘昨日后单格单枚。
     func harnessMonthOutcome(_ fire: String) -> String {
-        let bins = listeningReport.monthBins
+        let bins = historyProbeReport.monthBins
         let shape = "\(bins.filter { $0 > 0 }.count):\(bins.reduce(0, +))"
         switch fire {
         case "monthhot":
@@ -6605,7 +6644,7 @@ final class MusicPlayerModel {
     }
 
     /// harnessRecordsFire: 烟窗写入的火种,「recordshot」/「recordone」由根
-    /// 层 onChange 消费——对 listeningReport.busiestDay/BusiestMonth 双真源判
+    /// 层 onChange 消费——对 historyProbeReport.busiestDay/BusiestMonth 双真源判
     /// 形状, 写 Out=rr:日枚:月枚。判值不判具体日期/月份——种子锚今天+昨
     /// 天: 两日并列各枚 1, 峰值取最早日计数仍 1 (d1 免疫谁胜出); 同月
     /// 两枚聚计数 2 (若今天恰是 1 号则跨月各 1——与 230 mm:1:2 先例同
@@ -6621,12 +6660,12 @@ final class MusicPlayerModel {
     func harnessRecordsOutcome(_ fire: String) -> String {
         switch fire {
         case "recordshot":
-            let d = listeningReport.busiestDay?.count ?? 0
-            let m = listeningReport.busiestMonth?.count ?? 0
+            let d = historyProbeReport.busiestDay?.count ?? 0
+            let m = historyProbeReport.busiestMonth?.count ?? 0
             return (d == 1 && m == 2) ? "rr:d1m2" : "rr:d\(d)m\(m)"
         case "recordone":
-            let d = listeningReport.busiestDay?.count ?? 0
-            let m = listeningReport.busiestMonth?.count ?? 0
+            let d = historyProbeReport.busiestDay?.count ?? 0
+            let m = historyProbeReport.busiestMonth?.count ?? 0
             return (d == 1 && m == 1) ? "rr:d1m1" : "rr:d\(d)m\(m)"
         default:
             return "unknown"
@@ -6635,7 +6674,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 232 收听概览烟窗火种
     /// harnessOverviewFire: 烟窗写入的火种,「ovshot」/「ovone」由根层
-    /// onChange 消费——对 listeningReport.listeningDays/UniqueTracks/
+    /// onChange 消费——对 historyProbeReport.listeningDays/UniqueTracks/
     /// DailyAverage 三真源判形状, 写 Out=ov:跨:种:均。判值不判具体日期
     /// ——种子锚今天+昨天, 跨度恒 2 天 (listeningDays 全史不截断, 空洞
     /// 不裁)。曲种数走内存 playCounts (23-recap 同门: private(set) 镜
@@ -6650,9 +6689,9 @@ final class MusicPlayerModel {
     /// 日均 floor(2/2)=1;「ovshot」判 d2u2a1,「ovone」判摘昨日+曲种
     /// 缩一枚后 d1u1a2 (总 2 不变日均 2 跟随, 计数非粘连)。
     func harnessOverviewOutcome(_ fire: String) -> String {
-        let span = listeningReport.listeningDays ?? 0
-        let u = listeningReport.uniqueTracks
-        let avg = listeningReport.dailyAverage
+        let span = historyProbeReport.listeningDays ?? 0
+        let u = historyProbeReport.uniqueTracks
+        let avg = historyProbeReport.dailyAverage
         switch fire {
         case "ovshot":
             return (span == 2 && u == 2 && avg == 1) ? "ov:d2u2a1" : "ov:d\(span)u\(u)a\(avg)"
@@ -6676,7 +6715,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 233 首听日期烟窗火种
     /// harnessFirstListenFire: 烟窗写入的火种,「flshot」/「flone」由根层
-    /// onChange 消费——对 listeningReport.firstListen 真源判形状, 写
+    /// onChange 消费——对 historyProbeReport.firstListen 真源判形状, 写
     /// Out=fl:跨天数。判值不判具体日期——种子锚今天+昨天 (复用 228
     /// harnessSeedTrend), 首听=最早一条=昨天, 跨度恒 1 天;「flone」摘
     /// 昨日重种单枚, 首听=今天, 跨度恒 0 天。空集 nil→fl:none, 真历史
@@ -6691,7 +6730,7 @@ final class MusicPlayerModel {
     /// 粘连。日差走 calendar 纯差值, 跨日界/时区免疫。
     func harnessFirstListenOutcome(_ fire: String) -> String {
         let today = Calendar.current.startOfDay(for: Date())
-        let diff = listeningReport.firstListen.flatMap { first in
+        let diff = historyProbeReport.firstListen.flatMap { first in
             Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: first), to: today).day
         }
         switch fire {
@@ -6717,7 +6756,7 @@ final class MusicPlayerModel {
     /// 形状, 判值不判具体日期跨日界免疫。
     func harnessLastListenOutcome(_ fire: String) -> String {
         let today = Calendar.current.startOfDay(for: Date())
-        let diff = listeningReport.lastListen.flatMap { last in
+        let diff = historyProbeReport.lastListen.flatMap { last in
             Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: last), to: today).day
         }
         switch fire {
@@ -6744,12 +6783,12 @@ final class MusicPlayerModel {
     var harnessStreakOut = ""
     var harnessStreakFired = ""
 
-    /// 237 火种裁决: listeningReport.longestGap 空窗天数——「gpshot」判今昨
+    /// 237 火种裁决: historyProbeReport.longestGap 空窗天数——「gpshot」判今昨
     /// 相邻两枚种子空窗 0 (今天有收听),「gpone」判摘今天重种仅昨天空窗
     /// 1 (尾段跟随非粘连); 零命 gap:none (空集 nil) 与真历史污染 gap:d2+
     /// 之外的形状, 判值不判具体日期跨日界免疫。
     func harnessGapOutcome(_ fire: String) -> String {
-        let gap = listeningReport.longestGap
+        let gap = historyProbeReport.longestGap
         switch fire {
         case "gpshot":
             return gap == 0 ? "gap:0" : (gap.map { "gap:d\($0)" } ?? "gap:none")
@@ -6760,12 +6799,12 @@ final class MusicPlayerModel {
         }
     }
 
-    /// 238 火种裁决: listeningReport.longestStreak 连听天数——「stshot」判
+    /// 238 火种裁决: historyProbeReport.longestStreak 连听天数——「stshot」判
     /// 今昨相邻两枚种子连听 2 (两天都有收听),「stone」判摘今天重种仅
     /// 昨天连听 1 (尾段跟随非粘连); 零命 streak:none (空集 nil) 与真
     /// 历史污染 streak:dN 两态排除, 判值不判具体日期跨日界免疫。
     func harnessStreakOutcome(_ fire: String) -> String {
-        let streak = listeningReport.longestStreak
+        let streak = historyProbeReport.longestStreak
         switch fire {
         case "stshot":
             return streak == 2 ? "streak:2" : (streak.map { "streak:d" + String($0) } ?? "streak:none")
@@ -6778,7 +6817,7 @@ final class MusicPlayerModel {
 
     // MARK: feat 235 收听次数分布 harness 键
     /// harnessCountFire: 烟窗写入的火种,「cbshot」/「cbone」由根层
-    /// onChange 消费——对 listeningReport.countBuckets 真源判四格形状, 写
+    /// onChange 消费——对 historyProbeReport.countBuckets 真源判四格形状, 写
     /// Out=cb:1次:2次:3-5:6+。纯 tally 域零日界风险, 232 计数镜像门
     /// (private(set) 视图侧不可写由模型代写)。Fired 回显后同刻清空防
     /// 重复 (211 火种同门)。
@@ -6790,7 +6829,7 @@ final class MusicPlayerModel {
     /// 拍1 判 cb:1:1:2:1 (五键 {a:1,b:2,c:3,d:3,e:6}), 拍2 缩两键判
     /// cb:1:1:0:0 (跟随非粘连); 兜底照抄真源形状, 命中门零歧义。
     func harnessCountOutcome(_ fire: String) -> String {
-        let bins = listeningReport.countBuckets
+        let bins = historyProbeReport.countBuckets
         switch fire {
         case "cbshot":
             return bins == [1, 1, 2, 1] ? "cb:1:1:2:1" : "cb:\(bins.map(String.init).joined(separator: ":"))"
@@ -7144,6 +7183,7 @@ extension MusicPlayerModel {
         let savedTally = UserDefaults.standard.object(forKey: LocalPlayCounter.storageKey)
         let savedHistory = UserDefaults.standard.object(forKey: LocalPlayHistory.storageKey)
         let savedCounts = playCounts
+        let savedSeconds = playSeconds
         let savedRecent = recentBvids
         let id = UUID().uuidString
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).m4a")
@@ -7153,6 +7193,8 @@ extension MusicPlayerModel {
             playbackQueue = savedQueue
             queueChanged()
             prepareTrack(savedTrack)
+            playSeconds = savedSeconds
+            LocalPlayTime.save(savedSeconds)
             repeatMode = savedRepeat
             harnessRestoreRecap(storedTally: savedTally, storedHistory: savedHistory,
                 mirrorCounts: savedCounts, mirrorRecent: savedRecent)

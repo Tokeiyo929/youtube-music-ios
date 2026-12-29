@@ -27,13 +27,15 @@ SELECT a.id AS library_id, v.video_id,
        coalesce((a.state->'local_bilibili_fav_bvids') ? v.video_id, false) AS favorite,
        coalesce((a.state->'local_play_counts'->>v.video_id)::bigint, 0) AS play_count,
        to_timestamp((a.state->'local_play_history'->>v.video_id)::double precision) AS last_played,
-       a.state->'local_play_history_parts'->>v.video_id AS last_cid
+       a.state->'local_play_history_parts'->>v.video_id AS last_cid,
+       (a.state->'local_play_seconds'->>v.video_id)::double precision AS play_seconds
 FROM public.music_libraries a
 CROSS JOIN LATERAL (
   SELECT item->>'bvid' AS video_id FROM jsonb_array_elements(a.state->'library') item
   UNION SELECT jsonb_array_elements_text(a.state->'local_liked_bvids')
   UNION SELECT jsonb_array_elements_text(a.state->'local_bilibili_fav_bvids')
   UNION SELECT jsonb_object_keys(a.state->'local_play_counts')
+  UNION SELECT jsonb_object_keys(a.state->'local_play_seconds')
   UNION SELECT jsonb_object_keys(a.state->'local_play_history')
 ) v
 LEFT JOIN public.music_library_songs s ON s.library_id = a.id AND s.video_id = v.video_id;

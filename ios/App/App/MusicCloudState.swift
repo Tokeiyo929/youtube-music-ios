@@ -4,7 +4,7 @@ import Foundation
 enum MusicCloudState {
     typealias Object = [String: Any]
     static let keys: Set<String> = [
-        "local_play_counts", "local_liked_bvids", "local_liked_titles",
+        LocalPlayCounter.storageKey, LocalPlayTime.storageKey, "local_liked_bvids", "local_liked_titles",
         "local_liked_synced", "song_match_history", "local_bilibili_fav_bvids",
         "local_playlist_covers", "local_playlist_sort_keys", "local_playlists",
         "local_playlist_pins", "local_playlist_groups", "local_playlist_descriptions",
@@ -170,6 +170,8 @@ enum MusicCloudState {
                         }
                     } else if key == LocalPlayCounter.storageKey, let l = x[id] as? Int, let r = y[id] as? Int {
                         combined[id] = max(l, r)
+                } else if key == LocalPlayTime.storageKey, let l = x[id] as? NSNumber, let r = y[id] as? NSNumber {
+                    combined[id] = max(l.doubleValue, r.doubleValue)
                     } else { combined[id] = x[id] }
                 }
                 result[key] = combined
