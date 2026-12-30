@@ -37,7 +37,7 @@ struct DemoTrack: Codable {
     let lyrics: [LyricLine]
     var bilibiliURL: URL
     let bvid: String
-    let cid: UInt64
+    var cid: UInt64
     let duration: Double
     /// Release form (TrackVersion's raw spelling) from the catalog seed;
     /// empty when unclassified, which renders no badge.

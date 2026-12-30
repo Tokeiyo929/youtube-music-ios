@@ -137,7 +137,7 @@ struct YouTubeMusicApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     private var relatedPrefetchID: String? {
-        guard player.isPlaying, player.playbackOrder.upcomingCount == 0 else { return nil }
+        guard player.isPlaying, !player.isBuffering, player.playbackOrder.upcomingCount == 0 else { return nil }
         return player.relatedSeed?.bvid
     }
 

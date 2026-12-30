@@ -1573,15 +1573,19 @@ final class BiliDirectClient {
     @MainActor
     func playbackStream(bvid: String, cid: UInt64, video: Bool, videoQuality: Int?, audioQuality: Int?,
                         progressiveFirst: Bool, progressiveOnly: Bool = false,
+                        recoverFor track: DemoTrack? = nil,
                         note: (String) -> Void) async -> BilibiliStream? {
         let formats = progressiveOnly ? [true] : [progressiveFirst, !progressiveFirst]
         var transient: Bool?
+        var checkPage = cid == 0
+        var emptyResponse = false
         for index in 0...formats.count {
+            if cid == 0 { break }
             let progressive: Bool
             if index < formats.count {
                 progressive = formats[index]
             } else {
-                guard let retry = transient, !Task.isCancelled else { return nil }
+                guard let retry = transient, !Task.isCancelled else { break }
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { return nil }
                 progressive = retry
             }
@@ -1607,7 +1611,11 @@ final class BiliDirectClient {
                 let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                 let code = body?["code"] as? Int
                 note("playurl " + format + " http=\(status) code=\(code.map(String.init) ?? "?")")
-                if status == 429 || status == 412 || code == -412 { return nil }
+                if status == 429 || status == 412 || code == -412 || code == -352 { return nil }
+                if status == 200, code == 0 || code == -400 || code == -404 {
+                    checkPage = true
+                    if code == 0 { emptyResponse = true }
+                }
                 if transient == nil, status == 408 || (500...599).contains(status) { transient = progressive }
             } catch {
                 guard !Task.isCancelled else { return nil }
@@ -1619,7 +1627,29 @@ final class BiliDirectClient {
                 }
             }
         }
-        return nil
+        // Only a new track may repair its identifier. Never relabel a cache
+        // download, a quality change or a handoff between audio and video.
+        guard checkPage, let track, track.mediaID == DemoTrack.MediaID(bvid: bvid, cid: cid),
+              !Task.isCancelled, let pages = try? await pageList(bvid: bvid, fresh: true),
+              !Task.isCancelled, let verified = Self.playbackCID(for: track, pages: pages),
+              verified != cid || emptyResponse else { return nil }
+        note(verified == cid ? "playurl retry after empty response" : "playurl refreshed queued CID")
+        // Omit recoverFor on the second pass, even if the API is still empty.
+        guard var stream = await playbackStream(bvid: bvid, cid: verified, video: video,
+                                                videoQuality: videoQuality, audioQuality: audioQuality,
+                                                progressiveFirst: progressiveFirst, progressiveOnly: progressiveOnly,
+                                                note: note) else { return nil }
+        if verified != cid { stream.correctedCID = verified }
+        return stream
+    }
+
+    static func playbackCID(for track: DemoTrack, pages: [BiliPage]) -> UInt64? {
+        if pages.contains(where: { $0.cid == track.cid }) { return track.cid }
+        if let page = TrackLink.page(in: track.bilibiliURL) {
+            return pages.first { $0.page == page }?.cid
+        }
+        // A stale, unnumbered part must not silently become another song.
+        return pages.count == 1 ? pages.first?.cid : nil
     }
 
     /// pagelist(bvid) 取第一个分 P 的 cid。搜索结果不带 cid，这是
@@ -1632,11 +1662,21 @@ final class BiliDirectClient {
         return first.cid
     }
 
-    func pageList(bvid: String) async throws -> [BiliPage] {
+    func pageList(bvid: String, fresh: Bool = false) async throws -> [BiliPage] {
         var components = URLComponents(string: "https://api.bilibili.com/x/player/pagelist")
         components?.queryItems = [URLQueryItem(name: "bvid", value: bvid)]
         guard let url = components?.url else { throw BiliDirectError.badBvid }
-        let (data, _) = try await fetch(request(url: url, referer: "https://www.bilibili.com/"))
+        var req = request(url: url, referer: "https://www.bilibili.com/")
+        let data: Data
+        if fresh {
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.timeoutInterval = 4
+            let (body, response) = try await session.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BiliDirectError.badPageListResponse }
+            data = body
+        } else {
+            data = try await fetch(req).0
+        }
         guard let pages = Self.decodePageList(data) else { throw BiliDirectError.badPageListResponse }
         return pages
     }

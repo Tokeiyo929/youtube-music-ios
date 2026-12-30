@@ -3,6 +3,8 @@ import Foundation
 struct BilibiliStream {
     let audioURL: URL?
     let videoURL: URL?
+    /// Set only after the page list confirmed a replacement for a queued CID.
+    var correctedCID: UInt64?
     var isMuxed: Bool { videoURL != nil && videoURL == audioURL }
     /// Alternate CDN URLs for the same streams; Bilibili's edges reject
     /// unevenly, so a failed primary gets swapped for its backup the way

@@ -22,6 +22,13 @@ struct PlaybackQueue {
         order.select(index)
     }
 
+    /// A refreshed stream belongs only to the selected occurrence.
+    mutating func repairCID(_ cid: UInt64, for media: DemoTrack.MediaID) -> DemoTrack? {
+        guard cid != 0, !tracks.isEmpty, tracks[order.current].mediaID == media else { return nil }
+        tracks[order.current].cid = cid
+        return tracks[order.current]
+    }
+
     /// Advancing within a video keeps the queue row, shuffle order and cursor.
     mutating func continueVideo(with part: DemoTrack) -> Bool {
         guard !tracks.isEmpty else { return false }

@@ -7254,10 +7254,16 @@ struct CorePlaybackTests {
         defer { session.invalidateAndCancel() }
         let client = BiliDirectClient(session: session)
         var attempts: [String] = []
+        func queued(_ id: String, cid: UInt64) -> DemoTrack {
+            DemoTrack(title: id, artist: "", artworkURL: DemoTrack.bilibiliSample.artworkURL,
+                      lyrics: [], bilibiliURL: TrackLink.url(for: id), bvid: id, cid: cid,
+                      duration: 60, version: "", lyricsTranslation: [])
+        }
         for (id, expected) in [("BVFallback", 2), ("BVBadHost", 2), ("BVTransient", 3), ("BVDropped", 2), ("BVOffline", 1), ("BVLimited", 1)] {
             attempts.removeAll()
             let result = await client.playbackStream(bvid: id, cid: 1, video: false,
-                                                     videoQuality: nil, audioQuality: nil, progressiveFirst: false) {
+                                                     videoQuality: nil, audioQuality: nil, progressiveFirst: false,
+                                                     recoverFor: queued(id, cid: 1)) {
                 attempts.append($0)
             }
             precondition(attempts.count == expected && attempts.first?.contains("DASH") == true)
@@ -7265,6 +7271,38 @@ struct CorePlaybackTests {
                 precondition(result?.isMuxed == true && attempts.last?.contains("MP4") == true)
             } else { precondition(result == nil) }
         }
+
+        let repairs: [(UInt64, Int)] = [(1, 4), (0, 2), (2, 1)]
+        for (cid, expected) in repairs {
+            let row = queued("BVQueue", cid: cid)
+            attempts.removeAll()
+            let result = await client.playbackStream(bvid: row.bvid, cid: cid, video: false,
+                                                     videoQuality: nil, audioQuality: nil, progressiveFirst: false,
+                                                     recoverFor: row) { attempts.append($0) }
+            precondition(result?.audioURL != nil && attempts.count == expected)
+            precondition(result?.correctedCID == (cid == 2 ? nil : 2))
+        }
+        let empty = queued("BVEmpty", cid: 2)
+        attempts.removeAll()
+        let failed = await client.playbackStream(bvid: empty.bvid, cid: empty.cid, video: false,
+                                                 videoQuality: nil, audioQuality: nil, progressiveFirst: false,
+                                                 recoverFor: empty) { attempts.append($0) }
+        precondition(failed == nil && attempts.count == 5, "only one page recheck on persistent empty sources")
+
+        let pages = BiliDirectClient.decodePageList(Data(#"{"code":0,"data":[{"page":1,"cid":2},{"page":2,"cid":3}]}"#.utf8))!
+        var part = queued("BVQueue", cid: 1)
+        precondition(BiliDirectClient.playbackCID(for: part, pages: pages) == nil)
+        part.bilibiliURL = TrackLink.url(for: part.bvid, page: 2)
+        precondition(BiliDirectClient.playbackCID(for: part, pages: pages) == 3)
+        precondition(BiliDirectClient.playbackCID(for: part, pages: [pages[0]]) == nil)
+        part.cid = 2
+        precondition(BiliDirectClient.playbackCID(for: part, pages: pages) == 2)
+
+        var queue = PlaybackQueue([part, empty, part], at: 2, shuffle: true, order: [1, 2, 0])
+        let ids = queue.ids
+        precondition(queue.repairCID(3, for: empty.mediaID) == nil)
+        precondition(queue.repairCID(3, for: part.mediaID)?.cid == 3)
+        precondition(queue.tracks.map(\.cid) == [2, 2, 3] && queue.ids == ids && queue.order.indices == [1, 2, 0])
     }
 
     static func streamResolverChecks() {
@@ -7397,15 +7435,16 @@ struct CorePlaybackTests {
     /// proxy proves the headers Bilibili's CDN requires are really injected
     /// and that Range passthrough (seeking) survives the hop.
     static func proxyChecks() async throws {
-        await StreamProxyServer.shared.start()
-        guard let proxyBase = StreamProxyServer.shared.baseURL else {
+        let proxy = StreamProxyServer()
+        await proxy.start()
+        guard let proxyBase = proxy.baseURL else {
             preconditionFailure("proxy did not start")
         }
         guard let origin = await EchoOriginServer.start() else {
             preconditionFailure("echo origin did not start")
         }
         let target = URL(string: "http://127.0.0.1:\(origin.port)/audio.m4s")!
-        let via = StreamProxyServer.shared.proxyURL(for: target)
+        let via = proxy.proxyURL(for: target)
         precondition(via?.host == "127.0.0.1", "proxy URL should stay loopback")
         precondition(via?.query?.hasPrefix("target=http") == true, "proxy URL should wrap the target")
 
@@ -7425,7 +7464,7 @@ struct CorePlaybackTests {
         precondition(StreamProxyServer.byteSlice("bytes=5-", length: 18) == 5..<18)
         precondition(StreamProxyServer.byteSlice("bytes=2-1", length: 18) == nil)
         precondition(StreamProxyServer.byteSlice("bytes=0-1,4-5", length: 18) == nil)
-        let hinted = StreamProxyServer.shared.proxyURL(for: target, dashAudio: true)!
+        let hinted = proxy.proxyURL(for: target, dashAudio: true)!
         precondition(hinted.pathExtension == "m4a")
         var probe = URLRequest(url: hinted)
         probe.setValue("bytes=0-1", forHTTPHeaderField: "Range")
@@ -7443,6 +7482,30 @@ struct CorePlaybackTests {
         let (empty, metadata) = try await URLSession.shared.data(for: head)
         precondition(empty.isEmpty)
         precondition((metadata as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Echo-Method") == "HEAD")
+
+        // A hanging previous origin must be disconnected on skip, even
+        // before it sends response headers. A late range must not restart it.
+        let stalled = proxy.proxyURL(for: target.deletingLastPathComponent().appendingPathComponent("stall"))!
+        let old = Task { try? await URLSession.shared.data(from: stalled) }
+        defer { old.cancel() }
+        for _ in 0..<100 {
+            if origin.stallStarted { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        precondition(origin.stallStarted)
+        proxy.cancelMediaRequests()
+        let next = proxy.proxyURL(for: target, dashAudio: true)!
+        precondition(next != hinted)
+        let (song, _) = try await URLSession.shared.data(from: next)
+        precondition(song == full)
+        let late = URLRequest(url: hinted, cachePolicy: .reloadIgnoringLocalCacheData)
+        let (_, stale) = try await URLSession.shared.data(for: late)
+        precondition((stale as? HTTPURLResponse)?.statusCode == 410)
+        for _ in 0..<100 {
+            if origin.stallClosed { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        precondition(origin.stallClosed, "previous track still holds an upstream connection")
 
         // Requests without a usable CDN target are refused, not proxied blindly.
         let (_, junkResponse) = try await URLSession.shared.data(from: URL(string: "\(proxyBase.absoluteString)/stream")!)
@@ -8823,11 +8886,29 @@ private final class PlaybackFixture: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
-        guard let url = request.url, url.host == "api.bilibili.com", url.path == "/x/player/playurl",
+        guard let url = request.url, url.host == "api.bilibili.com",
               let query = url.query else { preconditionFailure("unexpected playback request") }
         precondition(request.cachePolicy == .reloadIgnoringLocalCacheData)
         precondition(request.value(forHTTPHeaderField: "Referer") == "https://www.bilibili.com/")
         precondition(request.value(forHTTPHeaderField: "User-Agent") == BiliDirectClient.browserUA)
+        if query.contains("BVQueue") || query.contains("BVEmpty") {
+            let body: String
+            if url.path == "/x/player/pagelist" {
+                body = #"{"code":0,"data":[{"page":1,"cid":2}]}"#
+            } else {
+                precondition(url.path == "/x/player/playurl" && !query.contains("cid=0"))
+                if query.contains("BVEmpty") { body = #"{"code":0,"data":{}}"# }
+                else if query.contains("cid=2") {
+                    body = #"{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://test.bilivideo.cn/a.m4s"}]}}}"#
+                } else { body = #"{"code":-404}"# }
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        precondition(url.path == "/x/player/playurl")
         if query.contains("BVOffline") || (query.contains("BVDropped") && query.contains("fnval=16")) {
             let code: URLError.Code = query.contains("BVOffline") ? .notConnectedToInternet : .networkConnectionLost
             client?.urlProtocol(self, didFailWithError: URLError(code))
@@ -8954,6 +9035,10 @@ private final class RadioCIDFixture: URLProtocol {
 final class EchoOriginServer {
     let listener: NWListener
     let queue = DispatchQueue(label: "core.test.origin")
+    private var started = false
+    private var closed = false
+    var stallStarted: Bool { queue.sync { started } }
+    var stallClosed: Bool { queue.sync { closed } }
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
 
@@ -8990,6 +9075,14 @@ final class EchoOriginServer {
                 guard let colon = line.firstIndex(of: ":") else { continue }
                 headers[String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()] =
                     String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            }
+            if head.hasPrefix("GET /stall ") {
+                self.started = true
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, complete, error in
+                    self.closed = complete || error != nil
+                    connection.cancel()
+                }
+                return
             }
             let headOnly = head.hasPrefix("HEAD ")
             let body = Data("HELLO-DASH-SEGMENT".utf8)

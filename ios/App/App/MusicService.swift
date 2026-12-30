@@ -2,13 +2,20 @@ import Foundation
 import AVFoundation
 
 @MainActor final class MusicService {
+    private let proxy = StreamProxyServer()
+    #if DEBUG
+    var fixtureSource: (@MainActor (DemoTrack) async -> PlaybackSource?)?
+    #endif
+
+    func cancelMediaRequests() { proxy.cancelMediaRequests() }
+
     func resolveStream(bvid: String, cid: UInt64, preferredVideoID: Int? = nil, preferredAudioID: Int? = nil,
-                       audioOnly: Bool = false, replacingMuxed: Bool? = nil,
+                       audioOnly: Bool = false, replacingMuxed: Bool? = nil, recoverFor track: DemoTrack? = nil,
                        note: @escaping (String) -> Void = { _ in }) async -> BilibiliStream? {
         let defaultMP4 = !audioOnly && preferredVideoID == nil && preferredAudioID == nil
         return await BiliDirectClient.shared.playbackStream(
             bvid: bvid, cid: cid, video: !audioOnly, videoQuality: preferredVideoID, audioQuality: preferredAudioID,
-            progressiveFirst: replacingMuxed.map { !$0 } ?? defaultMP4, note: note)
+            progressiveFirst: replacingMuxed.map { !$0 } ?? defaultMP4, recoverFor: track, note: note)
     }
 
     func subtitleEntries(for media: DemoTrack.MediaID) async throws -> [BiliDirectClient.SubtitleEntry] {
@@ -63,13 +70,18 @@ extension MusicService {
 
     /// DASH needs separate audio and video tracks only in video mode.
     func preparePlayback(for track: DemoTrack, video: Bool, videoQuality: Int?,
-                         audioQuality: Int?, replacingMuxed: Bool?, note: @escaping (String) -> Void) async -> PlaybackSource? {
+                         audioQuality: Int?, replacingMuxed: Bool?, canRepairCID: Bool,
+                         note: @escaping (String) -> Void) async -> PlaybackSource? {
         guard !Task.isCancelled else { return nil }
-        await StreamProxyServer.shared.start()
+        #if DEBUG
+        if let fixtureSource { return await fixtureSource(track) }
+        #endif
+        await proxy.start()
         guard !Task.isCancelled,
               let stream = await resolveStream(bvid: track.bvid, cid: track.cid,
                                                preferredVideoID: videoQuality, preferredAudioID: audioQuality,
-                                               audioOnly: !video, replacingMuxed: replacingMuxed, note: note),
+                                               audioOnly: !video, replacingMuxed: replacingMuxed,
+                                               recoverFor: canRepairCID ? track : nil, note: note),
               !Task.isCancelled else { return nil }
 
         if stream.isMuxed { return progressiveSource(stream) }
@@ -83,9 +95,11 @@ extension MusicService {
         let alreadyTriedMP4 = replacingMuxed.map { !$0 } ?? (videoQuality == nil && audioQuality == nil)
         guard !alreadyTriedMP4, !Task.isCancelled,
               var fallback = await BiliDirectClient.shared.playbackStream(
-                  bvid: track.bvid, cid: track.cid, video: true, videoQuality: nil, audioQuality: nil,
+                  bvid: track.bvid, cid: stream.correctedCID ?? track.cid, video: true,
+                  videoQuality: nil, audioQuality: nil,
                   progressiveFirst: true, progressiveOnly: true, note: note),
               !Task.isCancelled else { return nil }
+        fallback.correctedCID = stream.correctedCID
         fallback.videoTiers = stream.videoTiers
         fallback.audioTiers = stream.audioTiers
         return progressiveSource(fallback)
@@ -95,7 +109,7 @@ extension MusicService {
     /// the audio response's video URLs when it already has the desired tier.
     func videoCandidate(for track: DemoTrack, progressive: Bool, existing: BilibiliStream?,
                         videoQuality: Int?, audioQuality: Int?) async -> PlaybackSource? {
-        await StreamProxyServer.shared.start()
+        await proxy.start()
         guard !Task.isCancelled else { return nil }
         if progressive {
             guard let mp4 = await BiliDirectClient.shared.playbackStream(
@@ -132,7 +146,7 @@ extension MusicService {
 
     private func mediaAsset(for remote: URL, dashAudio: Bool = false) -> AVURLAsset {
         if remote.isFileURL { return AVURLAsset(url: remote) }
-        if let local = StreamProxyServer.shared.proxyURL(for: remote, dashAudio: dashAudio) { return AVURLAsset(url: local) }
+        if let local = proxy.proxyURL(for: remote, dashAudio: dashAudio) { return AVURLAsset(url: local) }
         let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": StreamProxyServer.injectedHeaders]
         return AVURLAsset(url: remote, options: options)
     }

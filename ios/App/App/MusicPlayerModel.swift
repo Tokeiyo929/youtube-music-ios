@@ -422,6 +422,10 @@ final class MusicPlayerModel {
     func loadPlayingArchive(bvid: String) async {
         guard !Task.isCancelled, bvid == track.bvid else { return }
         if let archive = playingArchive, !archive.pages.isEmpty { return }
+        // Let playurl go first when the expanded player changes songs.
+        await streamLoad?.task.value
+        guard profileActive, !Task.isCancelled, bvid == track.bvid else { return }
+        if let archive = playingArchive, !archive.pages.isEmpty { return }
         let request: Task<MusicService.PlayingArchive?, Never>
         if let pending = archiveRequest, pending.bvid == bvid {
             request = pending.task
@@ -944,6 +948,9 @@ final class MusicPlayerModel {
     }
 
     func loadSubtitlesIfNeeded() async {
+        let selection = trackSelection
+        await streamLoad?.task.value
+        guard profileActive, !Task.isCancelled, selection == trackSelection else { return }
         await subtitles.load(for: track, using: musicService) { [weak self] in
             self?.refreshSubtitleLyrics()
         }
@@ -992,6 +999,11 @@ final class MusicPlayerModel {
         videoPlayer.pause()
         replaceItem(nil, for: .audio)
         replaceItem(nil, for: .video)
+        musicService.cancelMediaRequests()
+        if archiveRequest?.bvid != target.bvid {
+            archiveRequest?.task.cancel()
+            archiveRequest = nil
+        }
         if track.mediaID != target.mediaID { subtitles.reset() }
         track = target
         resetTimeline(for: target)
@@ -1092,7 +1104,7 @@ final class MusicPlayerModel {
         // Reuse the ready asset for this exact selection. AVPlayerItem itself
         // belongs to one player, so each mode gets a separate item and clock.
         if !force, needsStream, reuseReadySource(intent) { return nil }
-        guard track.cid != 0 else {
+        guard track.cid != 0 || BiliIDConverter.aid(from: track.bvid) != nil else {
             if needsStream { failPlayback() }
             return nil
         }
@@ -1134,7 +1146,8 @@ final class MusicPlayerModel {
     private func loadStreams(for target: DemoTrack, intent: StreamIntent, id: UUID, replacingMuxed: Bool?) async {
         let source = await musicService.preparePlayback(
             for: target, video: intent.mode == .video, videoQuality: intent.videoQuality,
-            audioQuality: intent.audioQuality, replacingMuxed: replacingMuxed
+            audioQuality: intent.audioQuality, replacingMuxed: replacingMuxed,
+            canRepairCID: needsStream && mountedStreams.isEmpty && replacingMuxed == nil
         ) { [weak self] message in
             guard self?.streamLoad?.id == id else { return }
             self?.streamDetail = message.hasSuffix(" ready") ? "媒体轨道加载失败" : message
@@ -1150,6 +1163,17 @@ final class MusicPlayerModel {
             }
             note("stream resolution failed")
             return
+        }
+
+        if let cid = source.stream.correctedCID {
+            guard track.mediaID == target.mediaID,
+                  let repaired = playbackQueue.repairCID(cid, for: target.mediaID) else { return }
+            track = repaired
+            subtitles.reset()
+            rememberTracks([repaired])
+            queueChanged()
+            loudnessAmp = LocalLoudnessStore.linearAmp(bvid: repaired.bvid, cid: cid, enabled: isLoudnessNormalizationOn)
+            syncPlayerVolume()
         }
 
         // A quality change can take seconds. Snapshot the live position at
@@ -3211,6 +3235,7 @@ final class MusicPlayerModel {
         networkMonitor.cancel()
         archiveRequest?.task.cancel()
         cancelStreamLoad()
+        musicService.cancelMediaRequests()
         cancelRadioLoad()
         stopSmartDownloads()
         audioCache.cancelPendingWork()
@@ -7539,6 +7564,44 @@ extension MusicPlayerModel {
             print("AUTOTEST stop-after-track did not take priority over repeat one (track=\(track.bvid), progress=\(progress), isPlaying=\(isPlaying), armed=\(sleepTimer == .afterTrack), status=\(String(describing: audioPlayer.timeControlStatus)))")
             return false
         }
+        // The first skip fails late, after another skip has started a valid
+        // source. Use a local M4A for the current item, with a corrected CID.
+        repeatMode = .off
+        var rows = fixture
+        rows[1].cid = 1
+        rows[2].cid = 2
+        replaceQueue(with: rows, at: 0, shuffle: false)
+        prepareTrack(rows[0])
+        var pending: CheckedContinuation<MusicService.PlaybackSource?, Never>?
+        musicService.fixtureSource = { target in
+            if target.cid == 1 {
+                return await withCheckedContinuation { pending = $0 }
+            }
+            var stream = BilibiliStream(audioURL: url, videoURL: nil)
+            stream.correctedCID = 3
+            return MusicService.PlaybackSource(item: AVPlayerItem(url: url), stream: stream, backups: [])
+        }
+        defer {
+            pending?.resume(returning: nil)
+            musicService.fixtureSource = nil
+            pausePlayback()
+        }
+        skipForward()
+        guard await waitForPlaybackCheck({ pending != nil }), let oldLoad = streamLoad?.task else { return false }
+        skipForward()
+        let lastSelection = trackSelection
+        let lastRow = currentQueueRowID
+        await streamLoad?.task.value
+        pending?.resume(returning: nil)
+        pending = nil
+        await oldLoad.value
+        guard await waitForPlaybackCheck({ self.audioPlayer.currentItem?.status == .readyToPlay }),
+              isPlaying, !isResolveFailed, trackSelection == lastSelection, currentQueueRowID == lastRow,
+              queueIndex == 2, queue[2].cid == 3, track.cid == 3, track.bvid == rows[2].bvid else {
+            print("AUTOTEST rapid skip lost the final selection")
+            return false
+        }
+        print("AUTOTEST rapid skip and late source failure passed")
         print("AUTOTEST playback transport passed")
         return true
     }

@@ -9,7 +9,6 @@ import Network
 /// with the right headers, and Range requests pass straight through for
 /// seeking.
 final class StreamProxyServer {
-    static let shared = StreamProxyServer()
 
     static let injectedHeaders = [
         "Referer": "https://www.bilibili.com/",
@@ -53,6 +52,26 @@ final class StreamProxyServer {
     }()
     private var listener: NWListener?
     private var boundPort: UInt16 = 0
+    // Confined to queue. AVPlayer can issue late range requests even after
+    // replaceCurrentItem(nil), especially for a preloaded video.
+    private var generation = UUID()
+    private var relays: [UUID: (task: Task<Void, Never>, connection: NWConnection)] = [:]
+
+    func cancelMediaRequests() {
+        queue.sync {
+            generation = UUID()
+            for relay in relays.values {
+                relay.task.cancel()
+                relay.connection.cancel()
+            }
+            relays.removeAll()
+        }
+    }
+
+    deinit {
+        listener?.cancel()
+        session.invalidateAndCancel()
+    }
 
     /// Loopback URL the AVPlayers should load, or nil until started.
     var baseURL: URL? {
@@ -69,7 +88,8 @@ final class StreamProxyServer {
         guard Self.permits(remote), let base = baseURL else { return nil }
         let encoded = remote.absoluteString.addingPercentEncoding(withAllowedCharacters: Self.unreservedCharacters) ?? remote.absoluteString
         let path = dashAudio ? "stream.m4a" : "stream"
-        return URL(string: "\(base.absoluteString)/\(path)?target=\(encoded)")
+        let token = queue.sync { generation }
+        return URL(string: "\(base.absoluteString)/\(token)/\(path)?target=\(encoded)")
     }
 
     /// Starts the listener if needed and waits until it can serve requests.
@@ -150,7 +170,15 @@ final class StreamProxyServer {
             return
         }
         let method = String(requestLine[0])
-        let dashAudio = requestLine[1].hasPrefix("/stream.m4a?")
+        let path = requestLine[1].prefix { $0 != "?" }
+        let dashAudio = path == "/\(generation)/stream.m4a"
+        guard dashAudio || path == "/\(generation)/stream" else {
+            Task {
+                try? await self.reply(connection, status: 410, headers: ["Content-Length": "0"])
+                await self.finish(connection)
+            }
+            return
+        }
 
         var outbound = URLRequest(url: target)
         outbound.httpMethod = method
@@ -159,9 +187,14 @@ final class StreamProxyServer {
         let range = headers["range"]
         if let range { outbound.setValue(range, forHTTPHeaderField: "Range") }
 
-        Task {
+        let id = UUID()
+        let task = Task {
+            defer { self.queue.async { self.relays[id] = nil } }
             do {
+                try Task.checkCancellation()
                 let (bytes, response) = try await session.bytes(for: outbound)
+                defer { bytes.task.cancel() }
+                try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse else { connection.cancel(); return }
                 var relayed: [String: String] = [:]
                 for (key, value) in http.allHeaderFields {
@@ -220,6 +253,12 @@ final class StreamProxyServer {
             } catch {
                 connection.cancel()
             }
+        }
+        relays[id] = (task, connection)
+        // One GET/HEAD per connection. Stop waiting on the origin when
+        // AVPlayer abandons a range before we have any bytes to send.
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, closed, error in
+            if closed || error != nil { task.cancel() }
         }
     }
 
@@ -294,6 +333,7 @@ final class StreamProxyServer {
         case 400: return "Bad Request"
         case 403: return "Forbidden"
         case 404: return "Not Found"
+        case 410: return "Gone"
         case 416: return "Range Not Satisfiable"
         case 500: return "Internal Server Error"
         case 502: return "Bad Gateway"
