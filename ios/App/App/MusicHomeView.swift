@@ -339,57 +339,19 @@ struct MusicHomeView: View {
     }
 
     private var trackInfoSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(player.track.title).font(.title2.bold())
-                    Text(player.track.artist).foregroundStyle(.secondary)
-                    multipartLink
-                    trackDetails
-                }
-                .padding(20)
-            }
-            .navigationTitle("曲目信息")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { player.presentedSheet = nil }
-                }
-            }
+        ScrollView {
+            Text(player.track.title)
+                .font(.headline)
+                .textSelection(.enabled)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 29)
+                .padding(.vertical, 32)
         }
-        .preferredColorScheme(.dark)
+        .presentationDetents([.height(140), .medium])
         .presentationDragIndicator(.visible)
-    }
-
-    /// The tier chip above the track info line. With several DASH tiers offered
-    /// it opens the quality menu (YouTube Music's quality selector) with a
-    /// checkmark on the loaded tier and a default escape hatch; otherwise it
-    /// is display-only.
-    private func qualityChip(label: String) -> some View {
-        let chip = Text(label)
-            .font(.caption.weight(.bold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(0.12), in: Capsule())
-            .foregroundStyle(.white.opacity(0.82))
-        guard player.videoTiers.count > 1 else { return AnyView(chip) }
-        return AnyView(Menu {
-            ForEach(player.videoTiers, id: \.id) { tier in
-                Button {
-                    player.setVideoQuality(tier.id)
-                } label: {
-                    let name = BilibiliStreamResolver.qualityLabel(for: tier.id) ?? "\(tier.id)"
-                    if tier.id == player.selectedVideoQuality {
-                        Label(name, systemImage: "checkmark")
-                    } else {
-                        Text(name)
-                    }
-                }
-            }
-            if player.preferredVideoQuality != nil {
-                Button("默认画质") { player.setVideoQuality(nil) }
-            }
-        } label: { chip })
+        .presentationBackground(PlayerStyle.bar)
+        .preferredColorScheme(.dark)
     }
 
     private var modePicker: some View {
@@ -500,9 +462,7 @@ struct MusicHomeView: View {
         .overlay(alignment: .trailing) {
             if player.isVolumeAdjusting {
                 VStack(spacing: 8) {
-                    // feat 265: 字形真源迁纯函数——静音中 slash 优先于
-                    // 音量相位 (87 既有 0 音量 slash 语义并入)。
-                    Image(systemName: PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
+                    Image(systemName: PlaybackState.volumeGlyph(volume: player.volume))
                         .font(.system(size: 16, weight: .semibold))
                     Capsule()
                         .fill(Color.white.opacity(0.25))
@@ -574,7 +534,6 @@ struct MusicHomeView: View {
                     player.favToBilibili(bvid: player.track.bvid)
                 } label: {
                     feedbackIcon(player.isFavToBilibili ? "star.fill" : "star")
-                        .offset(y: full ? -11.5 : 0)
                 }
                 .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
                 .accessibilityHint("长按选择收藏夹")
@@ -588,22 +547,16 @@ struct MusicHomeView: View {
             Button {
                 if expanded { player.presentedSheet = .trackInfo } else { openPlayer() }
             } label: {
-                VStack(alignment: expanded ? .center : .leading, spacing: full ? 0 : 3) {
-                    Text(player.track.title)
-                        .font(.system(size: layout.titleSize, weight: expanded ? .heavy : .bold))
-                        .minimumScaleFactor(0.8)
-                        .truncationMode(.tail)
-                        .frame(height: full ? 38 : nil)
-                    Text(player.track.artist)
-                        .font(.system(size: layout.artistSize))
-                        .foregroundStyle(PlayerStyle.muted)
-                        .frame(height: full ? 22 : nil)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: expanded ? .center : .leading)
-                .contentShape(Rectangle())
+                Text(player.track.title)
+                    .font(.system(size: layout.titleSize, weight: expanded ? .heavy : .bold))
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(expanded ? .center : .leading)
+                    .lineLimit(full ? 2 : 1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: expanded ? .center : .leading)
+                    .contentShape(Rectangle())
             }
-            .accessibilityHint(expanded ? "查看曲目信息和播放选项" : "打开播放器")
+            .accessibilityHint(expanded ? "查看完整标题" : "打开播放器")
             if expanded {
                 Button {
                     let wasLiked = player.isLiked
@@ -611,7 +564,6 @@ struct MusicHomeView: View {
                     if wasLiked { Haptics.tap() } else { Haptics.success() }
                 } label: {
                     feedbackIcon(player.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .offset(y: full ? -11.5 : 0)
                 }
                 .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
                 .transition(.scale.combined(with: .opacity))
@@ -641,62 +593,14 @@ struct MusicHomeView: View {
             .contentShape(Rectangle())
     }
 
-    @ViewBuilder
-    private var multipartLink: some View {
-        let track = player.track
-        if let archive = player.playingArchive, archive.pages.count > 1 {
-            Button {
-                let detail = archive.detail
-                let title: String = detail.flatMap { $0.title.isEmpty ? nil : $0.title } ?? track.title
-                let author: String = detail.flatMap { $0.ownerName.isEmpty ? nil : $0.ownerName } ?? track.artist
-                player.presentedSheet = .pages(PagesSheetData(
-                    bvid: track.bvid,
-                    title: title,
-                    author: author,
-                    pic: detail?.pic ?? track.artworkURL,
-                    pages: archive.pages
-                ))
-            } label: {
-                Label("分 P 播放列表 · \(archive.pages.count) 首", systemImage: "music.note.list")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(PlayerStyle.muted)
-                    .frame(minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     #if DEBUG
     func harnessExpandTrackDetails(_ expanded: Bool) {
         player.presentedSheet = expanded ? .trackInfo : nil
     }
     #endif
 
-    @ViewBuilder
-    private var seasonLink: some View {
-        if let current = archiveDetail?.season {
-            Button {
-                player.presentedSheet = .season(current)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "square.stack.3d.up").font(.caption2)
-                    Text("合集《\(current.title)》 · \(current.items.count) 集")
-                        .font(.caption)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right").font(.caption2)
-                }
-                .foregroundStyle(PlayerStyle.muted)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     private func playMusicView(size: CGSize, safeTop: CGFloat, docked: Bool) -> some View {
         let layout = PlayMusicLayout(size: size, expanded: expanded, video: player.mode == .video, safeTop: safeTop)
-        let bvid = player.track.bvid
         return VStack(spacing: 0) {
             topBar
                 .padding(.horizontal, -layout.margin)
@@ -735,10 +639,6 @@ struct MusicHomeView: View {
         .contentShape(Rectangle())
         .simultaneousGesture(panelSwipe(expanding: !expanded),
                              including: expanded && player.mode == .video ? .subviews : .all)
-        .task(id: player.isPlayerPresented ? bvid : nil) {
-            guard player.isPlayerPresented else { return }
-            await player.loadPlayingArchive(bvid: bvid)
-        }
     }
 
     // Keep cover and metadata in the same tree while the player folds.
@@ -783,74 +683,6 @@ struct MusicHomeView: View {
         .padding(.top, layout.sliderInset)
         .padding(.horizontal, expanded ? 0 : -layout.margin)
         .frame(maxWidth: expanded ? 540 : .infinity)
-    }
-
-    private var trackDetails: some View {
-        VStack(spacing: 8) {
-            videoDetailCard
-            seasonLink
-            if let quality = player.qualityLabel {
-                qualityChip(label: quality)
-            }
-            // The 音质 chip (YTM's audio quality setting): with
-            // several DASH audio tiers it opens the kbps menu with a
-            // checkmark on the loaded tier and the default escape
-            // hatch; a single-tier payload stays display-only.
-            if player.audioTiers.count > 1 {
-                Menu {
-                    ForEach(player.audioTiers, id: \.id) { tier in
-                        Button {
-                            player.setAudioQuality(tier.id)
-                        } label: {
-                            let name = BilibiliStreamResolver.audioLabel(for: tier.id) ?? "\(tier.id)"
-                            if tier.id == player.selectedAudioQuality {
-                                Label(name, systemImage: "checkmark")
-                            } else {
-                                Text(name)
-                            }
-                        }
-                    }
-                    if player.preferredAudioQuality != nil {
-                        Button("默认音质") { player.setAudioQuality(nil) }
-                    }
-                    // 171 蜂窝独立音质档 (YTM's "Audio quality on mobile
-                    // networks"): a cellular tier only bites on expensive
-                    // links; unset follows the Wi-Fi pick above.
-                    Section("蜂窝网络音质") {
-                        ForEach(player.audioTiers, id: \.id) { tier in
-                            Button {
-                                player.setCellularQuality(tier.id)
-                            } label: {
-                                let name = BilibiliStreamResolver.audioLabel(for: tier.id) ?? "\(tier.id)"
-                                if tier.id == player.preferredCellularQuality {
-                                    Label(name, systemImage: "checkmark")
-                                } else {
-                                    Text(name)
-                                }
-                            }
-                        }
-                        Button {
-                            player.setCellularQuality(nil)
-                        } label: {
-                            if player.preferredCellularQuality == nil {
-                                Label("跟随 Wi-Fi 档", systemImage: "checkmark")
-                            } else {
-                                Text("跟随 Wi-Fi 档")
-                            }
-                        }
-                    }
-                } label: {
-                    Text(BilibiliStreamResolver.audioLabel(for: player.selectedAudioQuality) ?? "音质")
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.12), in: Capsule())
-                        .foregroundStyle(.white.opacity(0.82))
-                }
-                .accessibilityLabel("音质")
-                .padding(.top, 8)
-            }
-        }
     }
 
     private var trackBackdrop: some View {
@@ -958,125 +790,6 @@ struct MusicHomeView: View {
         return distance
     }
 
-    private var videoDetailCard: some View {
-        Group {
-            if let detail = archiveDetail {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        if let pic = detail.pic {
-                            CachedArtwork(url: pic) { image in
-                                image.resizable().scaledToFill()
-                            } placeholder: {
-                                Rectangle().fill(Color.white.opacity(0.12))
-                            }
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(detail.ownerName)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Text("\(BiliVideoDetail.countText(detail.view)) 播放 · \(BiliVideoDetail.countText(detail.like)) 点赞 · \(BiliVideoDetail.countText(detail.reply)) 评论")
-                                .font(.caption2)
-                                .foregroundStyle(PlayerStyle.muted)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    // feat 143 话题 chips：view 响应的 data.tags[]，点击
-                    // 带词跳搜索 tab。CJK 走自然宽度，不碰
-                    // minimumScaleFactor（窄 chip 里中文字形会直接消失）。
-                    if !detail.tags.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(detail.tags, id: \.tagId) { tag in
-                                    Button {
-                                        player.pendingSearchSeed = tag.tagName
-                                        player.showTab(.search)
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: "tag")
-                                            Text(tag.tagName)
-                                        }
-                                        .font(.caption)
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(Color.white.opacity(0.08), in: Capsule())
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 2)
-                        }
-                    }
-                    // feat 145 简介时间戳：desc 里的 h:mm:ss / m:ss 染色
-                    // 可点，点击 seek 到那一秒。逐行渲染保序；含时间戳的
-                    // 行拆片段——正文 Text + 时间戳 Button 顺序排列。
-                    if !detail.desc.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(
-                                Array(detail.desc.split(separator: "\n", omittingEmptySubsequences: true).enumerated()),
-                                id: \.offset
-                            ) { _, line in
-                                descLineView(String(line))
-                            }
-                        }
-                    }
-                    let credits = BiliVideoDetail.creditsRows(detail: detail)
-                    if !credits.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("贡献者")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PlayerStyle.muted)
-                            ForEach(credits, id: \.mid) { row in
-                                HStack(spacing: 8) {
-                                    Text(row.name)
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                    Text(row.role)
-                                        .font(.caption2)
-                                        .foregroundStyle(PlayerStyle.muted)
-                                }
-                                .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, PlayerStyle.sidePadding)
-        .padding(.top, 14)
-    }
-
-    private var archiveDetail: BiliVideoDetail? { player.playingArchive?.detail }
-
-    /// 简介单行渲染（feat 145）：descSegments 拆好的片段直渲——正文
-    /// Text、时间戳染色 Button，点击 seek 到该秒。渲染零逻辑。
-    private func descLineView(_ line: String) -> some View {
-        let segments = BiliVideoDetail.descSegments(line)
-        return HStack(spacing: 0) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                if segment.isStamp {
-                    Button {
-                        player.seek(to: Double(segment.seconds))
-                    } label: {
-                        Text(segment.text)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.cyan)
-                    }
-                } else {
-                    Text(segment.text)
-                        .font(.caption)
-                        .foregroundStyle(PlayerStyle.muted)
-                }
-            }
-        }
-    }
-
     #if DEBUG
     var isVideoFullscreen: Bool {
         get { presentsFullscreenVideo }
@@ -1097,11 +810,6 @@ struct MusicHomeView: View {
 
     private func playerOptions(docked: Bool) -> some View {
         HStack(spacing: 0) {
-            Button { player.toggleMute() } label: {
-                optionIcon(PlaybackState.volumeGlyph(volume: player.volume, isMuted: player.isMuted))
-            }
-            .accessibilityLabel(player.isMuted ? "取消静音" : "静音")
-            Spacer(minLength: 0)
             Button { player.presentedSheet = .comments(player.track.bvid) } label: { optionIcon("bubble.left") }
                 .accessibilityLabel("评论")
             if !docked {

@@ -66,45 +66,57 @@ struct CommentsView: View {
 
         var label: String {
             switch self {
-            case .hot: return "热门优先"
-            case .newest: return "最新优先"
+            case .hot: return "热门"
+            case .newest: return "最新"
             }
         }
     }
 
+    @FocusState private var composing: Bool
+    @State private var detent: PresentationDetent = .medium
+
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Group {
-                    if comments.isEmpty && pinnedComment == nil {
-                        // feat 194：唯一的评论是置顶行时列表空但置顶面仍在。
-                        emptyState
-                    } else {
-                        listState
-                    }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("评论").font(.system(size: 18, weight: .bold))
+                if allCount > 0 {
+                    Text(allCount.formatted()).font(.subheadline).foregroundStyle(.secondary)
                 }
-                // feat 103 发表/回复输入栏常驻底部；空态也有落点（没有
-                // 评论的场景恰恰最想发第一条）。
-                inputBar.padding(.top, 8).background(.bar)
-                // feat 193 举报回执：sheet 级一行，三态文案（已提交/
-                // 未登录/未成功），6 秒后自动清。
-                if let notice = reportNotice {
-                    Text(notice)
-                        .font(.footnote)
-                        .foregroundStyle(Color.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 6)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("关闭评论")
+                .buttonStyle(.plain)
             }
-            .navigationTitle("评论")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("完成") { dismiss() }
-                }
+            .padding(.top, 10)
+            .padding(.leading, PlayerStyle.margin)
+            .padding(.trailing, 4)
+            Divider()
+            if comments.isEmpty && pinnedComment == nil {
+                emptyState
+            } else {
+                listState
             }
+            if let notice = reportNotice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(8)
+            }
+            Divider()
+            inputBar.padding(.top, 8)
         }
-        .appColorScheme()
+        .foregroundStyle(.white)
+        .background(PlayerStyle.bar)
+        .preferredColorScheme(.dark)
+        .presentationBackground(PlayerStyle.bar)
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(18)
+        .onChange(of: composing) { _, active in
+            if active { detent = .large }
+        }
         // feat 193 举报理由 confirmDialog：presenting 形式拿住目标行，
         // 理由项直排 CommentReportReason.allCases。
         .confirmationDialog("举报这条评论？", isPresented: Binding(
@@ -138,8 +150,8 @@ struct CommentsView: View {
                 loginMid = seededMid
             }
             #endif
-            await load(.first)
         }
+        .task { await load(.first) }
     }
 
     private var emptyState: some View {
@@ -172,28 +184,31 @@ struct CommentsView: View {
             if let target = replyTarget {
                 HStack(spacing: 6) {
                     Text("回复 @\(target.name)")
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(Color.secondary)
                     Button {
                         replyTarget = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.caption2)
+                            .font(.body)
+                            .frame(width: 32, height: 32)
                             .foregroundStyle(Color.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("取消回复")
                     Spacer()
                 }
                 .padding(.horizontal, PlayerStyle.margin)
             }
             if let hint = postHint {
                 Text(hint)
-                    .font(.caption2)
-                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .padding(.horizontal, PlayerStyle.margin)
             }
-            HStack(spacing: 10) {
-                TextField(replyTarget.map { "回复 @\($0.name)：" } ?? "发条友善的评论", text: $draft, axis: .vertical)
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(replyTarget == nil ? "添加评论…" : "添加回复…", text: $draft, axis: .vertical)
+                    .focused($composing)
                     #if DEBUG
                     .onAppear { TestHarness.commentPostTrigger = { fireProbeSend() } }
                     .onDisappear { TestHarness.commentPostTrigger = nil }
@@ -202,20 +217,26 @@ struct CommentsView: View {
                     #endif
                     .font(.subheadline)
                     .lineLimit(1...4)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 44)
-                    .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 22))
-                Button {
-                    Task { await send() }
-                } label: {
-                    Text(isPosting ? "发送中" : "发送")
-                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(CommentPost.isSendable(draft) && !isPosting ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .frame(minHeight: 38)
+                    .background(PlayerStyle.surface, in: RoundedRectangle(cornerRadius: 19))
+                if composing || !draft.isEmpty || isPosting {
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        Group {
+                            if isPosting { ProgressView().tint(.white) }
+                            else { Image(systemName: "paperplane.fill").font(.system(size: 18)) }
+                        }
+                        .frame(width: 44, height: 38)
+                        .foregroundStyle(CommentPost.isSendable(draft) ? Color.white : Color.gray)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("发送")
+                    .disabled(!CommentPost.isSendable(draft) || isPosting)
                 }
-                .buttonStyle(.plain)
-                .disabled(!CommentPost.isSendable(draft) || isPosting)
             }
             .padding(.horizontal, PlayerStyle.margin)
             .padding(.bottom, 8)
@@ -230,6 +251,7 @@ struct CommentsView: View {
             return
         }
         replyTarget = ReplyTarget(root: rpid, parent: rpid, name: comment.uname)
+        composing = true
     }
 
     /// feat 187 时间戳点击：sheet 先收起再跳——seek 语义全在呈现侧，
@@ -265,6 +287,7 @@ struct CommentsView: View {
             draft = ""
             postHint = currentTarget != nil ? "回复已发送" : "评论已发送"
             replyTarget = nil
+            composing = false
             await load(.first)
             #if DEBUG
             TestHarness.commentPostReport?("sent")
@@ -343,6 +366,7 @@ struct CommentsView: View {
         if notice.isEmpty {
             comments.removeAll { $0.id == target.id }
             if pinnedComment?.id == target.id { pinnedComment = nil }
+            allCount = max(0, allCount - 1)
         } else {
             showNotice(notice)
         }
@@ -350,76 +374,28 @@ struct CommentsView: View {
 
     private var listState: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 14) {
                 sortChips
-                // feat 194 置顶行：列表头单独呈现 + 徽标，评论体走同一
-                // CommentRow（时间戳/表情/带图/点赞/回复全继承）。置顶行
-                // 已从列表里按 rpid 去掉，不会双渲染。
-                if let pin = pinnedComment {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "pin.fill")
-                            Text("置顶")
-                        }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.secondary)
-                        CommentRow(bvid: bvid, comment: pin, onReply: { target in
-                            setReplyTarget(from: target)
-                        }, onSeekStamp: seekStamp)
-                        Divider().opacity(0.4)
-                    }
-                    .padding(.horizontal, PlayerStyle.margin)
-                    .contextMenu {
-                        Button {
-                            reportTarget = pin
-                        } label: {
-                            Label("举报", systemImage: "exclamationmark.bubble")
-                        }
-                        // feat 333 自评删除：菜单项只在判得自评时出现。
-                        if isOwn(pin) {
-                            Button(role: .destructive) {
-                                deleteTarget = pin
-                            } label: {
-                                Label("删除评论", systemImage: "trash")
-                            }
-                        }
-                    }
-                }
-                ForEach(comments) { comment in
-                    CommentRow(bvid: bvid, comment: comment, onReply: { target in
-                        setReplyTarget(from: target)
-                    }, onSeekStamp: seekStamp)
-                        .padding(.horizontal, PlayerStyle.margin)
-                        .contextMenu {
-                            // feat 193 举报：挑理由 confirmDialog 的入口。
-                            Button {
-                                reportTarget = comment
-                            } label: {
-                                Label("举报", systemImage: "exclamationmark.bubble")
-                            }
-                            // feat 333 自评删除：菜单项只在判得自评时出现。
-                            if isOwn(comment) {
-                                Button(role: .destructive) {
-                                    deleteTarget = comment
-                                } label: {
-                                    Label("删除评论", systemImage: "trash")
-                                }
-                            }
-                        }
-                    if comment.id != comments.last?.id { Divider().opacity(0.4) }
-                }
-                footer
-                    .padding(.horizontal, PlayerStyle.margin)
-                    .padding(.vertical, 12)
+                if let pin = pinnedComment { row(pin, pinned: true) }
+                ForEach(comments) { comment in row(comment) }
+                footer.padding(.vertical, 8)
             }
+            .padding(.horizontal, PlayerStyle.margin)
             .padding(.vertical, 8)
         }
+        .background(Color.black.opacity(0.14))
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func row(_ comment: BiliComment, pinned: Bool = false) -> some View {
+        CommentRow(bvid: bvid, comment: comment, pinned: pinned, own: isOwn(comment),
+                   onReply: setReplyTarget, onSeekStamp: seekStamp,
+                   onReport: { reportTarget = comment }, onDelete: { deleteTarget = comment })
     }
 
     @ViewBuilder private var footer: some View {
         if isEnd {
-            Text("没有更多评论了 · 共 \(allCount) 条")
+            Text("没有更多评论了")
                 .font(.caption)
                 .foregroundStyle(Color.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -464,8 +440,9 @@ struct CommentsView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(sortMode == candidate ? Color(uiColor: .systemBackground) : Color.primary)
                         .padding(.horizontal, 14)
-                        .frame(height: 34)
-                        .background(sortMode == candidate ? Color.primary : Color(uiColor: .quaternarySystemFill), in: Capsule())
+                        .frame(height: 32)
+                        .background(sortMode == candidate ? Color.white : PlayerStyle.surface,
+                                    in: RoundedRectangle(cornerRadius: 8))
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -473,32 +450,24 @@ struct CommentsView: View {
             }
             Spacer()
         }
-        .padding(.horizontal, PlayerStyle.margin)
+        .disabled(isLoading)
     }
 
     private func switchSort(_ candidate: CommentSort) {
-        guard candidate != sortMode else { return }
-        sortMode = candidate
-        let previous = comments
-        comments = []
-        nextCursor = nil
-        isEnd = false
-        allCount = 0
+        guard candidate != sortMode, !isLoading else { return }
+        isLoading = true
         Task {
-            isLoading = true
-            errorMessage = nil
             defer { isLoading = false }
             do {
                 let page = try await BiliDirectClient.shared.comments(bvid: bvid, cursor: 0, mode: candidate.rawValue)
+                sortMode = candidate
+                errorMessage = nil
                 applyFirstPage(page)
                 nextCursor = page.nextCursor
-                isEnd = page.isEnd
+                isEnd = page.isEnd || comments.isEmpty
                 allCount = page.allCount
-                if comments.isEmpty && !isEnd { isEnd = true }
-                print("COMMENTS sort=\(candidate.rawValue) rows=\(page.comments.count) all=\(page.allCount) end=\(isEnd)"); fflush(stdout)
             } catch {
-                comments = previous
-                print("COMMENTS sort switch fail mode=\(candidate.rawValue): \(error)"); fflush(stdout)
+                showNotice("排序切换失败，请稍后重试")
             }
         }
     }
@@ -591,10 +560,10 @@ struct CommentRow: View {
     let bvid: String
     let comment: BiliComment
     // feat 103 回复入口：行只上报被点的那条，目标折算收在父级输入栏。
-    private let onReply: ((BiliComment) -> Void)?
+    private let onReply: (BiliComment) -> Void
     // feat 187 时间戳点击:正文 m:ss 染色可点,行上报秒数,sheet 收起
     // 与 seek 由父级 seekStamp 串好。
-    private let onSeekStamp: ((Int) -> Void)?
+    private let onSeekStamp: (Int) -> Void
     @State private var isExpanded = false
     @State private var thread: [BiliComment]?
     @State private var threadFailed = false
@@ -602,7 +571,6 @@ struct CommentRow: View {
     // feat 101 点赞态：初始值来自服务端 action 字段，交互后乐观更新，
     // 接口失败回退。@State 不能引用成员属性，用显式 init 注入初始值。
     @State private var liked = false
-    @State private var likeCount = 0
     @State private var hintText: String?
     @State private var isLikingInFlight = false
     // feat 191 点开大图：本行选中的附件，sheet(item:) 呈现。
@@ -611,13 +579,23 @@ struct CommentRow: View {
     // 加载更多药丸按 ThreadPagePlan 门语义显隐。
     @State private var threadTotal = 0
 
-    init(bvid: String, comment: BiliComment, onReply: ((BiliComment) -> Void)? = nil, onSeekStamp: ((Int) -> Void)? = nil) {
+    let pinned: Bool
+    let own: Bool
+    let onReport: () -> Void
+    let onDelete: () -> Void
+
+    init(bvid: String, comment: BiliComment, pinned: Bool, own: Bool,
+         onReply: @escaping (BiliComment) -> Void, onSeekStamp: @escaping (Int) -> Void,
+         onReport: @escaping () -> Void, onDelete: @escaping () -> Void) {
         self.bvid = bvid
         self.comment = comment
+        self.pinned = pinned
+        self.own = own
+        self.onReport = onReport
+        self.onDelete = onDelete
         self.onReply = onReply
         self.onSeekStamp = onSeekStamp
         _liked = State(initialValue: comment.action == 1)
-        _likeCount = State(initialValue: comment.like)
     }
 
     /// 展开后展示的行：全量线程优先，否则用内联预览。
@@ -632,69 +610,79 @@ struct CommentRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                AsyncImage(url: comment.avatarURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Circle().fill(Color.primary.opacity(0.12))
-                }
-                .frame(width: PlayerStyle.art, height: PlayerStyle.art)
-                .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(comment.uname)
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
-                        .lineLimit(1)
-                    Text(comment.timeText)
-                        .font(.caption2)
-                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                }
-                Spacer(minLength: 0)
-                Button {
-                    onReply?(comment)
-                } label: {
-                    Image(systemName: "arrowshape.turn.up.left")
-                        .font(.caption2)
-                        .foregroundStyle(Color.secondary)
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, 10)
-                Button {
-                    toggleLike()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        Text(CommentLike.countText(isLiked: liked, initialLiked: comment.action == 1, count: comment.like))
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(liked ? Color.primary : Color.secondary)
-                }
-                .buttonStyle(.plain)
+        HStack(alignment: .top, spacing: 12) {
+            AsyncImage(url: comment.avatarURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Circle().fill(PlayerStyle.surface)
+                    .overlay { Text(String(comment.uname.prefix(1))).font(.subheadline.bold()) }
             }
-            messageBody(comment.message, emotes: comment.emotes, pictures: comment.pictures, font: .subheadline)
-            if let hintText = hintText {
-                Text(hintText)
-                    .font(.caption2)
-                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
-            }
-            if comment.nestedCount > 0 {
-                if isExpanded {
-                    ForEach(visibleReplies) { reply in
-                        replyBody(reply)
+            .frame(width: 36, height: 36)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                if pinned {
+                    Label("置顶", systemImage: "pin.fill")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 5) {
+                    Text(comment.uname).lineLimit(1)
+                    if !comment.timeText.isEmpty {
+                        Text("·")
+                        Text(comment.timeText).lineLimit(1)
                     }
-                    threadFooter
-                } else {
-                    Button {
-                        toggle()
-                    } label: {
-                        Label("\(comment.nestedCount) 条回复", systemImage: "arrowshape.turn.up.left")
+                    Spacer(minLength: 0)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.trailing, 30)
+                messageBody(comment.message, emotes: comment.emotes, pictures: comment.pictures, font: .system(size: 15))
+                actions
+                if let hintText {
+                    Text(hintText).font(.caption).foregroundStyle(.secondary)
+                }
+                if comment.nestedCount > 0 {
+                    if isExpanded {
+                        ForEach(visibleReplies) { reply in replyBody(reply) }
+                        threadFooter
+                    } else {
+                        Button { toggle() } label: {
+                            HStack(spacing: 6) {
+                                Text("\(comment.nestedCount) 条回复")
+                                Image(systemName: "chevron.down").font(.caption2)
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color(red: 0.4, green: 0.74, blue: 1))
+                            .frame(minHeight: 32)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .font(.caption2)
-                    .foregroundStyle(Color.secondary)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .overlay(alignment: .topTrailing) {
+            Menu {
+                Button(action: onReport) {
+                    Label("举报", systemImage: "exclamationmark.bubble")
+                }
+                if own {
+                    Button(role: .destructive, action: onDelete) {
+                        Label("删除评论", systemImage: "trash")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .rotationEffect(.degrees(90))
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("评论操作")
+            .offset(x: 10, y: -8)
         }
         #if DEBUG
         // smoke 车道的点赞触发器：可见行把点赞动作挂进 TestHarness，
@@ -719,6 +707,29 @@ struct CommentRow: View {
         #endif
     }
 
+    private var actions: some View {
+        HStack(spacing: 18) {
+            Button { toggleLike() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    Text(CommentLike.countText(isLiked: liked, initialLiked: comment.action == 1, count: comment.like))
+                        .font(.caption)
+                }
+                .frame(minWidth: 44, minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(liked ? "取消点赞" : "点赞")
+            .disabled(isLikingInFlight)
+            Button { onReply(comment) } label: {
+                Image(systemName: "bubble.left")
+                    .frame(width: 44, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("回复")
+        }
+        .font(.system(size: 16))
+        .buttonStyle(.plain)
+    }
     /// feat 101 点赞/取消。未登录（SESSDATA 或 bili_jct 缺一）直接行内
     /// hint 不发网络；已登录乐观翻转，接口失败回退并给出行内原因。
     private func toggleLike() {
@@ -761,7 +772,7 @@ struct CommentRow: View {
             } placeholder: {
                 Circle().fill(Color.primary.opacity(0.12))
             }
-            .frame(width: 20, height: 20)
+            .frame(width: 24, height: 24)
             .clipShape(Circle())
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
@@ -780,10 +791,10 @@ struct CommentRow: View {
                     .font(.caption2)
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))
                 }
-                messageBody(reply.message, emotes: reply.emotes, pictures: reply.pictures, font: .caption)
+                messageBody(reply.message, emotes: reply.emotes, pictures: reply.pictures, font: .subheadline)
             }
         }
-        .padding(.leading, 32)
+        .padding(.vertical, 5)
     }
 
     /// feat 187 评论正文渲染：多行按行拆段（commentSegments），时间戳
@@ -802,7 +813,7 @@ struct CommentRow: View {
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                     if segment.isStamp {
                         Button {
-                            onSeekStamp?(segment.seconds)
+                            onSeekStamp(segment.seconds)
                         } label: {
                             Text(segment.text)
                                 .font(font.weight(.medium))
@@ -905,7 +916,6 @@ struct CommentRow: View {
             }
             .font(.caption2)
             .foregroundStyle(Color.secondary)
-            .padding(.leading, 32)
         } else if threadFailed && needsThreadFetch {
             HStack(spacing: 8) {
                 Text("回复加载失败")
@@ -915,7 +925,6 @@ struct CommentRow: View {
                     .font(.caption2)
                     .buttonStyle(.bordered)
             }
-            .padding(.leading, 32)
         } else if ThreadPagePlan.hasMore(loaded: visibleReplies.count, total: threadTotal) {
             // feat 198 加载更多：loaded 追平 total 收敛消失；pn 由已消
             // 费页数 ceil 折算，半页（25/40）不卡页码。
@@ -927,7 +936,6 @@ struct CommentRow: View {
             .buttonStyle(.plain)
             .font(.caption2)
             .foregroundStyle(Color.secondary)
-            .padding(.leading, 32)
         } else {
             Button {
                 isExpanded = false
@@ -937,7 +945,6 @@ struct CommentRow: View {
             .buttonStyle(.plain)
             .font(.caption2)
             .foregroundStyle(Color.secondary)
-            .padding(.leading, 32)
         }
     }
 

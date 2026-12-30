@@ -106,9 +106,6 @@ private struct LocalHistoryList: View {
                     .buttonStyle(.bordered)
                     .disabled(checked.isEmpty)
                     Button(role: .destructive) {
-                        // feat 300 批量删除挂闸: 按钮只挂起闸, 真删除
-                        // 在确认键触发 (284 范式——同域清除最近播放早已
-                        // 挂闸, 批量行删除摩擦必须≥它)。确认前不退选择。
                         player.beginHistoryBatchDelete(checked)
                     } label: {
                         Label("删除", systemImage: "trash")
@@ -146,9 +143,6 @@ private struct LocalHistoryList: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                // 203: entering selection replaces the rows' play-tap
-                // with checkmark toggles; the menu (with 清除最近播放)
-                // steps aside so the two destructive paths never mix.
                 if isSelecting {
                     Button("取消") { exitSelection() }
                 } else {
@@ -158,7 +152,7 @@ private struct LocalHistoryList: View {
             }
             if !isSelecting {
                 ToolbarItem(placement: .topBarTrailing) {
-                    historyOverflowMenu(playable: Array(playable), entriesEmpty: entries.isEmpty)
+                    historyOverflowMenu(playable: Array(playable))
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
@@ -198,10 +192,7 @@ private struct LocalHistoryList: View {
         #endif
     }
 
-    // 276 cliff ladder: 菜单块从 body 单表达式摘出——ShareLink 行加入后
-    // 整个 body 超出 type-check 预算, 编译器锚在 body 头 (:17:25)。
-    // body 局部值以参数传入, 帮助函数不再引用 matches 派生链。
-    private func historyOverflowMenu(playable: [DemoTrack], entriesEmpty: Bool) -> some View {
+    private func historyOverflowMenu(playable: [DemoTrack]) -> some View {
         Menu {
             Button {
                 playVisible(playable, shuffle: false)
@@ -222,40 +213,10 @@ private struct LocalHistoryList: View {
                 }
             }
             .pickerStyle(.inline)
-            // feat 276 播放历史导出 CSV: 文本经系统分享面板
-            // 出去, 与 226 统计导出同门; 内容真源
-            // player.historyCSV (recentBvids 序, epoch 秒)。
-            ShareLink(item: player.historyCSV) {
-                Label("导出 CSV", systemImage: "square.and.arrow.up")
-            }
-            .disabled(entriesEmpty)
-            // feat 286 清除播放历史二次确认: 菜单项只挂起闸, 真清理在
-            // 确认键触发 (284 范式——重破坏动作摩擦必须≥轻的行级删除)。
-            Button("清除最近播放", role: .destructive) { player.beginHistoryClear() }
-                .disabled(entriesEmpty)
         } label: {
             Image(systemName: "ellipsis.circle")
         }
         .accessibilityLabel("历史记录操作")
-        // isPresented 绑 pendingHistoryClear, 取消经 cancelHistoryClear
-        // 回 false, 不动任何记录 (284 CacheView 弹窗同构)。
-        .confirmationDialog(
-            Text(PlaybackState.HistoryClearPrompt.confirmTitle()),
-            isPresented: Binding(
-                get: { player.pendingHistoryClear },
-                set: { if !$0 { player.cancelHistoryClear() } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) {
-                player.confirmHistoryClear()
-            } label: {
-                Text(PlaybackState.HistoryClearPrompt.actionLabel())
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(PlaybackState.HistoryClearPrompt.confirmMessage(count: player.recentBvids.count))
-        }
     }
 
     private func playVisible(_ tracks: [DemoTrack], shuffle: Bool) {

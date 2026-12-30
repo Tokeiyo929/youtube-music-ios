@@ -11,7 +11,7 @@ enum MusicCloudState {
         "local_video_quality_qn", "local_cache_quota_mb",
         "local_audio_quality_id", "local_subtitle_lan", "local_download_quality_id",
         "local_cellular_quality_id", "local_repeat_mode", "local_shuffle_on",
-        "local_volume", "local_volume_muted", "local_precache_wifi_only",
+        "local_volume", "local_precache_wifi_only",
         "local_smart_downloads_enabled", "local_cache_list_sort", "local_cache_list_query",
         "local_search_face_term",
         "local_crossfade_seconds", "local_data_saver_on", "local_video_playback_on",
@@ -30,7 +30,7 @@ enum MusicCloudState {
     // 兼容旧版快照，合并和恢复时忽略已删除的设置。
     static let retired: Set<String> = [
         "local_fav_subscriptions", "favsync_auto_on", "local_search_face_duration", "local_search_face_kind",
-        "video_gravity", "local_radio_on", "subtitle_cc_on"
+        "video_gravity", "local_radio_on", "subtitle_cc_on", "local_volume_muted"
     ]
     private static let readableFields = fields.union(retired)
 

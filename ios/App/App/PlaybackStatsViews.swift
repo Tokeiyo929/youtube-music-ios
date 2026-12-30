@@ -66,39 +66,6 @@ struct LibraryStatsPage: View {
             .background(Color(uiColor: .systemBackground).ignoresSafeArea())
             .navigationTitle("统计")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: report.csv) {
-                        Label("导出 CSV", systemImage: "square.and.arrow.up")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // feat 334: 重置收听统计——284 族 pending 闸, 文案走
-                    // StatsResetPrompt 纯函数单源; 空表无重置对象禁用。
-                    Button("重置") { player.beginStatsReset() }
-                        .disabled(report.allRows.isEmpty)
-                }
-            }
-            .confirmationDialog(
-                Text(PlaybackState.StatsResetPrompt.confirmTitle()),
-                isPresented: Binding(
-                    get: { player.pendingStatsReset },
-                    set: { if !$0 { player.cancelStatsReset() } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button(PlaybackState.StatsResetPrompt.actionLabel(), role: .destructive) {
-                    player.confirmStatsReset()
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text(PlaybackState.StatsResetPrompt.confirmMessage(count: report.allRows.count))
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let undo = player.statsResetUndoOffer() {
-                    UndoBanner(message: undo.message) { player.undoStatsReset() }
-                }
-            }
         }
         .appColorScheme()
     }

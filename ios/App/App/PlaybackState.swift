@@ -142,11 +142,9 @@ struct PlayMusicLayout {
     }
 
     var titleSize: CGFloat { !expanded ? 18 : (compact ? 21 : 30) }
-    var artistSize: CGFloat { compact ? 14 : 16 }
     var transportHeight: CGFloat { compact ? 58 : 85 }
 
-    // In portrait the square ends at width + 71. The title and artist
-    // centers are at width + 120 and width + 150, then the slider at +194.5.
+    // Keep the title centered between the two feedback buttons.
     var titleInset: CGFloat { !expanded || landscape ? 0 : (compact ? 6 : 30) }
     static let sliderHeight: CGFloat = 35
     static let clockHeight: CGFloat = 24
@@ -289,26 +287,8 @@ struct PlaybackState {
         return total > 0 ? "共 \(count) 首 · 总时长 \(clockText(total))" : "共 \(count) 首"
     }
 
-    /// feat 265 静音 toggle 计划: 静音是独立标志 (isMuted), volume 永不
-    /// 被写 0——引擎侧乘零, 滑条值与上次可闻音量都保住 (YouTube Music
-    /// 音量钮同语义)。规则: 正音量点击→mute; muted 点击→unmute(音量为
-    /// 0 时还原上次可闻值); 未静音但音量恰为 0 点击→还原 (0 音量读作
-    /// 静默, 图标点击是恢复手段); 无上次可闻值且音量为 0→恒等空转。
-    static func volumeMuteToggle(volume: Float, isMuted: Bool, lastNonZero: Float) -> (volume: Float, isMuted: Bool) {
-        if isMuted {
-            return (volume > 0 ? volume : lastNonZero, false)
-        }
-        if volume > 0 {
-            return (volume, true)
-        }
-        return (lastNonZero > 0 ? lastNonZero : volume, false)
-    }
-
-    /// feat 265 音量字形: 静音优先 slash; 否则按 87 胶囊既有相位
-    /// (0/≤0.34/≤0.67/更高)。UI 两处 (87 胶囊 overlay、音量行左钮)
-    /// 共用同一真源, 不容漂移。
-    static func volumeGlyph(volume: Float, isMuted: Bool) -> String {
-        if isMuted || volume <= 0 { return "speaker.slash.fill" }
+    static func volumeGlyph(volume: Float) -> String {
+        if volume <= 0 { return "speaker.slash.fill" }
         if volume > 0.67 { return "speaker.wave.3.fill" }
         if volume > 0.34 { return "speaker.wave.2.fill" }
         return "speaker.wave.1.fill"
@@ -430,7 +410,7 @@ struct PlaybackState {
         }
     }
 
-    static let biliLoginHint = "请在「播放设置」中打开「账号」，扫码登录 B 站后重试。"
+    static let biliLoginHint = "请点按曲库右上角的账号图标，扫码登录 B 站后重试。"
 
     /// 播放失败的自动跳过（YTM's auto-skip on playback failure）：失败曲不
     /// 重播，直接队列下一首；到队尾或连续失败达熔断线返回 nil 停住。

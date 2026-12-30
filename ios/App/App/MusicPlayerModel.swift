@@ -268,44 +268,13 @@ final class MusicPlayerModel {
     /// 外观 choice (LocalColorSchemeStore.Option), loaded with the other
     /// persisted prefs; the home root maps it to a live ColorScheme.
     var appearance: LocalColorSchemeStore.Option = .dark
-    /// App-level loudness (0...1) applied to both players, styled like the
-    /// volume slider YouTube Music sits under the transport controls. The
-    /// choice persists across launches (YouTube Music remembers it too).
+    /// App-level volume for the video edge gesture.
     var volume: Float = 1.0 {
         didSet {
             let clamped = min(max(volume, 0), 1)
             if clamped != volume { volume = clamped }
-            // feat 265: 任何可闻写入都是上次可闻音量的最新真源; 拖滑条
-            // 到正值即解除静音 (YouTube Music 拖音量条同语义)。静音态
-            // 本体的写入走 toggleMute, 不经此门。
-            if clamped > 0 { lastNonZeroVolume = clamped }
-            if isMuted && clamped > 0 && clamped != oldValue {
-                isMuted = false
-                LocalVolumeStore.saveIsMuted(false)
-            }
             guard clamped != oldValue else { return }
             if !isVolumeAdjusting { LocalVolumeStore.save(Double(clamped)) }
-            syncPlayerVolume()
-        }
-    }
-    /// feat 265 静音标志: 独立于 volume, 引擎咽喉乘零而非写 volume=0
-    /// (滑条值与上次可闻音量都不被静音抹掉, ramp 曲线零接触)。跨会话
-    /// 持久化 (YouTube Music 记忆静音)。
-    private(set) var isMuted = LocalVolumeStore.isMuted()
-    /// feat 265: 最近一次可闻音量 (会话域, 不持久化)。音量被拖到 0 或
-    /// 静音中再点击图标时还原的目标; 初始 1.0 兜底。
-    private(set) var lastNonZeroVolume: Float = 1.0
-    /// feat 265 静音 toggle: 计划由纯函数裁决 (volume/isMuted/lastNonZero
-    /// 三入参), 这里只落盘+过咽喉。isMuted 先行——还原写入的 didSet 静音
-    /// 门已失效; 音量恒等时 (0.7 mute→0.7) didSet 不触发, 静音翻转本身
-    /// 必须显式过咽喉重写引擎电平。
-    func toggleMute() {
-        let plan = PlaybackState.volumeMuteToggle(volume: volume, isMuted: isMuted, lastNonZero: lastNonZeroVolume)
-        isMuted = plan.isMuted
-        LocalVolumeStore.saveIsMuted(plan.isMuted)
-        if plan.volume != volume {
-            volume = plan.volume
-        } else {
             syncPlayerVolume()
         }
     }
@@ -522,8 +491,6 @@ final class MusicPlayerModel {
         repeatMode = LocalPlaybackModeStore.repeatMode()
         if let savedVolume = LocalVolumeStore.volume() {
             volume = Float(savedVolume)
-            // feat 265: 回读即定上次可闻音量; 持久态为 0 时保持 1.0 兜底。
-            if Float(savedVolume) > 0 { lastNonZeroVolume = Float(savedVolume) }
         }
         lyricScale = LocalLyricScaleStore.scale() ?? 1.0
         appearance = LocalColorSchemeStore.option()
@@ -618,9 +585,8 @@ final class MusicPlayerModel {
         seasonSongSort = sort
         note("season song sort=" + (sort?.rawValue ?? "nil"))
     }
-    /// feat 252 (退出登录): 凭据清场走 core BiliCredentialsSignOut.perform
-    /// (清 SESSDATA/bili_jct 两键 + 落旗), 账号页凭据行由 refresh() 重读翻面。
-    /// 退出后烘焙种子被旗门静默, 重新持有凭据只能走 save 非空路径。
+    #if DEBUG
+    // The account smoke fixture needs to clear its own test credentials.
     func signOutBiliCredentials() {
         likeSync.resetSession()
         let hadAny = BiliCredentialsSignOut.perform()
@@ -636,34 +602,7 @@ final class MusicPlayerModel {
         BiliDirectClient.shared.invalidateAccountMidCache()
         note("bili sign out cleared=" + String(hadAny))
     }
-
-    // MARK: Bili sign-out confirmation (feat 347)
-
-    /// feat 347 退出登录二次确认：挂起待执行的登出 (284 pending 闸范式,
-    /// 334 StatsResetPrompt 同族第二成员)。账号页凭据行菜单原本视图本地
-    /// @State + .alert 破坏确认, 是全站最后一个游离在 pending 闸之外的
-    /// 破坏面 (B-1 审计)。没有撤销条——凭据清场后重新登录只能走扫码,
-    /// 代码无法恢复 (346 移出分组/334 清零统计都可回滚, 这里语义更重,
-    /// 破坏梯度对齐 288 删除分组二次确认而非撤销族)。
-    var pendingBiliSignOut = false
-
-    func beginBiliSignOut() {
-        pendingBiliSignOut = true
-    }
-
-    func cancelBiliSignOut() {
-        pendingBiliSignOut = false
-    }
-
-    /// 确认执行：先摘闸再清场 (284 判例: confirm 先摘闸, 弹窗随
-    /// isPresented 消失, 真清理随后)。现役本体 signOutBiliCredentials
-    /// (252) 原路调用, probe 车道也直走本体。
-    func confirmBiliSignOut() {
-        guard pendingBiliSignOut else { return }
-        pendingBiliSignOut = false
-        signOutBiliCredentials()
-    }
-
+    #endif
     /// feat 325 歌单自定义封面移除撤销: 撤销族第十八成员, 68 菜单
     /// 「恢复默认封面」破坏面补齐。单槽快照 + 5 秒窗口, 与 324 同族;
     /// 窗口内重新设置任何封面 (含从相册选图) 会盖掉更新动作, offer 门
@@ -1607,11 +1546,7 @@ final class MusicPlayerModel {
         return playbackOrder.automaticNext(repeatMode)
     }
 
-    /// YouTube Music's history management: wipes the local recent-play
-    /// list, so the queue sheet's 最近播放 section folds away. Play tallies
-    /// and likes stay untouched — this only clears the "when" record.
-    /// feat 307: the wipe arms the same undo pill as a row/batch delete —
-    /// 全清是最大破坏面, 撤销收益最大。
+    #if DEBUG
     func clearPlayHistory() {
         let snaps = LocalPlayHistory.snapshots(for: Set(LocalPlayHistory.recentBvids()))
         LocalPlayHistory.clearAll()
@@ -1623,7 +1558,7 @@ final class MusicPlayerModel {
         }
         note("history cleared")
     }
-
+    #endif
     func removePlayHistory(bvid: String) {
         removePlayHistoryBatch([bvid])
     }
@@ -3920,12 +3855,7 @@ final class MusicPlayerModel {
         }
     }
 
-    // MARK: History clear confirmation (feat 286)
-
-    /// feat 286 清除播放历史二次确认: 弹窗挂起的清除动作 (284 pending 闸
-    /// 同范式)。「清除最近播放」两个菜单一键清空整个最近播放记录, 而更轻
-    /// 的单条/批量删除都是明确选中的行——破坏梯度倒挂。挂在 model 而非
-    /// 视图本地, 烟测探针可直驱同一闸门, 两个菜单入口共用一把闸。
+    #if DEBUG
     var pendingHistoryClear = false
 
     func beginHistoryClear() {
@@ -3944,7 +3874,7 @@ final class MusicPlayerModel {
         pendingHistoryClear = false
         clearPlayHistory()
     }
-
+    #endif
     // MARK: Playlist delete confirmation (feat 287)
 
     /// feat 287 删除歌单二次确认: 挂起待删歌单名 (284 pending 闸同范式,
@@ -4231,10 +4161,7 @@ final class MusicPlayerModel {
         return true
     }
 
-    // MARK: Fav unsubscribe confirmation (feat 301)
-
-    // MARK: Listening stats reset confirmation + undo (feat 334)
-
+    #if DEBUG
     var pendingStatsReset = false
 
     func beginStatsReset() {
@@ -4289,7 +4216,7 @@ final class MusicPlayerModel {
         note("stats reset undone")
         return true
     }
-
+    #endif
     // MARK: Cache orphans (feat 224)
 
     /// feat 224 缓存孤儿清理的保留集：五个播放面真实持有 bvid 的并——
@@ -4978,9 +4905,7 @@ final class MusicPlayerModel {
         let sleep = sleepTimer.deadline.map {
             PlaybackState.fadeVolume(secondsRemaining: $0.timeIntervalSinceNow, fadeSpan: SleepTimer.fadeSpan)
         } ?? 1
-        // feat 265: 静音在咽喉乘零——volume 属性保持滑条真值, ramp 曲线
-        // (transition/sleep 乘数) 与响度增益零接触。
-        let level = min(1, (isMuted ? Float(0) : volume) * loudnessAmp * Float(transition * sleep))
+        let level = min(1, volume * loudnessAmp * Float(transition * sleep))
         audioPlayer.volume = level
         videoPlayer.volume = level
     }
@@ -5072,11 +4997,7 @@ final class MusicPlayerModel {
         note("响度目标 → \(Int(value)) LUFS")
     }
 
-    // MARK: feat 276 播放历史导出 CSV
-    /// 行序沿用 recentBvids 顺序 (最近在前), 标题/艺人走 historyTrack,
-    /// 缺曲库行时回退 titleSnapshots (HistoryPage 显示同款回退), 艺人空串;
-    /// 时间戳 epoch 秒 Int 直出。Release 面——LibraryCollections ShareLink
-    /// 直呼 player.historyCSV (曾裹 #if DEBUG 被 CI Release 整块编译掉)。
+    #if DEBUG
     var historyCSV: String {
         HistoryCSV.document(rows: recentBvids.compactMap { bvid in
             guard let playedAt = lastPlayedTable[bvid] else { return nil }
@@ -5089,7 +5010,6 @@ final class MusicPlayerModel {
         })
     }
 
-    #if DEBUG
     // MARK: - Smoke fixtures
 
     private var libraryBeforeFixture: [DemoTrack]?

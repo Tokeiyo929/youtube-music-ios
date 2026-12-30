@@ -426,12 +426,10 @@ struct PanelTransportBar: View {
             Button(action: openPlayer) {
                 HStack(spacing: PlayerStyle.rowGap) {
                     SongThumbnail(url: player.track.artworkURL, size: PlayMusicLayout.foldedArt)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(player.track.title).font(.system(size: 18, weight: .bold)).minimumScaleFactor(0.8)
-                        Text(player.track.artist).font(PlayerStyle.songSubtitle).foregroundStyle(PlayerStyle.muted)
-                    }
-                    .lineLimit(1)
-                    .multilineTextAlignment(.leading)
+                    Text(player.track.title)
+                        .font(.system(size: 18, weight: .bold))
+                        .minimumScaleFactor(0.8)
+                        .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
@@ -534,17 +532,6 @@ struct PlayerPreferencesView: View {
             Form {
                 playbackPreferences
                 networkPreferences
-                Section {
-                    Button { player.isAccountPresented = true } label: {
-                        HStack {
-                            Label("账号", systemImage: "person.crop.circle")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
             }
             .settingsList()
             .navigationTitle("播放设置")
@@ -622,7 +609,7 @@ struct MusicSyncSection: View {
                 Text(cloud.status).font(.footnote).foregroundStyle(.secondary)
             }
         } header: { Text("云同步") } footer: {
-            Text("曲库、点赞、收藏、历史、队列和设置自动同步到 Neon。退出或切换 B 站账号不会切换曲库。")
+            Text("曲库、点赞、收藏、历史、队列和设置自动同步到 Neon。")
         }
     }
 }
@@ -670,7 +657,7 @@ struct AccountView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("未登录").font(.headline)
-                            Text("扫码登录后解锁 评论点赞与收藏。")
+                            Text("扫码登录后可以点赞、收藏和发表评论。")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                         }
@@ -698,17 +685,6 @@ struct AccountView: View {
                         Label("扫码登录", systemImage: "qrcode")
                     }
                 }
-                // feat 252: 退出登录——清两键+落旗 (装机种子门), 账号行由
-                // refresh() 重读翻面。凭据不存在时按钮无意义, 不呈现。
-                if hasCredential {
-                    Button(role: .destructive) {
-                        player.beginBiliSignOut()
-                    } label: {
-                        Label(PlaybackState.SignOutPrompt.actionLabel(), systemImage: "rectangle.portrait.and.arrow.right")
-                    }
-                }
-            } footer: {
-                Text("未登录也能浏览，扫码登录后解锁 评论点赞与收藏。")
             }
             MusicSyncSection()
             }
@@ -734,22 +710,6 @@ struct AccountView: View {
         // 扫码登录确认后返回自动重读身份——不依赖用户记得点「刷新身份」。
         .onChange(of: player.isQRLoginPresented) { _, isPresented in
             if !isPresented { Task { await refresh() } }
-        }
-        // feat 347: 退出登录二次确认迁 284 pending 闸三件套 (334 同族)——
-        // 闸住 model, 弹窗随 isPresented 消失, 确认腿走 confirmBiliSignOut
-        // 摘闸后原路调 signOutBiliCredentials (252)。文案三件走 SignOutPrompt
-        // 单源, 确认键与菜单按钮同词。
-        .alert(PlaybackState.SignOutPrompt.confirmTitle(), isPresented: Binding(
-            get: { player.pendingBiliSignOut },
-            set: { if !$0 { player.cancelBiliSignOut() } }
-        )) {
-            Button(PlaybackState.SignOutPrompt.actionLabel(), role: .destructive) {
-                player.confirmBiliSignOut()
-                Task { await refresh() }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text(PlaybackState.SignOutPrompt.confirmMessage())
         }
     }
 
