@@ -223,7 +223,6 @@ struct MusicHomeView: View {
     private func sheetContent(_ sheet: PlayerSheet) -> some View {
         switch sheet {
         case .queue, .lyrics: EmptyView() // Handled in playerSurface.
-        case .trackInfo: trackInfoSheet
         case .cache: CacheView()
         case .diagnostics: NerdStatsSheet()
         case .preferences: PlayerPreferencesView()
@@ -336,22 +335,6 @@ struct MusicHomeView: View {
         .contentShape(Rectangle())
         .simultaneousGesture(panelSwipe(expanding: false),
                              including: player.mode == .video ? .all : .subviews)
-    }
-
-    private var trackInfoSheet: some View {
-        ScrollView {
-            Text(player.track.title)
-                .font(.headline)
-                .textSelection(.enabled)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 29)
-                .padding(.vertical, 32)
-        }
-        .presentationDetents([.height(140), .medium])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(PlayerStyle.bar)
-        .preferredColorScheme(.dark)
     }
 
     private var modePicker: some View {
@@ -526,7 +509,13 @@ struct MusicHomeView: View {
     }
 
     private func titleBlock(_ layout: PlayMusicLayout) -> some View {
-        let full = expanded && !layout.compact
+        let title = Text(player.track.title)
+            .font(.system(size: layout.titleSize, weight: expanded ? .heavy : .bold))
+            .minimumScaleFactor(0.8)
+            .multilineTextAlignment(expanded ? .center : .leading)
+            .lineLimit(expanded && !layout.compact ? 2 : 1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: expanded ? .center : .leading)
         return HStack(spacing: 0) {
             if expanded {
                 Button {
@@ -543,21 +532,7 @@ struct MusicHomeView: View {
                     }
                 }
                 .transition(.scale.combined(with: .opacity))
-            }
-            Button {
-                if expanded { player.presentedSheet = .trackInfo } else { openPlayer() }
-            } label: {
-                Text(player.track.title)
-                    .font(.system(size: layout.titleSize, weight: expanded ? .heavy : .bold))
-                    .minimumScaleFactor(0.8)
-                    .multilineTextAlignment(expanded ? .center : .leading)
-                    .lineLimit(full ? 2 : 1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: expanded ? .center : .leading)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityHint(expanded ? "查看完整标题" : "打开播放器")
-            if expanded {
+                title.accessibilityAddTraits(.isHeader)
                 Button {
                     let wasLiked = player.isLiked
                     player.toggleLike()
@@ -568,6 +543,10 @@ struct MusicHomeView: View {
                 .accessibilityLabel(player.isLiked ? "取消点赞" : "点赞")
                 .transition(.scale.combined(with: .opacity))
             } else {
+                Button(action: openPlayer) {
+                    title.contentShape(Rectangle())
+                }
+                .accessibilityHint("打开播放器")
                 HStack(spacing: 8) {
                     PlaybackToggleButton(model: player, size: 44, iconSize: 17, tint: .white)
                     Button { player.skipForward() } label: {
@@ -592,12 +571,6 @@ struct MusicHomeView: View {
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }
-
-    #if DEBUG
-    func harnessExpandTrackDetails(_ expanded: Bool) {
-        player.presentedSheet = expanded ? .trackInfo : nil
-    }
-    #endif
 
     private func playMusicView(size: CGSize, safeTop: CGFloat, docked: Bool) -> some View {
         let layout = PlayMusicLayout(size: size, expanded: expanded, video: player.mode == .video, safeTop: safeTop)

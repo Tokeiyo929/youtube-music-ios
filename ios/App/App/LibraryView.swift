@@ -79,12 +79,6 @@ struct LibraryView: View {
         MusicPageHeader {
             Text("曲库").font(PlayerStyle.heading).accessibilityAddTraits(.isHeader)
         } actions: {
-            RoutePicker().frame(width: 44, height: 44).accessibilityLabel("隔空播放")
-            Button { player.selectedTab = .search } label: {
-                Image(systemName: "magnifyingglass")
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("搜索")
             Button { player.isAccountPresented = true } label: {
                 Image(systemName: "person.crop.circle.fill").font(.system(size: 20))
                     .frame(width: 44, height: 44).contentShape(Rectangle())

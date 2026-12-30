@@ -7777,9 +7777,6 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.isPlayerPresented = true
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        // 通过与曲名按钮相同的入口打开曲目信息。
-        harnessExpandTrackDetails(true)
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
         let cap1 = PlaybackState.radioSourceCaption(seedTitle: player.radioSeedTitle) ?? "nil"
         player.note("radio source probe caption1=\(cap1)")
         print("HARNESS radioSourceProbe: caption1=\(cap1), marker 1"); fflush(stdout)
@@ -7799,7 +7796,6 @@ extension MusicHomeView {
         }
         // Teardown: radio 态与队列各回各的快照; store 键全程未碰,
         // restored marker 是本窗唯一残留。
-        harnessExpandTrackDetails(false)
         player.isPlayerPresented = false
         player.harnessRestoreRadioSource()
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
@@ -7813,7 +7809,7 @@ extension MusicHomeView {
     }
 
 
-    // 分别在有、无队列来源时检查曲目信息，确保两种状态的布局一致。
+    // 分别在有、无队列来源时检查播放页，确保标题的布局一致。
     func runQueueOriginProbe() async {
         print("HARNESS queueOriginProbe: waiting for 261 restored"); fflush(stdout)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -7829,8 +7825,6 @@ extension MusicHomeView {
         try? await Task.sleep(nanoseconds: 800_000_000)
         player.isPlayerPresented = true
         try? await Task.sleep(nanoseconds: 2_500_000_000)
-        harnessExpandTrackDetails(true)
-        try? await Task.sleep(nanoseconds: 800_000_000)
         let cap1 = PlaybackState.queueOriginCaption(origin: player.queueOrigin) ?? "nil"
         player.note("queue origin probe caption1=\(cap1)")
         print("HARNESS queueOriginProbe: caption1=\(cap1), marker 1"); fflush(stdout)
@@ -7838,7 +7832,7 @@ extension MusicHomeView {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             TestHarness.waitForAck("262-queue-origin") { cont.resume() }
         }
-        // 清空模型中的来源，再拍同一个弹窗。
+        // 清空来源后再次记录播放页。
         player.harnessSeedQueueOrigin(origin: nil)
         try? await Task.sleep(nanoseconds: 600_000_000)
         let cap2 = PlaybackState.queueOriginCaption(origin: player.queueOrigin) ?? "nil"
@@ -7850,7 +7844,6 @@ extension MusicHomeView {
         }
         // Teardown: origin 与队列各回各的快照; store 键全程未碰,
         // restored marker 是本窗唯一残留。
-        harnessExpandTrackDetails(false)
         player.harnessRestoreQueueOrigin()
         player.isPlayerPresented = false
         player.harnessRestoreQueue(storedRows: preRows, storedIndex: preIndex, storedTrack: preTrack)
