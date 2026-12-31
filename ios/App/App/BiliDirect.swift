@@ -928,25 +928,31 @@ struct BiliFavFolderSummary: Identifiable, Equatable {
     let title: String
     let mediaCount: Int
     var isDefault: Bool = false
+    // Only a folder query scoped to a resource can tell us membership.
+    var containsVideo: Bool?
 
     static func decode(_ data: Data) -> [BiliFavFolderSummary]? {
         decodePage(data)?.folders
     }
 
-    static func decodePage(_ data: Data) -> (folders: [BiliFavFolderSummary], hasMore: Bool)? {
+    static func decodePage(_ data: Data, requireMembership: Bool = false) -> (folders: [BiliFavFolderSummary], hasMore: Bool)? {
         struct Folder: Decodable {
             let id: Int?
             let title: String?
             let count: Int
             let isDefault: Bool
+            let containsVideo: Bool?
             enum CodingKeys: String, CodingKey {
                 case id, title, mediaID = "media_id", count = "media_count", isDefault = "is_default"
+                case favState = "fav_state"
             }
             init(from decoder: Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
                 id = BiliVideoDetail.flexibleInt(c, .id) ?? BiliVideoDetail.flexibleInt(c, .mediaID)
                 title = try? c.decode(String.self, forKey: .title)
                 count = BiliVideoDetail.flexibleInt(c, .count) ?? 0
+                containsVideo = (try? c.decode(Bool.self, forKey: .favState))
+                    ?? BiliVideoDetail.flexibleInt(c, .favState).flatMap { [0: false, 1: true][$0] }
                 isDefault = (try? c.decode(Bool.self, forKey: .isDefault))
                     ?? (BiliVideoDetail.flexibleInt(c, .isDefault) == 1)
             }
@@ -978,11 +984,40 @@ struct BiliFavFolderSummary: Identifiable, Equatable {
         let folders = payload.data.list.compactMap { folder -> BiliFavFolderSummary? in
             guard let id = folder.id, id > 0, let title = folder.title, !title.isEmpty else { return nil }
             return BiliFavFolderSummary(id: String(id), title: title, mediaCount: folder.count,
-                                        isDefault: folder.isDefault || title == "默认收藏夹")
+                                        isDefault: folder.isDefault || title == "默认收藏夹",
+                                        containsVideo: folder.containsVideo)
+        }
+        if requireMembership {
+            guard folders.count == payload.data.list.count,
+                  folders.allSatisfy({ $0.containsVideo != nil }),
+                  Set(folders.map(\.id)).count == folders.count else { return nil }
         }
         guard payload.data.list.isEmpty || !folders.isEmpty else { return nil }
         return (folders, payload.data.hasMore)
     }
+}
+
+struct FavoriteSelection: Identifiable {
+    let bvid: String
+    let folders: [BiliFavFolderSummary]
+    let original: Set<String>
+    var selected: Set<String>
+    var id: String { bvid }
+
+    // In-memory only. Discard edits if the login changes while the sheet is open.
+    fileprivate let sessionMarker: Int
+
+    init?(bvid: String, folders: [BiliFavFolderSummary], sessionMarker: Int) {
+        self.sessionMarker = sessionMarker
+        guard !folders.isEmpty, folders.allSatisfy({ $0.containsVideo != nil }) else { return nil }
+        self.bvid = bvid
+        self.folders = folders
+        original = Set(folders.filter { $0.containsVideo == true }.map(\.id))
+        selected = original
+    }
+
+    var additions: [String] { selected.subtracting(original).sorted() }
+    var removals: [String] { original.subtracting(selected).sorted() }
 }
 
 /// Space exposes a recent window, not an exhaustive history. A missing
@@ -1312,7 +1347,7 @@ final class BiliDirectClient {
         cachedAccountMid = nil
     }
 
-    private func likeRead(_ path: String, referer: String, defaults: UserDefaults) async throws -> Data {
+    private func accountRead(_ path: String, referer: String, defaults: UserDefaults) async throws -> Data {
         guard let sessionID = BiliSessdataKey.value(defaults: defaults) else { throw BiliDirectError.needLogin }
         let cookie = await authedCookie(sessdata: sessionID, jct: BiliJctKey.value(defaults: defaults) ?? "")
         try Task.checkCancellation()
@@ -1332,7 +1367,7 @@ final class BiliDirectClient {
     }
 
     func accountMid(defaults: UserDefaults = .standard) async throws -> Int {
-        let data = try await likeRead("/x/web-interface/nav", referer: "https://www.bilibili.com/", defaults: defaults)
+        let data = try await accountRead("/x/web-interface/nav", referer: "https://www.bilibili.com/", defaults: defaults)
         guard let account = BiliNavAccount.decode(data), account.isLogin,
               let mid = account.mid, mid > 0 else { throw BiliDirectError.needLogin }
         cachedAccountMid = Int(mid)
@@ -1341,7 +1376,7 @@ final class BiliDirectClient {
 
     func likedVideos(defaults: UserDefaults = .standard) async throws -> [BiliLiked.Row] {
         let mid = try await accountMid(defaults: defaults)
-        let data = try await likeRead("/x/space/like/video?vmid=\(mid)",
+        let data = try await accountRead("/x/space/like/video?vmid=\(mid)",
                                       referer: "https://space.bilibili.com/\(mid)/", defaults: defaults)
         guard let rows = BiliLiked.recent(data) else { throw BiliDirectError.badLikedResponse }
         return rows
@@ -1349,10 +1384,21 @@ final class BiliDirectClient {
 
     func hasLikedVideo(_ bvid: String, defaults: UserDefaults = .standard) async throws -> Bool {
         guard BiliIDConverter.aid(from: bvid) != nil else { throw BiliDirectError.badBvid }
-        let data = try await likeRead("/x/web-interface/archive/has/like?bvid=\(bvid)",
+        let data = try await accountRead("/x/web-interface/archive/has/like?bvid=\(bvid)",
                                       referer: "https://www.bilibili.com/video/\(bvid)/", defaults: defaults)
         guard let liked = BiliLiked.status(data) else { throw BiliDirectError.badLikedResponse }
         return liked
+    }
+
+    func hasFavoritedVideo(_ bvid: String, defaults: UserDefaults = .standard) async throws -> Bool {
+        guard let aid = BiliIDConverter.aid(from: bvid) else { throw BiliDirectError.badBvid }
+        let body = try await accountRead("/x/v2/fav/video/favoured?aid=\(aid)",
+                                      referer: "https://www.bilibili.com/video/\(bvid)/", defaults: defaults)
+        struct Response: Decodable {
+            struct Status: Decodable { let favoured: Bool }
+            let data: Status
+        }
+        return try JSONDecoder().decode(Response.self, from: body).data.favoured
     }
 
     /// 用当前账号读取收藏，包括不公开的收藏夹。
@@ -1392,7 +1438,19 @@ final class BiliDirectClient {
         return try await favoriteFolders(cookie: cookie, aid: nil)
     }
 
-    private func favoriteFolders(cookie: String, aid: UInt64?) async throws -> [BiliFavFolderSummary] {
+    func favoriteSelection(bvid: String, defaults: UserDefaults = .standard) async throws -> FavoriteSelection {
+        guard let aid = BiliIDConverter.aid(from: bvid) else { throw BiliDirectError.badBvid }
+        guard let session = BiliSessdataKey.value(defaults: defaults) else { throw BiliDirectError.needLogin }
+        let cookie = await authedCookie(sessdata: session, jct: BiliJctKey.value(defaults: defaults) ?? "")
+        let folders = try await favoriteFolders(cookie: cookie, aid: aid, membership: true)
+        guard BiliSessdataKey.value(defaults: defaults) == session else { throw BiliDirectError.needLogin }
+        guard let selection = FavoriteSelection(bvid: bvid, folders: folders, sessionMarker: session.hashValue) else {
+            throw BiliDirectError.badFavResponse
+        }
+        return selection
+    }
+
+    private func favoriteFolders(cookie: String, aid: UInt64?, membership: Bool = false) async throws -> [BiliFavFolderSummary] {
         // Use the same account snapshot for nav, folder lookup and the eventual mutation.
         func read(_ path: String, optionalList: Bool = false) async throws -> Data {
             try Task.checkCancellation()
@@ -1434,8 +1492,9 @@ final class BiliDirectClient {
         let base = "/x/v3/fav/folder/created/"
         let resource = aid.map { "&type=2&rid=\($0)" } ?? ""
         let all = try await read(base + "list-all?up_mid=\(mid)" + resource, optionalList: true)
-        if let result = BiliFavFolderSummary.decodePage(all), !result.folders.isEmpty, !result.hasMore,
-           aid == nil || result.folders.contains(where: \.isDefault) {
+        if let result = BiliFavFolderSummary.decodePage(all, requireMembership: membership),
+           !result.folders.isEmpty, !result.hasMore,
+           membership || aid == nil || result.folders.contains(where: \.isDefault) {
             return result.folders
         }
 
@@ -1444,11 +1503,16 @@ final class BiliDirectClient {
         var folders: [BiliFavFolderSummary] = []
         var page = 1
         while true {
-            let data = try await read(base + "list?up_mid=\(mid)&pn=\(page)&ps=20")
-            guard let result = BiliFavFolderSummary.decodePage(data) else { throw BiliDirectError.badFavResponse }
+            let data = try await read(base + "list?up_mid=\(mid)&pn=\(page)&ps=20" + (membership ? resource : ""))
+            guard let result = BiliFavFolderSummary.decodePage(data, requireMembership: membership) else {
+                throw BiliDirectError.badFavResponse
+            }
             let fresh = result.folders.filter { seen.insert($0.id).inserted }
             folders.append(contentsOf: fresh)
-            if !result.hasMore || fresh.isEmpty || (aid != nil && folders.contains(where: \.isDefault)) {
+            if membership && (fresh.count != result.folders.count || (result.hasMore && fresh.isEmpty)) {
+                throw BiliDirectError.badFavResponse
+            }
+            if !result.hasMore || fresh.isEmpty || (!membership && aid != nil && folders.contains(where: \.isDefault)) {
                 return folders
             }
             page += 1
@@ -2251,7 +2315,31 @@ final class BiliDirectClient {
                 return .rejected(reason: "B 站未返回有效收藏夹，请稍后重试")
             }
         }
-        guard let folderID = UInt64(fid), folderID > 0 else { return .rejected(reason: "收藏夹 ID 无效") }
+        return try await submitFavorites(bvid: bvid, aid: aid, add: add ? [fid] : [], remove: add ? [] : [fid],
+                                         sessdata: sessdata, jct: jct, cookie: cookie, defaults: defaults)
+    }
+
+    func applyFavorites(_ selection: FavoriteSelection, defaults: UserDefaults = .standard) async throws -> BiliFavOutcome {
+        guard let sessdata = BiliSessdataKey.value(defaults: defaults),
+              let jct = BiliJctKey.value(defaults: defaults) else { return .notLoggedIn }
+        guard selection.sessionMarker == sessdata.hashValue else { return .notLoggedIn }
+        guard let aid = BiliIDConverter.aid(from: selection.bvid) else { throw BiliDirectError.badBvid }
+        guard selection.selected.isSubset(of: Set(selection.folders.map(\.id))) else {
+            return .rejected(reason: "收藏夹 ID 无效")
+        }
+        if selection.selected == selection.original { return .ok }
+        let cookie = await authedCookie(sessdata: sessdata, jct: jct)
+        return try await submitFavorites(bvid: selection.bvid, aid: aid, add: selection.additions,
+                                         remove: selection.removals, sessdata: sessdata, jct: jct,
+                                         cookie: cookie, defaults: defaults)
+    }
+
+    private func submitFavorites(bvid: String, aid: UInt64, add: [String], remove: [String],
+                                 sessdata: String, jct: String, cookie: String,
+                                 defaults: UserDefaults) async throws -> BiliFavOutcome {
+        guard (add + remove).allSatisfy({ (UInt64($0) ?? 0) > 0 }) else {
+            return .rejected(reason: "收藏夹 ID 无效")
+        }
         try Task.checkCancellation()
         guard BiliSessdataKey.value(defaults: defaults) == sessdata,
               BiliJctKey.value(defaults: defaults) == jct else { return .notLoggedIn }
@@ -2263,15 +2351,17 @@ final class BiliDirectClient {
         r.setValue("https://www.bilibili.com", forHTTPHeaderField: "Origin")
         r.httpBody = VideoFav.dealPayload(
             rid: aid, csrf: jct,
-            addMediaIds: add ? [fid] : [],
-            delMediaIds: add ? [] : [fid]
+            addMediaIds: add,
+            delMediaIds: remove
         ).data(using: .utf8)
         let (data, response) = try await session.data(for: r)
         if (response as? HTTPURLResponse)?.statusCode == 401 { return .notLoggedIn }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             return .rejected(reason: "B 站请求失败，请稍后重试")
         }
-        return VideoFav.outcome(from: data)
+        guard BiliSessdataKey.value(defaults: defaults) == sessdata,
+              BiliJctKey.value(defaults: defaults) == jct else { return .notLoggedIn }
+        return VideoFav.outcome(from: data, adding: !add.isEmpty, removing: !remove.isEmpty)
     }
 
     /// feat 103 发表主楼评论：POST x/v2/reply/add。免 wbi 但必带 SESSDATA
@@ -2823,17 +2913,16 @@ enum VideoFav {
     /// （11010 收藏夹满一类；bilibili-API-collect 已归档清空无码表，
     /// 人话由服务端给，不本地映射不脑补——PlaybackState:2063 同哲学）。
     /// message 空/纯空白退裸 code。真机 favVideo 只剩网络+证据打印。
-    /// 11201/11202 幂等码归 ok：终态已达成（已在夹/已移出），不回拒
-    /// 单——本地回声模型下重复 add 是常态（按钮无门 add-only），回声
-    /// 漂移落到服务端就是这两个码，当拒单报「B 站收藏被拒」是误报。
-    static func outcome(from body: Data) -> BiliFavOutcome {
+    /// Only accept idempotent responses that match the requested operation.
+    static func outcome(from body: Data, adding: Bool = true, removing: Bool = false) -> BiliFavOutcome {
         struct Envelope: Decodable { let code: Int?; let message: String? }
         guard BiliGaia.voucher(in: body) == nil,
               let env = try? JSONDecoder().decode(Envelope.self, from: body), let code = env.code else {
             return .rejected(reason: "风控挑战")
         }
         if code == 0 { return .ok }
-        if code == 11201 || code == 11202 { return .ok }
+        if code == 11201 && adding && !removing { return .ok }
+        if code == 11202 && removing && !adding { return .ok }
         if code == -101 { return .notLoggedIn }
         let msg = env.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if msg.isEmpty { return .rejected(reason: "服务端 code=\(code)") }

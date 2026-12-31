@@ -746,6 +746,7 @@ struct RemoteTrackRow: View {
     var showsPlayCount = true
     var showsMenu = false
     var partCount: Int? = nil
+    var favoriteFolderID: String? = nil
     var onCurrentTap: (() -> Void)? = nil
     var videoAction: ((VideoAction) async -> Void)? = nil
     var playlistRow: (isCurrent: Bool, isQueued: Bool, play: () -> Void)? = nil
@@ -843,7 +844,7 @@ struct RemoteTrackRow: View {
         let exact = playlistRow != nil || partCount == 1
         let track = exact ? cid.map { player.searchTrack(item, cid: $0, page: page) } : nil
         return VideoMenuActions(item: item, track: track, offersNext: !isCurrent,
-                                isQueued: isQueued, perform: perform)
+                                isQueued: isQueued, favoriteFolderID: favoriteFolderID, perform: perform)
             .disabled(pending)
     }
 

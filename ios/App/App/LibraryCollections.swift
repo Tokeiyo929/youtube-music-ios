@@ -548,9 +548,7 @@ struct FavFoldersPage: View {
     var embedded = false
     var onPick: ((BiliFavFolderSummary) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
-    #if DEBUG
     @Environment(MusicPlayerModel.self) private var player
-    #endif
 
     private enum Phase {
         case loading, needLogin, failed
@@ -586,6 +584,7 @@ struct FavFoldersPage: View {
                         } else {
                             NavigationLink {
                                 FavoriteVideosPage(folder: folder)
+                                    .id(player.favoriteRevision)
                             } label: {
                                 folderLabel(folder)
                             }
@@ -654,6 +653,53 @@ struct FavFoldersPage: View {
     }
 }
 
+/// Edit the same folder membership Bilibili returned for this video.
+struct FavoriteEditor: View {
+    @State var selection: FavoriteSelection
+    let save: (FavoriteSelection) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(selection.folders) { folder in
+                let checked = selection.selected.contains(folder.id)
+                Button {
+                    if checked { selection.selected.remove(folder.id) }
+                    else { selection.selected.insert(folder.id) }
+                } label: {
+                    HStack {
+                        Text(folder.title)
+                        Spacer()
+                        Image(systemName: checked ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(checked ? .isSelected : [])
+            }
+            .musicList()
+            .navigationTitle("选择收藏夹")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        save(selection)
+                        dismiss()
+                    }
+                    .disabled(selection.original == selection.selected)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 private struct FavoriteVideosPage: View {
     @Environment(MusicPlayerModel.self) private var player
     let folder: BiliFavFolderSummary
@@ -668,7 +714,8 @@ private struct FavoriteVideosPage: View {
         List {
             ForEach(videos, id: \.item.bvid) { video in
                 RemoteTrackRow(item: video.item, cid: video.firstCID, showsPlayCount: false,
-                               showsMenu: true, partCount: video.pageCount, onCurrentTap: lookup.cancel,
+                               showsMenu: true, partCount: video.pageCount, favoriteFolderID: folder.id,
+                               onCurrentTap: lookup.cancel,
                                videoAction: { action in
                     await lookup.resolve(video.item, using: player, action: action,
                                          fallbackCID: video.firstCID) { pageDetail = $0 }
@@ -695,6 +742,7 @@ private struct FavoriteVideosPage: View {
         do {
             let result = try await BiliDirectClient.shared.favFolderItems(fid: folder.id, page: page)
             guard !Task.isCancelled, nextPage == page else { return }
+            player.rememberFavorites(result.items)
             var seen = Set(videos.map(\.item.bvid))
             videos.append(contentsOf: result.items.filter { seen.insert($0.item.bvid).inserted })
             nextPage = result.hasMore ? page + 1 : nil

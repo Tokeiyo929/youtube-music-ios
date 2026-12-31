@@ -523,6 +523,10 @@ struct CorePlaybackTests {
         precondition(PlaybackState.biliLoginHint.contains("曲库右上角"))
         precondition(LocalBiliFavStore.isFavoured(video, defaults: defaults))
         precondition(LocalLikeStore.isLiked(video, defaults: defaults))
+        LocalBiliFavStore.set(video, saved: false, defaults: defaults)
+        let unfaved = try MusicCloudState.capture(tracks: [song], defaults: defaults)
+        let afterRemoval = try MusicCloudState.merged(local: unfaved, remote: remote, base: remote)
+        precondition((afterRemoval[LocalBiliFavStore.storageKey] as? [String])?.isEmpty == true)
         let upgraded = try MusicCloudState.merged(local: remote, remote: legacy, base: legacy)
         precondition(MusicCloudState.equal(upgraded, remote), "retired fields are ignored without changing saved music")
         try MusicCloudState.restore(remote, defaults: defaults)
@@ -653,6 +657,12 @@ struct CorePlaybackTests {
         precondition(LocalBiliFavStore.favoured(defaults: defaults) == ["BV1d6Et6WE8E", "BV11113zgENH"],
                      "the pure composing path lands the same store")
         precondition(LocalBiliFavStore.inserting("BV1d6Et6WE8E", into: set) == set, "inserting on a present key is a no-op")
+        for _ in 0..<2 {
+            let remaining = LocalBiliFavStore.set("BV11113zgENH", saved: false, defaults: defaults)
+            precondition(remaining == ["BV1d6Et6WE8E"])
+        }
+        LocalBiliFavStore.set("BV1d6Et6WE8E", saved: false, defaults: defaults)
+        precondition(defaults.stringArray(forKey: LocalBiliFavStore.storageKey) == [])
         LocalBiliFavStore.clearAll(defaults: defaults)
         precondition(LocalBiliFavStore.favoured(defaults: defaults).isEmpty, "clearAll empties the echo set")
     }
@@ -1364,6 +1374,47 @@ struct CorePlaybackTests {
         precondition(folders.map(\.id) == ["66", "77"])
         let page = try await client.favFolderItems(fid: "66", page: 2, defaults: defaults)
         precondition(page.items.map(\.item.bvid) == ["BVfav"] && !page.hasMore)
+
+        let bvid = "BV1GJ411x7h7"
+        BiliSessdataKey.save("single", defaults: defaults)
+        var single = try await client.favoriteSelection(bvid: bvid, defaults: defaults)
+        precondition(single.original == ["66"] && single.selected == single.original)
+        single.selected.removeAll()
+        let removed = try await client.applyFavorites(single, defaults: defaults)
+        precondition(removed == .ok)
+        let stillSaved = try await client.hasFavoritedVideo(bvid, defaults: defaults)
+        precondition(!stillSaved)
+
+        BiliSessdataKey.save("multiple", defaults: defaults)
+        let changedLogin = try await client.applyFavorites(single, defaults: defaults)
+        precondition(changedLogin == .notLoggedIn)
+        var multiple = try await client.favoriteSelection(bvid: bvid, defaults: defaults)
+        precondition(multiple.original == ["77", "66"])
+        multiple.selected = ["77", "55"]
+        precondition(multiple.additions == ["55"] && multiple.removals == ["66"])
+        let updated = try await client.applyFavorites(multiple, defaults: defaults)
+        precondition(updated == .ok)
+        multiple.selected.removeAll()
+        precondition(multiple.additions.isEmpty && multiple.removals == ["66", "77"])
+        let cleared = try await client.applyFavorites(multiple, defaults: defaults)
+        precondition(cleared == .ok)
+
+        BiliSessdataKey.save("direct", defaults: defaults)
+        let direct = try await client.favVideo(bvid: bvid, add: false, folderFid: "55", defaults: defaults)
+        precondition(direct == .ok)
+        let savedElsewhere = try await client.hasFavoritedVideo(bvid, defaults: defaults)
+        precondition(savedElsewhere)
+
+        BiliSessdataKey.save("custom", defaults: defaults)
+        do {
+            _ = try await client.favoriteSelection(bvid: bvid, defaults: defaults)
+            preconditionFailure("missing fav_state must never imply an empty selection")
+        } catch BiliDirectError.badFavResponse {}
+        BiliSessdataKey.save("expired", defaults: defaults)
+        do {
+            _ = try await client.favoriteSelection(bvid: bvid, defaults: defaults)
+            preconditionFailure("expired login must not edit favorites")
+        } catch BiliDirectError.needLogin {}
     }
 
     /// 账号收藏夹 picker(feat 111): BiliFavFolderSummary.decode 的宽容
@@ -1448,7 +1499,12 @@ struct CorePlaybackTests {
         let alreadyRemoved = """
         {"code":11202,"message":"已经取消收藏了","ttl":1}
         """.data(using: .utf8)!
-        precondition(VideoFav.outcome(from: alreadyRemoved) == .ok, "11202 already-removed is ok")
+        precondition(VideoFav.outcome(from: alreadyRemoved, adding: false, removing: true) == .ok)
+        precondition(VideoFav.outcome(from: alreadyRemoved) != .ok)
+        precondition(VideoFav.outcome(from: already, adding: false, removing: true) != .ok)
+        for response in [already, alreadyRemoved] {
+            precondition(VideoFav.outcome(from: response, adding: true, removing: true) != .ok)
+        }
 
         let notLoggedIn = """
         {"code":-101,"message":"账号未登录","ttl":1}
@@ -8943,9 +8999,23 @@ private final class FavoriteRequestFixture: URLProtocol {
             } else {
                 precondition(url.query?.contains("rid=80433022") == true)
             }
-            body = #"{"code":0,"data":null}"#
+            if cookie.contains("SESSDATA=single") {
+                body = #"{"code":0,"data":{"list":[{"id":77,"title":"默认收藏夹","fav_state":0},{"id":66,"title":"自建","fav_state":1}]}}"#
+            } else {
+                body = #"{"code":0,"data":null}"#
+            }
+        case "/x/v2/fav/video/favoured":
+            precondition(url.query == "aid=80433022" && request.httpMethod == "GET")
+            precondition(!request.httpShouldHandleCookies && cookie.contains("bili_jct=fixture"))
+            body = cookie.contains("SESSDATA=direct")
+                ? #"{"code":0,"data":{"favoured":true}}"# : #"{"code":0,"data":{"favoured":false}}"#
         case "/x/v3/fav/folder/created/list":
-            if cookie.contains("SESSDATA=empty") {
+            if cookie.contains("SESSDATA=multiple") {
+                precondition(url.query?.contains("type=2&rid=80433022") == true)
+                body = url.query?.contains("pn=2") == true
+                    ? #"{"code":0,"data":{"list":[{"id":66,"title":"自建","fav_state":"1"},{"id":55,"title":"其他","fav_state":false}],"has_more":false}}"#
+                    : #"{"code":0,"data":{"list":[{"id":77,"title":"默认收藏夹","fav_state":true}],"has_more":true}}"#
+            } else if cookie.contains("SESSDATA=empty") {
                 body = #"{"code":0,"data":{"count":0,"list":null}}"#
             } else if cookie.contains("SESSDATA=custom") {
                 body = #"{"code":0,"data":{"count":1,"list":[{"id":66,"title":"自建"}]}}"#
@@ -8960,8 +9030,7 @@ private final class FavoriteRequestFixture: URLProtocol {
             body = #"{"code":0,"data":{"has_more":false,"medias":[{"bvid":"BVfav","type":2,"title":"收藏视频","duration":180}]}}"#
         case "/x/v3/fav/resource/deal":
             precondition(request.httpMethod == "POST")
-            precondition(cookie.contains("SESSDATA=paged") || cookie.contains("SESSDATA=explicit"))
-            let fid = cookie.contains("SESSDATA=explicit") ? "55" : "77"
+            precondition(!request.httpShouldHandleCookies && cookie.contains("bili_jct=fixture"))
             var form = request.httpBody ?? Data()
             if form.isEmpty, let stream = request.httpBodyStream {
                 stream.open()
@@ -8970,7 +9039,15 @@ private final class FavoriteRequestFixture: URLProtocol {
                 let n = stream.read(&bytes, maxLength: 512)
                 if n > 0 { form = Data(bytes.prefix(n)) }
             }
-            precondition(String(decoding: form, as: UTF8.self).contains("add_media_ids=\(fid)&"))
+            let expected: [String]
+            if cookie.contains("SESSDATA=paged") { expected = ["77&del_media_ids="] }
+            else if cookie.contains("SESSDATA=explicit") { expected = ["55&del_media_ids="] }
+            else if cookie.contains("SESSDATA=single") { expected = ["&del_media_ids=66"] }
+            else if cookie.contains("SESSDATA=direct") { expected = ["&del_media_ids=55"] }
+            else if cookie.contains("SESSDATA=multiple") { expected = ["55&del_media_ids=66", "&del_media_ids=66,77"] }
+            else { preconditionFailure("unexpected favorites write") }
+            let payload = String(decoding: form, as: UTF8.self)
+            precondition(expected.contains { payload == "rid=80433022&type=2&add_media_ids=\($0)&csrf=fixture" })
             body = #"{"code":0}"#
         default:
             preconditionFailure("Unexpected favorite request")

@@ -52,6 +52,11 @@ struct MusicHomeView: View {
     }
 
     private var expanded: Bool { player.isPlayerPresented || panelIsOpen }
+    private var favoriteRefreshID: String? {
+        guard scenePhase == .active, expanded, !player.isBuffering else { return nil }
+        return player.track.bvid
+    }
+
     private var showTransport: Bool {
         expanded || usesSidebar || player.selectedTab != .search || !searchFocused
     }
@@ -164,6 +169,7 @@ struct MusicHomeView: View {
     }
 
     var body: some View {
+        @Bindable var player = player
         browserTabs
             .allowsHitTesting(!expanded)
             .accessibilityHidden(expanded)
@@ -195,7 +201,16 @@ struct MusicHomeView: View {
                 .overlay(alignment: .bottom) {
                     PlayerToast().padding(.bottom, 12)
                 }
+                .sheet(item: $player.favoriteEditor) { selection in
+                    FavoriteEditor(selection: selection, save: player.saveFavorites)
+                }
                 .environment(player)
+        }
+        .sheet(item: Binding(
+            get: { modalSheet.wrappedValue == nil ? player.favoriteEditor : nil },
+            set: { player.favoriteEditor = $0 }
+        )) { selection in
+            FavoriteEditor(selection: selection, save: player.saveFavorites)
         }
         .sheet(item: $favoriteTarget) { target in
             FavFoldersPage(title: "收进指定收藏夹", embedded: false) { folder in
@@ -211,6 +226,9 @@ struct MusicHomeView: View {
             VideoFullscreenView(model: player)
         }
         .onChange(of: player.mode) { _, _ in presentsFullscreenVideo = false }
+        .task(id: favoriteRefreshID) {
+            if let bvid = favoriteRefreshID { await player.refreshFavorite(bvid) }
+        }
         .task(id: scenePhase == .active ? player.videoPreloadID : nil) {
             await player.updateVideoPreload(scenePhase == .active ? player.videoPreloadID : nil)
         }
@@ -524,11 +542,13 @@ struct MusicHomeView: View {
                 } label: {
                     feedbackIcon(player.isFavToBilibili ? "star.fill" : "star")
                 }
-                .accessibilityLabel(player.isFavToBilibili ? "已收进 B 站收藏夹" : "收进 B 站收藏夹")
+                .disabled(player.pendingFavorites.contains(player.track.bvid))
+                .accessibilityLabel(player.isFavToBilibili ? "取消收藏" : "收进 B 站收藏夹")
                 .accessibilityHint("长按选择收藏夹")
                 .contextMenu {
-                    Button("收进指定收藏夹…", systemImage: "folder.badge.plus") {
-                        favoriteTarget = FavoriteTarget(id: player.track.bvid)
+                    Button("选择收藏夹…", systemImage: "folder.badge.plus") {
+                        if player.isFavToBilibili { player.editFavorites(player.track.bvid) }
+                        else { favoriteTarget = FavoriteTarget(id: player.track.bvid) }
                     }
                 }
                 .transition(.scale.combined(with: .opacity))

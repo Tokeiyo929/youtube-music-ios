@@ -229,6 +229,7 @@ struct VideoMenuActions: View {
     let track: DemoTrack?
     let offersNext: Bool
     var isQueued = false
+    var favoriteFolderID: String? = nil
     let perform: (VideoAction) -> Void
 
     var body: some View {
@@ -241,7 +242,7 @@ struct VideoMenuActions: View {
             Label(isQueued ? "已在队列" : "加入队列", systemImage: isQueued ? "checkmark" : "text.badge.plus")
         }
         .disabled(isQueued)
-        TrackFeedbackActions(bvid: item.bvid, track: track, title: item.title)
+        TrackFeedbackActions(bvid: item.bvid, track: track, title: item.title, favoriteFolderID: favoriteFolderID)
         TrackDownloadButton(track: track) { perform(.download) }
     }
 }

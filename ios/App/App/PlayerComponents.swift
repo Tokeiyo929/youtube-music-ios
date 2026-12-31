@@ -875,6 +875,7 @@ struct TrackFeedbackActions: View {
     let bvid: String
     let track: DemoTrack?
     var title: String? = nil
+    var favoriteFolderID: String? = nil
 
     var body: some View {
         let liked = player.likedBvids.contains(bvid)
@@ -885,10 +886,19 @@ struct TrackFeedbackActions: View {
             Label(liked ? "取消点赞" : "点赞", systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup")
         }
         Button {
-            player.favToBilibili(bvid: bvid)
+            if let favoriteFolderID {
+                player.removeFavorite(bvid, from: favoriteFolderID)
+            } else {
+                player.favToBilibili(bvid: bvid)
+            }
         } label: {
-            Label(saved ? "已收进 B 站收藏夹" : "收进 B 站收藏夹", systemImage: saved ? "star.fill" : "star")
+            if favoriteFolderID != nil {
+                Label("移出此收藏夹", systemImage: "star.slash")
+            } else {
+                Label(saved ? "取消收藏" : "收进 B 站收藏夹", systemImage: saved ? "star.slash" : "star")
+            }
         }
+        .disabled(player.pendingFavorites.contains(bvid))
     }
 }
 

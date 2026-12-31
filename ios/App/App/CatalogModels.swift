@@ -805,15 +805,7 @@ enum SongMatchHistoryStore {
     }
 }
 
-/// Bilibili-fav echo set (feat 179): the star chip on the playing page
-/// lights up for bvids this app has pushed into the account's default
-/// Bilibili favorites folder. Append-only — the write leg (feat 178) has
-/// no remove path, so the store mirrors "collected from this app" rather
-/// than the folder itself; cross-device status has no read endpoint to
-/// pull from anyway (x/web-interface/archive/has/fav is a 404 page, the
-/// has/like sibling answers -101 — verified 2026-12-15). Kept here so the
-/// Foundation-only core test layer can exercise it with an isolated
-/// defaults suite, exactly like LocalLikeStore.
+/// BV-level mirror of confirmed Bilibili favorites, shared with cloud sync.
 enum LocalBiliFavStore {
     static let storageKey = "local_bilibili_fav_bvids"
 
@@ -828,9 +820,17 @@ enum LocalBiliFavStore {
         Set(defaults.stringArray(forKey: storageKey) ?? [])
     }
 
-    /// 变异型写入（模型侧 pushVideoFav ok 分支的入口）：读-改-写一步。
+    @discardableResult
+    static func set(_ bvid: String, saved: Bool, defaults: UserDefaults = .standard) -> Set<String> {
+        var entries = favoured(defaults: defaults)
+        guard !bvid.isEmpty else { return entries }
+        let changed = saved ? entries.insert(bvid).inserted : entries.remove(bvid) != nil
+        if changed { save(entries, defaults: defaults) }
+        return entries
+    }
+
     static func insert(_ bvid: String, defaults: UserDefaults = .standard) {
-        save(inserting(bvid, into: favoured(defaults: defaults)), defaults: defaults)
+        set(bvid, saved: true, defaults: defaults)
     }
 
     static func save(_ entries: Set<String>, defaults: UserDefaults = .standard) {

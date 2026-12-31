@@ -2894,11 +2894,11 @@ final class MusicPlayerModel {
         return true
     }
 
-    /// feat 179 Bilibili-fav echo: bvids this app has pushed into the B站
-    /// default favorites folder; the star chip's lit state renders from
-    /// this mirror (no read-back endpoint exists, so it can't track the
-    /// folder itself — LocalBiliFavStore stays the source of truth).
     private(set) var bilibiliFavBvids: Set<String> = []
+    private(set) var pendingFavorites: Set<String> = []
+    private(set) var favoriteRevision = 0
+    var favoriteEditor: FavoriteSelection?
+
     /// 歌单自定义封面 (feat 68): mirrors LocalPlaylistCoverStore so
     /// SwiftUI observes changes; the playlist row and detail hero funnel
     /// through playlistCoverURL(for:) which prefers the custom URL and
@@ -3042,58 +3042,123 @@ final class MusicPlayerModel {
         syncFeedbackActive()
     }
 
-    func favToBilibili(bvid: String) {
-        pushVideoFav(bvid: bvid, add: true)
-    }
-
-    /// feat 212 选夹收进：显式夹 fid + 夹名过桥，toast 带夹名面。
-    func favToBilibili(bvid: String, folderID: String, folderTitle: String) {
-        pushVideoFav(bvid: bvid, add: true, folderFid: folderID, folderTitle: folderTitle)
-    }
-
-    /// star chip 亮态 (feat 179)：只反映本 app 亲手收进的那批 bvid，
-    /// B 站收藏夹本身没有读回端点可拉（has/fav 404 实证）。
     var isFavToBilibili: Bool { bilibiliFavBvids.contains(track.bvid) }
 
-    @ObservationIgnored private var pendingFavorites: Set<String> = []
+    private func setFavorite(_ bvid: String, saved: Bool) {
+        guard bilibiliFavBvids.contains(bvid) != saved else { return }
+        bilibiliFavBvids = LocalBiliFavStore.set(bvid, saved: saved)
+    }
 
-    private func pushVideoFav(bvid: String, add: Bool,
-                              folderFid: String? = nil, folderTitle: String? = nil) {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-autoSmoke") || arguments.contains("-autoTest") { return }
-        #endif
-        let key = bvid + ":" + (folderFid ?? "default")
-        guard pendingFavorites.insert(key).inserted else { return }
+    func refreshFavorite(_ bvid: String) async {
+        guard profileActive, !MusicCloudState.isTestRun(ProcessInfo.processInfo.arguments),
+              !pendingFavorites.contains(bvid) else { return }
+        let revision = favoriteRevision
+        guard let saved = try? await BiliDirectClient.shared.hasFavoritedVideo(bvid),
+              !Task.isCancelled, profileActive, revision == favoriteRevision,
+              !pendingFavorites.contains(bvid) else { return }
+        setFavorite(bvid, saved: saved)
+    }
+
+    func rememberFavorites(_ videos: [BiliFav.Video]) {
+        guard profileActive else { return }
+        let saved = Set(videos.map(\.item.bvid)).subtracting(pendingFavorites)
+        guard !saved.isSubset(of: bilibiliFavBvids) else { return }
+        bilibiliFavBvids.formUnion(saved)
+        LocalBiliFavStore.save(bilibiliFavBvids)
+    }
+
+    func favToBilibili(bvid: String) {
+        changeFavorite(bvid, action: bilibiliFavBvids.contains(bvid) ? .choose(quickRemove: true) : .add(nil, nil))
+    }
+
+    func favToBilibili(bvid: String, folderID: String, folderTitle: String) {
+        changeFavorite(bvid, action: .add(folderID, folderTitle))
+    }
+
+    func editFavorites(_ bvid: String) {
+        changeFavorite(bvid, action: .choose(quickRemove: false))
+    }
+
+    func removeFavorite(_ bvid: String, from folder: String) {
+        changeFavorite(bvid, action: .removeFromFolder(folder))
+    }
+
+    func saveFavorites(_ selection: FavoriteSelection) {
+        guard selection.original != selection.selected else { return }
+        changeFavorite(selection.bvid, action: .apply(selection))
+    }
+
+    private enum FavoriteAction {
+        case add(String?, String?)
+        case choose(quickRemove: Bool)
+        case removeFromFolder(String)
+        case apply(FavoriteSelection)
+    }
+
+    private func changeFavorite(_ bvid: String, action: FavoriteAction) {
+        guard profileActive, !MusicCloudState.isTestRun(ProcessInfo.processInfo.arguments),
+              pendingFavorites.insert(bvid).inserted else { return }
         Task {
-            defer { pendingFavorites.remove(key) }
+            defer { pendingFavorites.remove(bvid) }
             guard profileActive else { return }
+            let client = BiliDirectClient.shared
             let outcome: BiliFavOutcome
+            var saved = false
+            var success = "已取消收藏"
             do {
-                outcome = try await BiliDirectClient.shared.favVideo(bvid: bvid, add: add, folderFid: folderFid)
+                switch action {
+                case let .add(folder, title):
+                    outcome = try await client.favVideo(bvid: bvid, add: true, folderFid: folder)
+                    saved = true
+                    success = SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: title)
+                case let .removeFromFolder(folder):
+                    outcome = try await client.favVideo(bvid: bvid, add: false, folderFid: folder)
+                    if outcome == .ok {
+                        if let status = try? await client.hasFavoritedVideo(bvid) {
+                            saved = status
+                        } else if let state = try? await client.favoriteSelection(bvid: bvid) {
+                            saved = !state.original.subtracting([folder]).isEmpty
+                        } else {
+                            saved = bilibiliFavBvids.contains(bvid)
+                        }
+                        success = "已移出此收藏夹"
+                    }
+                case .choose(let quickRemove):
+                    var selection = try await client.favoriteSelection(bvid: bvid)
+                    guard profileActive else { return }
+                    if !quickRemove || selection.original.count > 1 {
+                        favoriteEditor = selection
+                        return
+                    }
+                    selection.selected.removeAll()
+                    outcome = try await client.applyFavorites(selection)
+                case let .apply(selection):
+                    outcome = try await client.applyFavorites(selection)
+                    saved = !selection.selected.isEmpty
+                    if saved { success = "已更新收藏夹" }
+                }
+            } catch BiliDirectError.needLogin {
+                outcome = .notLoggedIn
+            } catch BiliDirectError.badFavResponse {
+                outcome = .rejected(reason: "未能确认视频所在的收藏夹，请稍后重试")
             } catch BiliDirectError.badBvid {
                 outcome = .rejected(reason: "视频编号无效")
             } catch {
                 outcome = .rejected(reason: "网络连接失败，请重试")
             }
             guard profileActive else { return }
-            let toast: String
             switch outcome {
             case .ok:
-                toast = SongMatchPlan.favFolderToast(ok: true, needLogin: false, folderTitle: folderTitle)
+                setFavorite(bvid, saved: saved)
+                favoriteRevision += 1
+                showAppendToast(success)
             case .notLoggedIn:
-                toast = "请重新扫码登录 B 站后再收藏"
+                showAppendToast(PlaybackState.biliLoginHint)
             case .rejected(let reason):
-                toast = "B 站收藏失败：\(reason)"
+                showAppendToast("B 站收藏操作失败：\(reason)")
             }
-            if outcome == .ok {
-                LocalBiliFavStore.insert(bvid)
-                bilibiliFavBvids = LocalBiliFavStore.favoured()
-            }
-            showAppendToast(toast)
         }
     }
-
 
     private func samplePlayTime(playing: Bool) {
         let delta = playClock.sample(bvid: track.bvid, position: activePlayer.currentTime().seconds,
