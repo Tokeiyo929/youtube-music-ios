@@ -54,7 +54,7 @@ final class MusicPlayerModel {
         var id: String { rawValue }
     }
 
-    private(set) var track = DemoTrack.bilibiliSample
+    private(set) var track = DemoTrack.idle
     var mode: PlaybackMode = .audio {
         didSet {
             if mode == .audio { videoZoom = 1 }
@@ -62,10 +62,7 @@ final class MusicPlayerModel {
     }
 
     // Keep time updates from invalidating views observing only transport state or lyrics.
-    @ObservationIgnored private var playbackState = PlaybackState(
-        duration: DemoTrack.bilibiliSample.duration,
-        lyricTimes: DemoTrack.bilibiliSample.lyrics.map(\.seconds)
-    ) {
+    @ObservationIgnored private var playbackState = PlaybackState(duration: 0, lyricTimes: []) {
         didSet {
             if progress != playbackState.progress { progress = playbackState.progress }
             if isPlaying != playbackState.isPlaying { isPlaying = playbackState.isPlaying }
@@ -78,7 +75,7 @@ final class MusicPlayerModel {
     private(set) var progress: Double = 0
     private(set) var isPlaying = false
     private(set) var queueEnded = false
-    private(set) var duration = DemoTrack.bilibiliSample.duration
+    private(set) var duration: Double = 0
     private(set) var currentLyricIndex = 0
     var presentedSheet: PlayerSheet? {
         didSet {
@@ -294,7 +291,8 @@ final class MusicPlayerModel {
     private var library = MusicLibrary()
     var libraryTracks: [DemoTrack] { library.songs }
 
-    private var playbackQueue = PlaybackQueue([.bilibiliSample], at: 0)
+    private var playbackQueue = PlaybackQueue([], at: 0)
+    var hasCurrentTrack: Bool { !playbackQueue.tracks.isEmpty }
     private(set) var queueRevision = 0
     @ObservationIgnored private var persistedQueueID: String?
 
@@ -464,11 +462,14 @@ final class MusicPlayerModel {
     private var profileActive = true
 
     init() {
-        let restored = LocalQueueStore.load()
+        var fixtures: [DemoTrack] = []
+        #if DEBUG
+        if MusicCloudState.isTestRun(ProcessInfo.processInfo.arguments) { fixtures = [.bilibiliSample] }
+        #endif
+        let restored = fixtures.isEmpty ? LocalQueueStore.loadForPlayback() : LocalQueueStore.load()
         audioPlayer = AVPlayer()
         videoPlayer = AVPlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        installLockScreenControls()
         observeAudioSessionInterruptions()
         playSeconds = LocalPlayTime.seconds()
         playCounts = LocalPlayCounter.counts()
@@ -499,18 +500,24 @@ final class MusicPlayerModel {
         isVideoPlaybackOn = LocalVideoPlaybackStore.isOn()
         crossfadeSeconds = LocalCrossfadeStore.seconds()
         startNetworkMonitor()
-        let savedLibrary = LocalLibraryStore.load()
-        let loaded = savedLibrary ?? []
+        let savedLibrary = LocalLibraryStore.load() ?? []
+        let loaded = fixtures.isEmpty ? savedLibrary.filter { !$0.isLegacySample } : savedLibrary
         let savedIDs = Set(loaded.map(\.mediaID))
         let oldTracks = (restored?.tracks ?? []).filter { !savedIDs.contains($0.mediaID) }
         let initial = DemoTrack.mergingCatalog(oldTracks, into: loaded, addingNewTracks: true)
-        setLibrary(initial.isEmpty ? [.bilibiliSample] : initial, persist: !oldTracks.isEmpty)
-        playbackQueue = PlaybackQueue(restored?.tracks ?? [.bilibiliSample], at: restored?.index ?? 0,
+        setLibrary(initial.isEmpty ? fixtures : initial, persist: !oldTracks.isEmpty || loaded.count != savedLibrary.count)
+        playbackQueue = PlaybackQueue(restored?.tracks ?? fixtures, at: restored?.index ?? 0,
                                       shuffle: LocalPlaybackModeStore.isShuffleOn(), order: restored?.shuffledOrder)
         persistedQueueID = restored?.id
         if let restored, isShuffle && restored.shuffledOrder == nil { persistShuffleOrder() }
+        installLockScreenControls()
         refreshCacheStats()
-        prepareTrack(queue[queueIndex])
+        if hasCurrentTrack {
+            prepareTrack(queue[queueIndex])
+        } else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            UserDefaults.standard.removeObject(forKey: LocalNowPlayingInfo.storageKey)
+        }
         for (label, player) in [("audio", audioPlayer), ("video", videoPlayer)] {
             player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self, weak player] status in
                 guard let player, player.timeControlStatus == status else { return }
@@ -1153,7 +1160,7 @@ final class MusicPlayerModel {
     }
 
     func toggleCurrentTrack() {
-        guard profileActive else { return }
+        guard profileActive, hasCurrentTrack else { return }
         beginPlaybackCommand()
         if isPlaying {
             pausePlayback()
@@ -1228,6 +1235,7 @@ final class MusicPlayerModel {
     }
 
     func skipBackward() {
+        guard hasCurrentTrack else { return }
         guard livePlaybackSeconds <= 3, let previous = playbackOrder.previous(repeatMode) else {
             restartTrack()
             return
@@ -1241,7 +1249,7 @@ final class MusicPlayerModel {
     func applyWidgetCommand(_ command: WidgetCommand) {
         switch command {
         case .openQueue:
-            presentedSheet = .queue
+            if hasCurrentTrack { presentedSheet = .queue }
         case .openSearch:
             isSearchPresented = true
         case .openLiked:
@@ -1415,6 +1423,7 @@ final class MusicPlayerModel {
     // setSheet directly (the DEBUG-only isQueuePresented accessor is
     // invisible in Release); presentedSheet == .queue decides open/close.
     func handleKeyboard(_ action: KeyboardAction) {
+        guard hasCurrentTrack else { return }
         switch action {
         case .playPause: togglePlayback()
         case .skipPrevious: skipBackward()
@@ -2104,8 +2113,10 @@ final class MusicPlayerModel {
 
     private func insertQueueRows(_ rows: [DemoTrack], next: Bool = false, selectInserted: Bool = false) {
         guard !rows.isEmpty else { return }
+        let firstInsertion = !hasCurrentTrack
         playbackQueue.insert(rows, next: next, selectInserted: selectInserted)
         queueChanged()
+        if firstInsertion && !selectInserted { prepareTrack(queue[queueIndex]) }
     }
 
     func appendToQueue(_ rows: [DemoTrack], next: Bool = false) {
@@ -2910,7 +2921,10 @@ final class MusicPlayerModel {
     private(set) var playlistSortKeys: [String: String] = [:]
     var isLiked: Bool { likedBvids.contains(track.bvid) }
 
-    func toggleLike() { toggleLike(bvid: track.bvid, item: track) }
+    func toggleLike() {
+        guard hasCurrentTrack else { return }
+        toggleLike(bvid: track.bvid, item: track)
+    }
 
     /// Like toggle from the queue row's long-press menu: flips any queue
     /// track, not just the playing one (YouTube Music's Up Next row menu).
@@ -3614,7 +3628,7 @@ final class MusicPlayerModel {
     }
 
     func seek(to seconds: Double) {
-        guard seconds.isFinite else { return }
+        guard hasCurrentTrack, seconds.isFinite else { return }
         beginPlaybackCommand()
         setPlaybackPosition(seconds)
     }
@@ -6966,7 +6980,7 @@ extension MusicPlayerModel {
     }
 
     private func updateNowPlaying() {
-        guard profileActive else { return }
+        guard profileActive, hasCurrentTrack else { return }
         let elapsed = isPlaying ? livePlaybackSeconds : elapsedSeconds
         let rate = nowPlayingRate
         var info: [String: Any] = [

@@ -46,10 +46,23 @@ struct DemoTrack: Codable {
     /// 对齐;空数组 = 本曲无翻译,歌词页不渲染译文也不显示开关。
     let lyricsTranslation: [LyricLine]
 
+    static let fallbackArtwork = URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!
+    // A non-playable view model value. Never insert this into the queue or library.
+    static let idle = DemoTrack(title: "", artist: "", artworkURL: URL(fileURLWithPath: "/"),
+                                lyrics: [], bilibiliURL: URL(fileURLWithPath: "/"), bvid: "", cid: 0,
+                                duration: 0, version: "", lyricsTranslation: [])
+
+    // Match the bundled fixture only. A real search result can have the very same BV and CID.
+    var isLegacySample: Bool {
+        bvid == "BV1d6Et6WE8E" && cid == 38935396652 && artworkURL == Self.fallbackArtwork
+            && version == "remix" && !lyrics.isEmpty && !lyricsTranslation.isEmpty
+    }
+
+    #if DEBUG
     static let bilibiliSample = DemoTrack(
         title: "金玉良缘 DJ 降调版",
         artist: "守家老锤石",
-        artworkURL: URL(string: "https://images.unsplash.com/photo-1519608487953-e999c86e7455?w=1200&q=80")!,
+        artworkURL: fallbackArtwork,
         lyrics: [
             LyricLine(time: "0:00", text: "就算是天定的良缘"),
             LyricLine(time: "0:08", text: "也会有辛苦"),
@@ -77,6 +90,8 @@ struct DemoTrack: Codable {
             LyricLine(time: "0:48", text: "my every morning and night")
         ]
     )
+
+    #endif
 
     struct MediaID: Hashable {
         let bvid: String
@@ -2353,6 +2368,25 @@ enum LocalQueueStore {
         } else {
             defaults.removeObject(forKey: originKey)
         }
+    }
+
+    /// Older builds saved a demonstration row alongside real queue entries.
+    /// Reindex by occurrence so duplicate songs and the shuffle cursor survive.
+    static func loadForPlayback(defaults: UserDefaults = .standard) -> Snapshot? {
+        guard let saved = load(defaults: defaults) else { return nil }
+        let kept = saved.tracks.indices.filter { !saved.tracks[$0].isLegacySample }
+        guard kept.count != saved.tracks.count else { return saved }
+        guard !kept.isEmpty else {
+            for key in [snapshotKey, cursorKey, originKey] { defaults.removeObject(forKey: key) }
+            return nil
+        }
+        let positions = Dictionary(uniqueKeysWithValues: kept.enumerated().map { ($0.element, $0.offset) })
+        let order = saved.shuffledOrder.map { rows in rows.compactMap { positions[$0] } }
+        let current = positions[saved.index] ?? order?.first ?? 0
+        let tracks = kept.map { saved.tracks[$0] }
+        guard let id = save(tracks: tracks, index: current, shuffledOrder: order, defaults: defaults) else { return nil }
+        defaults.removeObject(forKey: cursorKey)
+        return Snapshot(tracks: tracks, index: current, shuffledOrder: order, id: id)
     }
 
     static func load(defaults: UserDefaults = .standard) -> Snapshot? {

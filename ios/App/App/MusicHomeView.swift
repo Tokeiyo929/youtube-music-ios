@@ -51,7 +51,7 @@ struct MusicHomeView: View {
         horizontalSizeClass == .regular && verticalSizeClass != .compact
     }
 
-    private var expanded: Bool { player.isPlayerPresented || panelIsOpen }
+    private var expanded: Bool { player.hasCurrentTrack && (player.isPlayerPresented || panelIsOpen) }
     private var favoriteRefreshID: String? {
         guard scenePhase == .active, expanded, !player.isBuffering else { return nil }
         return player.track.bvid
@@ -173,7 +173,7 @@ struct MusicHomeView: View {
         browserTabs
             .allowsHitTesting(!expanded)
             .accessibilityHidden(expanded)
-            .overlay { playerHost }
+            .overlay { if player.hasCurrentTrack { playerHost } }
             .onChange(of: expanded) { _, visible in
                 if visible {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
@@ -293,7 +293,7 @@ struct MusicHomeView: View {
     }
 
     @ViewBuilder private var playerSpace: some View {
-        if showTransport { Color.clear.frame(height: PlayMusicLayout.foldedHeight) }
+        if player.hasCurrentTrack && showTransport { Color.clear.frame(height: PlayMusicLayout.foldedHeight) }
     }
 
     private var playerSurface: some View {

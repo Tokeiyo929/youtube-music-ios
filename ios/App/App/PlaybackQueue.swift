@@ -15,7 +15,7 @@ struct PlaybackQueue {
     }
 
     private static func randomOrder(_ indices: Range<Int>, startingAt index: Int) -> [Int] {
-        [index] + indices.filter { $0 != index }.shuffled()
+        indices.isEmpty ? [] : [index] + indices.filter { $0 != index }.shuffled()
     }
 
     mutating func select(_ index: Int) {
@@ -79,6 +79,11 @@ struct PlaybackQueue {
     }
 
     mutating func insert(_ rows: [DemoTrack], next: Bool, selectInserted: Bool) {
+        guard !rows.isEmpty else { return }
+        if tracks.isEmpty {
+            self = PlaybackQueue(rows, at: 0, shuffle: order.isShuffle)
+            return
+        }
         let index = next ? PlaybackState.insertNextPosition(count: tracks.count, playing: order.current) ?? tracks.count : tracks.count
         let current = selectInserted ? index : order.current
         let shuffled = order.shuffled.map { previous in
@@ -115,7 +120,7 @@ struct QueueOrder {
             var inverse = Array(repeating: 0, count: count)
             for (offset, index) in shuffled.enumerated() { inverse[index] = offset }
             positions = inverse
-            position = inverse[current]
+            position = inverse.isEmpty ? 0 : inverse[current]
         } else {
             positions = nil
             position = current
@@ -123,7 +128,7 @@ struct QueueOrder {
     }
 
     var isShuffle: Bool { positions != nil }
-    var current: Int { indices[position] }
+    var current: Int { indices.isEmpty ? 0 : indices[position] }
     var shuffled: [Int]? { isShuffle ? indices : nil }
     private var count: Int { indices.count }
     private func row(at offset: Int) -> Int { indices[offset] }
@@ -136,7 +141,7 @@ struct QueueOrder {
     }
 
     var played: ArraySlice<Int> { indices.prefix(position) }
-    var upcomingCount: Int { count - position - 1 }
+    var upcomingCount: Int { max(0, count - position - 1) }
     var upcoming: ArraySlice<Int> { indices.dropFirst(position + 1) }
 
     enum Destination {

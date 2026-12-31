@@ -83,11 +83,10 @@ final class VideoLookup {
 
 extension MusicPlayerModel {
     static func searchTrack(_ item: BiliSearchItem, cid: UInt64) -> DemoTrack {
-        let sample = DemoTrack.bilibiliSample
         return DemoTrack(
             title: item.title,
             artist: item.author,
-            artworkURL: item.pic ?? sample.artworkURL,
+            artworkURL: item.pic ?? DemoTrack.fallbackArtwork,
             lyrics: [],
             bilibiliURL: TrackLink.url(for: item.bvid),
             bvid: item.bvid,

@@ -7088,7 +7088,7 @@ struct CorePlaybackTests {
     /// Queue persistence (LocalQueueStore + DemoTrack Codable): a snapshot
     /// round-trips with its rows intact (lyrics rebuild through the stored
     /// timestamp spelling), the index clamps, and an unparsable snapshot
-    /// reads as nil so a corrupt save falls back to the catalog seed.
+    /// reads as nil so a corrupt save leaves the player idle.
     static func queueStoreChecks() {
         let suite = "coretest.queue.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
@@ -7098,6 +7098,31 @@ struct CorePlaybackTests {
         precondition(LocalQueueStore.load(defaults: defaults) == nil, "no queue stored yet")
 
         let track = DemoTrack.bilibiliSample
+        precondition(LocalQueueStore.loadForPlayback(defaults: defaults) == nil)
+        precondition(!DemoTrack.idle.hasPlaybackSource && DemoTrack.idle.bvid.isEmpty)
+        let real = DemoTrack(title: track.title, artist: track.artist, artworkURL: track.artworkURL,
+                             lyrics: [], bilibiliURL: track.bilibiliURL, bvid: track.bvid, cid: track.cid,
+                             duration: track.duration, version: "", lyricsTranslation: [])
+        precondition(track.isLegacySample && !real.isLegacySample)
+        for shuffle in [false, true] {
+            var empty = PlaybackQueue([], at: 0, shuffle: shuffle)
+            precondition(empty.tracks.isEmpty && empty.order.indices.isEmpty && empty.order.upcomingCount == 0)
+            precondition(empty.order.manualNext(.all) == nil && empty.order.previous(.all) == nil)
+            precondition(empty.relatedSeed(mode: .off, sleep: .off) == nil)
+            empty.insert([real], next: true, selectInserted: false)
+            precondition(empty.order.current == 0 && empty.order.indices == [0] && empty.order.isShuffle == shuffle)
+            precondition(empty.tracks.count == 1 && !empty.tracks[0].isLegacySample)
+        }
+        LocalQueueStore.save(tracks: [track], index: 0, shuffledOrder: nil, defaults: defaults)
+        precondition(LocalQueueStore.loadForPlayback(defaults: defaults) == nil)
+        precondition(LocalQueueStore.load(defaults: defaults) == nil)
+        let mixedID = LocalQueueStore.save(tracks: [track, real, track, real], index: 0,
+                                           shuffledOrder: [2, 3, 0, 1], defaults: defaults)!
+        LocalQueueStore.saveIndex(3, id: mixedID, defaults: defaults)
+        let migrated = LocalQueueStore.loadForPlayback(defaults: defaults)
+        precondition(migrated?.tracks.count == 2 && migrated?.index == 1 && migrated?.shuffledOrder == [1, 0])
+        precondition(migrated?.tracks.allSatisfy { !$0.isLegacySample } == true)
+        precondition(LocalQueueStore.loadForPlayback(defaults: defaults)?.id == migrated?.id)
         let id = LocalQueueStore.save(tracks: [track, track], index: 1, shuffledOrder: [1, 0], defaults: defaults)!
         let snapshot = LocalQueueStore.load(defaults: defaults)
         let restored = snapshot?.tracks ?? []
