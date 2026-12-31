@@ -1,20 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="coral" x1="0" y1="0" x2=".7" y2="1">
-      <stop stop-color="#ff9953"/><stop offset=".47" stop-color="#ff4650"/><stop offset="1" stop-color="#e51161"/>
+    <path id="notes" d="M351 331 C351 282 372 258 419 248 L747 178 C786 170 809 189 809 229 V620 C809 692 770 732 689 751 C612 770 551 742 551 676 C551 624 588 591 650 578 L703 567 Q728 562 728 536 V372 Q728 357 712 360 L455 415 Q432 420 432 444 V699 C432 771 393 811 312 830 C235 849 174 821 174 755 C174 703 211 670 273 657 L326 646 Q351 641 351 615 Z"/>
+    <linearGradient id="base" x1=".35" y1="0" x2=".65" y2="1">
+      <stop stop-color="#ff7964"/><stop offset=".54" stop-color="#ff3056"/><stop offset="1" stop-color="#ed003c"/>
     </linearGradient>
-    <radialGradient id="halo">
-      <stop stop-color="#fe0866" stop-opacity=".19"/><stop offset="1" stop-color="#fe0866" stop-opacity="0"/>
+    <radialGradient id="light" cx="0" cy=".14" r=".85">
+      <stop stop-color="#ff9258" stop-opacity=".78"/><stop offset="1" stop-color="#ff6949" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="shine" x1=".5" y1="0" x2=".7" y2="1">
-      <stop stop-color="#fff" stop-opacity=".6"/><stop offset=".3" stop-color="#fff" stop-opacity=".09"/><stop offset=".6" stop-color="#fff" stop-opacity=".02"/><stop offset="1" stop-color="#fff" stop-opacity=".3"/>
+    <radialGradient id="bloom" cx=".92" cy=".96" r=".73">
+      <stop stop-color="#ff176e"/><stop offset="1" stop-color="#ff1a61" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="enamel" x1=".48" y1=".03" x2=".7" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".29" stop-color="#fffdfc"/><stop offset=".78" stop-color="#fff1f6"/><stop offset="1" stop-color="#ffd1dd"/>
     </linearGradient>
-    <path id="music" d="M315 344Q315 275 381 256C485 236 541 264 625 235C693 212 741 147 790 157C823 163 838 184 838 221V613C838 690 772 753 681 767C594 781 538 739 538 674C538 604 597 552 677 533C699 527 715 526 732 526V373C620 451 539 377 421 432V708C421 790 346 852 262 863C181 874 121 835 121 769C121 700 180 647 259 629Q287 622 315 622Z"/>
+    <linearGradient id="edge" x1=".3" y1="0" x2=".6" y2="1">
+      <stop stop-color="#fff" stop-opacity=".95"/><stop offset=".4" stop-color="#fff" stop-opacity=".25"/><stop offset=".7" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity=".78"/>
+    </linearGradient>
+    <filter id="soft" x="-.4" y="-.4" width="1.8" height="1.8"><feGaussianBlur stdDeviation="32"/></filter>
+    <filter id="contact" x="-.2" y="-.2" width="1.4" height="1.4"><feGaussianBlur stdDeviation="9"/></filter>
   </defs>
-  <rect width="1024" height="1024" fill="url(#coral)"/>
-  <ellipse cx="497" cy="564" rx="488" ry="490" fill="url(#halo)"/>
-  <g transform="translate(15 -4)">
-    <use xlink:href="#music" fill="#fff"/>
-    <use xlink:href="#music" fill="none" stroke="url(#shine)" stroke-width="3"/>
+  <rect width="1024" height="1024" fill="url(#base)"/>
+  <rect width="1024" height="1024" fill="url(#light)"/>
+  <rect width="1024" height="1024" fill="url(#bloom)"/>
+  <g transform="translate(7 -1)">
+    <use xlink:href="#notes" y="32" fill="#900025" opacity=".34" filter="url(#soft)"/>
+    <use xlink:href="#notes" y="9" fill="#a5002a" opacity=".21" filter="url(#contact)"/>
+    <use xlink:href="#notes" fill="url(#enamel)" stroke="url(#edge)" stroke-width="4"/>
   </g>
 </svg>
